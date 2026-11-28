@@ -121,7 +121,7 @@ K\left(\frac{1}{r^2} - 1\right) + \alpha \ln r + \phi = 0
 
 ```math
 \phi_{\mathrm{crit}} = \begin{cases}
-K - \dfrac{\alpha}{2} - \dfrac{\alpha}{2}\ln\!\left(\dfrac{2K}{\alpha}\right) & (\alpha > 0) \\
+K - \frac{\alpha}{2} - \frac{\alpha}{2}\ln\!\left(\frac{2K}{\alpha}\right) & (\alpha > 0) \\
 K & (\alpha = 0)
 \end{cases}
 ```
@@ -150,7 +150,7 @@ K & (\alpha = 0)
 bin 源の局所密度は、$`v_* = \sqrt{2e/m_e}`$、$`q = \phi_H - \phi`$ とすると、各 bin $`[k_a, k_b]`$ について
 
 ```math
-n_{\mathrm{free}}(\phi) = \frac{2 g}{v_*}\left[\sqrt{k_b - q} - \sqrt{\max(k_a, B, q) - q}\right] \quad \bigl(k_b > \max(k_a, B, q)\bigr)
+n_{\mathrm{free}}(\phi) = \frac{2 g}{v_*}\left[\sqrt{k_b - q} - \sqrt{\max(k_a, B, q) - q}\right] \quad (k_b > \max(k_a, B, q))
 ```
 
 であり、戻る電子の密度は区間 $`[\max(k_a, q), \min(k_b, B)]`$ に対して往復分として係数を 2 倍（$`4g/v_*`$）にします。戻る放出電子が存在するのは **Type A の極小より境界側** と **Type B の全域** だけです。密度・流束・Poisson 積分はすべて同一の $`g(K)`$ から整合的に計算されます。
@@ -228,8 +228,8 @@ Zhao モデルでは、境界条件の与え方（閉じ方）を 3 通り用意
 
 ```math
 E^2(\phi) = \begin{cases}
--\dfrac{2}{\varepsilon_0}\displaystyle\int_{\phi_m}^{\phi} \rho(\phi')\,d\phi' & (\text{Type A: lower / upper}) \\[1.2em]
-\phantom{-}\dfrac{2}{\varepsilon_0}\displaystyle\int_{\phi}^{0} \rho(\phi')\,d\phi' & (\text{Type B / C})
+-\frac{2}{\varepsilon_0}\int_{\phi_m}^{\phi} \rho(\phi')\,d\phi' & (\text{Type A: lower / upper}) \\
+\frac{2}{\varepsilon_0}\int_{\phi}^{0} \rho(\phi')\,d\phi' & (\text{Type B / C})
 \end{cases}
 ```
 

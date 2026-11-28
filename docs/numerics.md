@@ -80,8 +80,8 @@
 
 | 解マップの種類 | 無次元キー（特徴ベクトル） |
 | --- | --- |
-| $`J_z = 0`$（6 次元） | $`\ln(T_e/V_s)`$、$`\operatorname{asinh}(u)`$、$`\ln(u_{i\infty}/v_s)`$、$`\ln(m_i/m_e)`$、$`\ln(1 + \alpha/V_s)`$、$`\ln(1 + \hat{\Gamma}_{\mathrm{em}})`$ |
-| $`E_H`$ 指定（7 次元） | 上の 6 次元に $`\operatorname{asinh}(E_H / E_s)`$ を追加 |
+| $`J_z = 0`$（6 次元） | $`\ln(T_e/V_s)`$、$`\mathrm{asinh}(u)`$、$`\ln(u_{i\infty}/v_s)`$、$`\ln(m_i/m_e)`$、$`\ln(1 + \alpha/V_s)`$、$`\ln(1 + \hat{\Gamma}_{\mathrm{em}})`$ |
+| $`E_H`$ 指定（7 次元） | 上の 6 次元に $`\mathrm{asinh}(E_H / E_s)`$ を追加 |
 
 ここで $`v_s = \sqrt{2eV_s/m_e}`$、$`\alpha =`$ `ion_pressure_factor` $`\times T_i`$、$`\hat{\Gamma}_{\mathrm{em}} = 2\sqrt{\pi}\,\Gamma_{\mathrm{out}}/(n_{i\infty} v_s)`$、$`E_s = V_s / \lambda_s`$ です。Type（A/B/C）、`component`、bin スペクトルの規格化形状はキーとは別に区別し、異なるスペクトル形状の記録は問い合わせに混ぜません。
 
@@ -108,7 +108,7 @@
 
 ### 固定入射モデル（Python）
 
-- **有限箱（`solve_finite_column`）**：Poisson 一次積分から得られる長さを箱高 $`H`$ に一致させます。単調解で内部に低電場領域がある場合は $`\operatorname{asinh}`$ 座標で分解し、谷を持つ解は深さ走査で箱高を括弧付けします。
+- **有限箱（`solve_finite_column`）**：Poisson 一次積分から得られる長さを箱高 $`H`$ に一致させます。単調解で内部に低電場領域がある場合は $`\mathrm{asinh}`$ 座標で分解し、谷を持つ解は深さ走査で箱高を括弧付けします。
 - **外側領域付き（`solve_presheath`）**：候補電位ごとに電子軌道を積分して準中性電位を求めます。`B_out` では谷の壁側の光学距離 $`\tau(\phi)`$ を三次スプラインで表し、各節点の準中性・接合点の折り返し条件・壁の零電流を連立求解します。電位が 0 V を横断する場合は、軌道積分とスプライン区間を 0 V で分割します。
 
 ---
