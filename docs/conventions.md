@@ -100,7 +100,7 @@ Fortran の公開手続きは例外を投げず、プロセス終了（`stop`）
 **失敗時の出力と `message` の長さ**：
 
 - 単一の結果型は `valid = .false.`、プロファイル結果の配列成分は未確保になります。
-- 候補配列は、$`J_z = 0`$ の `solve_equilibrium_candidates` と `matching_states_at` では**長さ 0 で確保済み**、$`E_H`$ 指定の `solve_prescribed_field_candidates` では**未確保**になります（[Fortran API](fortran-api.md#求解メソッド)）。
+- 候補配列は、$`J_z = 0`$ の `solve_equilibrium_candidates`、`matching_states_at`、固定入射モデルの `solve_finite_column_at_wall`・`solve_presheath_at_wall` では**長さ 0 で確保済み**、$`E_H`$ 指定の `solve_prescribed_field_candidates` では**未確保**になります（[Fortran API](fortran-api.md#求解メソッド)）。
 - `message` は渡した文字列長で切り詰められます。通常は **256 文字以上**、試行した Type ごとの理由を連結する [`sheath_matching_iteration`](coupling.md#外部解を更新する) では **512 文字程度** を推奨します。
 
 ### Python（例外方式）

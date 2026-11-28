@@ -6,7 +6,7 @@ Python パッケージ `sheath_model` は NumPy / SciPy による独立実装で
 2. **固定入射モデル（Fixed-Reservoir）**：遠方 0 V の電子分布を固定した分岐判定・有限箱・準中性外側領域付きプロファイル
 
 > [!NOTE]
-> Zhao モデルの $`E_H`$ 指定、静的評価、bin 放出源、および粒子シミュレータ結合 API は [Fortran API](fortran-api.md) / [結合 API](coupling.md) で提供しています。
+> Zhao モデルの $`E_H`$ 指定、静的評価、bin 放出源、固定入射モデルの壁電位指定の解、および粒子シミュレータ結合 API は [Fortran API](fortran-api.md) / [結合 API](coupling.md) で提供しています。
 
 - すべての入力・ソルバー・結果・プロファイルは **不変（`frozen=True`）の dataclass** です。一部だけ変更して作り直すには `dataclasses.replace` を使います。
 - `SheathSolver` は前回の解を保持せず、異なる入力にそのまま再利用できます。
@@ -227,6 +227,7 @@ Fortran が保存した bin スペクトルの記録も読み込めますが、P
 
 - 入射速度は壁向き（$`-z`$ 向き）を正、温度は eV、放出は外向き数流束 [m⁻² s⁻¹] で指定します。
 - 有限箱では 0 V の上端からの入射分を用い、外側領域付きモデルでは遠方で全電子密度 $`=`$ イオン密度（準中性）である必要があります。
+- 同じ物理・既定値の Fortran 版は [`fixed_reservoir_solver`](fortran-api.md#fixed-reservoir) です。
 
 ### 計算例
 
@@ -264,7 +265,7 @@ print("presheath:", outer.branch, f"phi_band={outer.band_potential_v:.3f} V, phi
 | `KappaElectrons(density_m3, core_temperature_ev, kappa)` | 全速度域の密度（正）、コア温度（正、eV）、$`\kappa > 1`$（中心静止） |
 | `FixedReservoir(electrons, ion_density_m3, ion_speed_mps, ion_temperature_ev=0.0, ion_pressure_factor=1.0, ion_mass_kg=..., electron_mass_kg=...)` | 電子成分の列（空不可）、正のイオン密度・速度・質量。温イオンの入口は超音速が必要 |
 | `MaxwellianEmission(flux_m2_s, temperature_ev)` | 半 Maxwell 放出の総外向き数流束（非負、プロファイルソルバーは正）と温度（正、eV） |
-| `BinnedEmission(energy_edges_ev, bin_flux_m2_s)` | 厳密に増加する非負のエネルギー境界 [eV] と各 bin の積分数流束（非負）。bin 内で微分数流束一定 |
+| `BinnedEmission(energy_edges_ev, bin_flux_m2_s)` | 厳密に増加する非負のエネルギー境界 [eV] と各 bin の積分数流束（非負）。各 bin の流束を保つ連続なスペクトルに再構成する（[再構成の定義](model.md#fixed-binned-emission)）。`flux_above`・`differential_flux` はこの再構成を返す |
 | `EmissionSpectrum`（`Protocol`） | 任意の放出スペクトル用プロトコル。`flux_above(barrier_ev)` [m⁻² s⁻¹] と `differential_flux(energy_ev)` [m⁻² s⁻¹ eV⁻¹]（スカラー／配列対応）を実装する |
 
 `FixedReservoir` の補助メソッド（規格化速度 $`u = v / \sqrt{2e/m_e}`$、単位 $`\sqrt{\mathrm{eV}}`$）：
@@ -280,8 +281,8 @@ print("presheath:", outer.branch, f"phi_band={outer.band_potential_v:.3f} V, phi
 | --- | --- |
 | `classify_branch(reservoir, emission, *, ratio_tolerance=1e-7, scan_points=96) -> BranchCriterion` | 仮の中性谷底を探し、位相空間密度比 $`R`$ で判定する。`ratio_tolerance > 0`, `scan_points >= 8` |
 | `turning_field_difference(reservoir, emission, depth_v, barrier_ev, offset_v) -> float` | 谷から `offset_v` [V] 高い両側での $`E_{\mathrm{wall}}^2 - E_{\mathrm{up}}^2`$ [V²/m²]。`0 <= offset_v <= min(depth_v, barrier_ev)` |
-| `solve_finite_column(reservoir, emission, height_m, *, branch=None, points=2049, order=80) -> FiniteColumnSolution` | 高さ `height_m > 0`・上端 0 V（電場自由）の零電流解。`branch` は `"A"`, `"B"`, `"C"`, または単調解から先に試す `None`。`points >= 129`, `order >= 24`。正の `MaxwellianEmission` が必須 |
-| `solve_presheath(reservoir, emission, branch, *, seed=None, nodes=65, order=96, far_tau=16.0) -> PresheathSolution` | 外側領域付きの零電流解。`branch` は `"A"`, `"B_out"`, `"B_nw"`, `"C"`。遠方は準中性・正の `MaxwellianEmission` が必須。`nodes` は 9 以上の奇数、`order >= 24`、`far_tau` は 1〜50 |
+| `solve_finite_column(reservoir, emission, height_m, *, branch=None, points=2049, order=80) -> FiniteColumnSolution` | 高さ `height_m > 0`・上端 0 V（電場自由）の零電流解。`branch` は `"A"`, `"B"`, `"C"`, または単調解から先に試す `None`。`points >= 129`, `order >= 24`。正の外向き流束を持つ `MaxwellianEmission` または `BinnedEmission` |
+| `solve_presheath(reservoir, emission, branch, *, seed=None, nodes=65, order=96, far_tau=16.0) -> PresheathSolution` | 外側領域付きの零電流解。`branch` は `"A"`, `"B_out"`, `"B_nw"`, `"C"`。遠方は準中性で、放出は正の外向き流束を持つ `MaxwellianEmission` または `BinnedEmission`。`nodes` は 9 以上の奇数、`order >= 24`、`far_tau` は 1〜50 |
 | `replacement_targets(reservoir, energy_ev, outer_depth_v=0.0) -> tuple` | 外側領域の置換先（外向き、内向き）分布（単位は `reservoir.phase` と共通）。負エネルギーには速度 0 の値、`outer_depth_v > 0` で反射軌道に一次混合を適用 |
 
 ### 戻り値クラスと例外

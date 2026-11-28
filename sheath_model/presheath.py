@@ -7,12 +7,10 @@ from typing import Literal
 import numpy as np
 from scipy.integrate import cumulative_trapezoid
 from scipy.optimize import brentq
-from scipy.special import erf
-
 from ._constants import EPS0, QE
 from ._fixed_orbits import FixedReservoirOrbits
 from ._outer_well import OuterWellSeed, replacement_targets as replacement_targets, returning, solve_turning_region
-from .branch import FixedReservoir, MaxwellianEmission, classify_branch
+from .branch import BinnedEmission, FixedReservoir, MaxwellianEmission, classify_branch
 
 
 @dataclass(frozen=True)
@@ -34,11 +32,11 @@ class PresheathSolution:
 
 
 class _Presheath(FixedReservoirOrbits):
-    def upward(self, depth, amplitude, tau_start, psi_start, extent):
+    def upward(self, depth, wall, tau_start, psi_start, extent):
         """March from the band or valley toward the fixed far reservoir."""
         taus, depths = [tau_start], [psi_start]
         psi = np.asarray(psi_start)
-        photo = self.photo_density(-psi, amplitude, depth)
+        photo = self.photo_density(wall, -psi, depth)
         replacement = self.passing(psi, depth, -1)
         reflected = self.panel(lambda v: self.wind(psi+v*v, 1)-self.wind(psi+v*v, -1),
                                0.0, math.sqrt(depth-psi))
@@ -59,7 +57,7 @@ class _Presheath(FixedReservoirOrbits):
                 turn = np.interp(energy, history, times)
                 reflected = (self.wind(energy, 1) - self.wind(energy, -1))*np.exp(turn-tau)
                 excess_reflected = np.sum(reflected * np.diff(cuts)[:, None] * self.w)
-                passing_delta = self.photo_density(-psi, amplitude, depth) - self.passing(np.asarray(psi), depth, -1)
+                passing_delta = self.photo_density(wall, -psi, depth) - self.passing(np.asarray(psi), depth, -1)
                 return (self.passing(np.asarray(psi), 0, 1) + self.passing(np.asarray(psi), 0, -1)
                         + excess_reflected + np.exp(-tau)*passing_delta - self.ions(-psi))
 
@@ -73,41 +71,61 @@ class _Presheath(FixedReservoirOrbits):
         return np.array(taus), -np.array(depths), max_error
 
     def inside_well(self, depth_hint, extent):
-        t = self.temperature
-
-        def amplitude(depth):
-            return 2 * self.escape_for_zero_current(depth) / t
-
         def candidate(depth):
-            pd = amplitude(depth)
+            if not 0 < self.escape_for_zero_current(depth) <= self.source:
+                return math.nan, math.nan
+            wall = self.barrier(depth) - depth
             h = depth * np.linspace(0, 1, 750)**2
-            excess = self.upstream_edge_excess(h, depth, pd)
+            excess = self.upstream_edge_excess(h, depth, wall)
             indices = np.flatnonzero((excess[:-1] < 0) & (excess[1:] >= 0))
             if not indices.size:
                 return math.nan, math.nan
             i = indices[0]
-            edge = brentq(lambda h: self.upstream_edge_excess(np.asarray(h), depth, pd),
+            edge = brentq(lambda h: self.upstream_edge_excess(np.asarray(h), depth, wall),
                           h[i], h[i+1], xtol=1e-15)
             y = math.sqrt(edge)*self.x
-            integral = math.sqrt(edge) * np.dot(2*y*self.w, self.upstream_edge_excess(y*y, depth, pd))
+            integral = math.sqrt(edge) * np.dot(2*y*self.w, self.upstream_edge_excess(y*y, depth, wall))
             return edge, integral / edge
 
         scan = depth_hint * (1 - np.geomspace(0.6, 1e-10, 90))
         values = np.array([candidate(d)[1] for d in scan])
-        k = np.flatnonzero(np.isfinite(values[:-1] + values[1:]) & (np.signbit(values[:-1]) != np.signbit(values[1:])))
-        if not k.size:
+        def boundary_window(shallow, deep):
+            # The edge appears at a depth with a positive mean excess; a scan step can jump past that window.
+            left, right = shallow, deep
+            for _ in range(60):
+                mid = (left + right) / 2
+                if mid in (left, right):
+                    break
+                value = candidate(mid)[1]
+                if not math.isfinite(value):
+                    left = mid
+                elif value < 0:
+                    right = mid
+                else:
+                    return mid, value
+            return shallow, math.nan
+
+        bracket = None
+        for i in range(len(scan) - 1):
+            if np.isfinite(values[i] + values[i+1]) and np.signbit(values[i]) != np.signbit(values[i+1]):
+                bracket = scan[i], scan[i+1]
+                break
+            if not np.isfinite(values[i]) and np.isfinite(values[i+1]) and values[i+1] < 0:
+                depth, value = boundary_window(scan[i], scan[i+1])
+                if math.isfinite(value):
+                    bracket = depth, scan[i+1]
+                    break
+        if bracket is None:
             raise ArithmeticError("no neutral, field-free edge found above the inner valley")
-        i = k[0]
-        d = brentq(lambda d: candidate(d)[1], scan[i], scan[i+1], xtol=1e-15)
-        pd = amplitude(d)
+        d = brentq(lambda d: candidate(d)[1], *bracket, xtol=1e-15)
         h, _ = candidate(d)
         band = h - d
-        wall = t * math.log(self.source / (pd*t/2)) - d
+        wall = self.barrier(d) - d
         self.check_wall(wall, -d)
-        tau, outer_phi, err = self.upward(d, pd, 0, -band, extent)
+        tau, outer_phi, err = self.upward(d, wall, 0, -band, extent)
 
-        left = self.sheath_segment(lambda h: self.surface_excess(h, d, pd), -d, wall, 1)
-        right = self.sheath_segment(lambda h: self.upstream_edge_excess(h, d, pd), -d, band, 1,
+        left = self.sheath_segment(lambda h: self.surface_excess(h, d, wall), -d, wall, 1)
+        right = self.sheath_segment(lambda h: self.upstream_edge_excess(h, d, wall), -d, band, 1,
                                     asymptotic=True)
         z = np.r_[left[0][-1] - left[0][::-1], left[0][-1] + right[0][1:]]
         phi = np.r_[left[1][::-1], right[1][1:]]
@@ -117,24 +135,21 @@ class _Presheath(FixedReservoirOrbits):
     def outer_well(self, seed, nodes, extent):
         region = solve_turning_region(self, seed, nodes)
         depth = region.seed.minimum_depth_v
-        amplitude = region.amplitude
+        wall = region.wall
         band = region.seed.band_above_minimum_v - depth
-        wall = self.temperature * math.log(self.source / (amplitude*self.temperature/2)) - depth
         self.check_wall(wall, band)
         tau_min = region.seed.minimum_tau
-        far_tau, far_phi, err = self.upward(depth, amplitude, tau_min, depth, tau_min+extent)
-        inner = self.monotone_wall(band, wall, depth, amplitude,
-                                   lambda energy: region.returning_phase(self, energy))
+        far_tau, far_phi, err = self.upward(depth, wall, tau_min, depth, tau_min+extent)
+        inner = self.monotone_wall(band, wall, depth, lambda energy: region.returning_phase(self, energy))
         return self.result("B_out", wall, band, -depth, np.r_[region.tau[::-1], far_tau[1:]],
                            np.r_[region.potential_v[::-1], far_phi[1:]], inner, region.current,
                            max(err, region.neutrality_error), region.seed)
 
     def no_well(self, extent):
-        t = self.temperature
         g0 = self.wind(0.0, 1)
-        far_limit = self.passing(np.asarray(0.0), 0, -1) / (math.sqrt(math.pi*t)/2)
+        far_outward = self.passing(np.asarray(0.0), 0, -1)
 
-        def march(pd):
+        def march(wall):
             taus, depths = [extent + 6, extent], [0.0, 0.0]
             err = 0.0
             while taus[-1] > 0:
@@ -144,14 +159,14 @@ class _Presheath(FixedReservoirOrbits):
 
                 def back(energy, psi):
                     turn = np.interp(energy, np.r_[psi, past_psi], np.r_[tau, past_tau])
-                    return returning(self.photo(energy, 0, pd), g0, g0, turn, tau)
+                    return returning(self.photo(energy, wall), g0, g0, turn, tau)
 
                 def excess(psi):
                     cuts = np.sqrt(np.maximum(np.r_[psi, past_psi] - psi, 0))
-                    below = np.sum(self.panel(lambda v: back(psi+v*v, psi), cuts[:-1], cuts[1:]))
+                    below = np.sum(self.split_panel(lambda v: back(psi+v*v, psi), cuts[:-1], cuts[1:], -psi, wall))
                     wind = self.passing(np.asarray(psi), 0, 1) + (1-np.exp(-tau))*(
                         self.passing(np.asarray(psi), 0, -1) + g0*math.sqrt(-psi))
-                    return (wind + np.exp(-tau)*self.photo(psi, 0, pd)*math.sqrt(math.pi*t)/2
+                    return (wind + np.exp(-tau)*self.photo_density(wall, -psi)
                             + below - self.ions(-psi))
 
                 floor = max(depths[-1] - 4, -0.999999*self.ion_limit)
@@ -163,37 +178,49 @@ class _Presheath(FixedReservoirOrbits):
                 depths.append(psi)
             psi = depths[-1]
             cuts = np.sqrt(np.maximum(np.asarray(depths[::-1])-psi, 0))
-            flux = np.sum(self.panel(lambda v: v*back(psi+v*v, psi), cuts[:-1], cuts[1:]))
-            current = self.influx(0) + flux - self.photo(psi, 0, pd)*t/2 - self.ion_flux
+            flux = np.sum(self.split_panel(lambda v: v*back(psi+v*v, psi), cuts[:-1], cuts[1:], -psi, wall))
+            current = self.influx(0) + flux - self.emission.flux_above(wall + psi) - self.ion_flux
             return current, np.array(taus[::-1]), np.array(depths[::-1]), err
 
-        def current(pd):
-            profile = march(pd)
+        def current(wall):
+            profile = march(wall)
             return profile[0] if profile is not None else math.nan
 
-        grid = far_limit*np.r_[np.linspace(0.02, 0.98, 18), np.arange(0.981, 0.996, 0.001)]
+        def wall_at(fraction):
+            # Escaping emission at 0 V as a fraction of the outward far-wind density.
+            def gap(wall):
+                return self.photo_density(wall, 0.0, 0.0) - fraction*far_outward
+
+            if gap(0.0) <= 0:
+                return math.nan
+            top = 1.0
+            while gap(top) > 0 and top < 1e6:
+                top *= 2
+            return brentq(gap, 0.0, top, xtol=1e-14)
+
+        grid = np.r_[np.linspace(0.02, 0.98, 18), np.arange(0.981, 0.996, 0.001)]
         previous = None
-        for pd in reversed(grid):
-            value = current(pd)
+        for fraction in reversed(grid):
+            wall = wall_at(fraction)
+            value = current(wall) if math.isfinite(wall) else math.nan
             if math.isfinite(value):
                 if previous is not None and (value == 0 or np.signbit(value) != np.signbit(previous[1])):
-                    pd = brentq(current, pd, previous[0], xtol=1e-12)
+                    wall = brentq(current, previous[0], wall, xtol=1e-12)
                     break
-                previous = pd, value
+                previous = wall, value
             else:
                 previous = None
         else:
             raise ArithmeticError("no current-balanced monotone outer solution found")
-        residual, tau, psi, err = march(pd)
+        residual, tau, psi, err = march(wall)
         band = -psi[0]
-        wall = t * math.log(self.source / (pd*t/2))
         self.check_wall(wall, band)
 
         def back(energy):
             turn = np.interp(energy, psi, tau)
-            return returning(self.photo(energy, 0, pd), g0, g0, turn, 0)
+            return returning(self.photo(energy, wall), g0, g0, turn, 0)
 
-        inner = self.monotone_wall(band, wall, 0, pd, back)
+        inner = self.monotone_wall(band, wall, 0, back)
         return self.result("B_nw", wall, band, None, tau[:-1], -psi[:-1], inner, residual, err)
 
     def weak_emission(self, extent):
@@ -206,14 +233,13 @@ class _Presheath(FixedReservoirOrbits):
         if balance(0) <= 0 or balance(top) >= 0:
             raise ArithmeticError("no negative wall potential balances the fixed reservoir and source")
         d = brentq(balance, 0, top, xtol=1e-13)
-        pd = self.source * 2 / self.temperature
-        edge = _first_root_below(lambda psi: self.upstream_edge_excess(np.asarray(d-psi), d, pd),
+        edge = _first_root_below(lambda psi: self.upstream_edge_excess(np.asarray(d-psi), d, -d),
                                  d, 0.0, max(d*1e-5, 1e-12))
         if edge is None or edge >= d:
             raise ArithmeticError("no negative-potential neutral edge found above the wall")
-        tau, outer_phi, err = self.upward(d, pd, 0, edge, extent)
+        tau, outer_phi, err = self.upward(d, -d, 0, edge, extent)
         inner = self.sheath_segment(
-            lambda x: -self.upstream_edge_excess(d-edge-x, d, pd), -edge, -d, -1,
+            lambda x: -self.upstream_edge_excess(d-edge-x, d, -d), -edge, -d, -1,
             asymptotic_start=True
         )
         z, phi, field = inner
@@ -224,17 +250,15 @@ class _Presheath(FixedReservoirOrbits):
         if not lower < wall < self.ion_limit:
             raise ArithmeticError("wall is outside the unblocked positive-drop ion fluid branch")
 
-    def monotone_wall(self, band, wall, depth, pd, back):
-        t = self.temperature
-
+    def monotone_wall(self, band, wall, depth, back):
         def excess(delta):
             phi = band + delta
             zero = np.sqrt(np.maximum(phi, delta))
             low, top = np.sqrt(delta), np.sqrt(phi + depth)
             middle = np.clip(zero, low, top)
-            returning = self.panel(lambda v: back(v*v-phi[:, None]), low, middle)
-            returning += self.panel(lambda v: back(v*v-phi[:, None]), middle, top)
-            photo = self.photo(-phi, depth, pd) * math.sqrt(math.pi*t)/2 * (1+erf(np.sqrt(delta/t)))
+            returning = self.split_panel(lambda v: back(v*v-phi[:, None]), low, middle, phi, wall)
+            returning += self.split_panel(lambda v: back(v*v-phi[:, None]), middle, top, phi, wall)
+            photo = self.photo_density(wall, phi) + self.photo_density(wall, phi, high=-band)
             return self.passing(-phi, depth, 1) + photo + returning - self.ions(phi)
 
         z, phi, field = self.sheath_segment(excess, band, wall, 1, asymptotic_start=True)
@@ -281,21 +305,21 @@ def _first_root_below(function, upper, floor, step):
     return None
 
 
-def solve_presheath(reservoir: FixedReservoir, emission: MaxwellianEmission,
+def solve_presheath(reservoir: FixedReservoir, emission: MaxwellianEmission | BinnedEmission,
                     branch: Literal["A", "B_out", "B_nw", "C"], *,
                     seed: OuterWellSeed | None = None, nodes: int = 65, order: int = 96,
                     far_tau: float = 16.0) -> PresheathSolution:
     """Solve one branch of the collisionless sheath plus quasi-neutral outer region.
 
     The far reservoir is at 0 V with equal total electron and ion densities.
-    The Maxwellian emission is stationary. The outer coordinate is measured
+    The emission (half-Maxwellian or binned) is stationary. The outer coordinate is measured
     from the neutral edge, while the sheath profile starts at the wall and
     stops short of its asymptotic neutral edge.
     A numerical failure raises ArithmeticError. Pass a nearby B_out solution's
     outer_well_seed for continuation, especially for shallow outer minima.
     """
-    if not isinstance(emission, MaxwellianEmission) or emission.flux_m2_s <= 0:
-        raise ValueError("the presheath solver requires positive half-Maxwellian emission")
+    if not isinstance(emission, (MaxwellianEmission, BinnedEmission)) or not emission.flux_above(0.0) > 0:
+        raise ValueError("the presheath solver requires positive Maxwellian or binned emission")
     if not math.isclose(sum(c.density_m3 for c in reservoir.electrons), reservoir.ion_density_m3, rel_tol=1e-10):
         raise ValueError("the prescribed far reservoir must be neutral")
     if nodes < 9 or nodes % 2 != 1 or order < 24 or not math.isfinite(far_tau) or not 1 <= far_tau <= 50:

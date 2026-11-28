@@ -153,6 +153,8 @@ python examples/plot_readme_figures.py
 | [solution_atlas](../example/solution_atlas.f90) | $`J_z = 0`$ 解マップの構築・保存・読込、問い合わせ、候補探索 | [解マップ](fortran-api.md#解マップと-continuation) |
 | [field_atlas](../example/field_atlas.f90) | $`E_H`$ 指定解マップと `arclength` continuation | 同上 |
 | [matching_plane](../example/matching_plane.f90) | 面上の条件、流出スペクトルからの放出源、外部解更新と checkpoint 往復 | [シミュレータとの結合](coupling.md) |
+| [fixed_matching_plane](../example/fixed_matching_plane.f90) | 固定入射モデルを外部解にした `matching_plane` と同じ流れ。引数 `finite_column` または `presheath`（既定） | [固定入射モデルを外部解にする](coupling.md#fixed-reservoir-coupling) |
+| [fixed_combined_matching](../example/fixed_combined_matching.f90) | 固定入射モデルで面電位の格子上の候補を集め、電場と電流で選ぶ。引数 `finite_column`（既定）または `presheath` | [方式 B（壁電位を指定した候補）](coupling.md#fixed-combined) |
 | [readme_data](../example/readme_data.f90) | 代表プロファイルと Type マップの CSV データを生成 | [図を再生成する](#図を再生成する) |
 
 ### Python（`python examples/<名前>.py`）

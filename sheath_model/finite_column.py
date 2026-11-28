@@ -9,7 +9,7 @@ from scipy.interpolate import CubicSpline, PPoly
 from scipy.optimize import brentq
 
 from ._constants import EPS0, QE
-from .branch import FixedReservoir, MaxwellianEmission
+from .branch import BinnedEmission, FixedReservoir, MaxwellianEmission
 from ._fixed_orbits import FixedReservoirOrbits
 
 
@@ -114,7 +114,6 @@ def _monotone(excess, phi_min, phi_max, height, factor, points):
 
 def _turning_column(model, height_m, points, lo, upper, monotone_limit):
     """Match a two-sided turning orbit to the specified height."""
-    t = model.temperature
     factor = 2*QE*model.density/EPS0
     scale = model.speed * model.density
 
@@ -134,12 +133,12 @@ def _turning_column(model, height_m, points, lo, upper, monotone_limit):
         flux = model.escape_for_zero_current(depth)
         if not 0 < flux <= model.source:
             raise ArithmeticError("turning orbit exceeds the available emission")
-        wall_gap = t * math.log(model.source / flux)
-        if wall_gap-depth >= model.ion_limit:
+        wall_gap = model.emission.barrier(flux)
+        wall = wall_gap - depth
+        if wall >= model.ion_limit:
             raise ArithmeticError("turning orbit blocks incoming ions")
-        pd = flux * 2/t
-        inner = segment(lambda h: model.surface_excess(h, depth, pd), depth, wall_gap)
-        outer = segment(lambda h: model.upstream_edge_excess(h, depth, pd), depth, depth)
+        inner = segment(lambda h: model.surface_excess(h, depth, wall), depth, wall_gap)
+        outer = segment(lambda h: model.upstream_edge_excess(h, depth, wall), depth, depth)
         return inner, outer, flux
 
     def span(depth):
@@ -185,7 +184,7 @@ def _turning_column(model, height_m, points, lo, upper, monotone_limit):
     return FiniteColumnSolution("A", z, phi, field, flux*scale, z_min, monotone_limit)
 
 
-def solve_finite_column(reservoir: FixedReservoir, emission: MaxwellianEmission, height_m: float,
+def solve_finite_column(reservoir: FixedReservoir, emission: MaxwellianEmission | BinnedEmission, height_m: float,
                         *, branch: str | None = None, points: int = 2049, order: int = 80) -> FiniteColumnSolution:
     """Solve B, A, or C at fixed inlet VDF and upper potential 0 V.
 
@@ -196,10 +195,10 @@ def solve_finite_column(reservoir: FixedReservoir, emission: MaxwellianEmission,
     """
     if branch not in (None, "A", "B", "C") or not math.isfinite(height_m) or height_m <= 0:
         raise ValueError("use a positive finite height and branch A, B, C, or None")
-    if points < 129 or order < 24 or not isinstance(emission, MaxwellianEmission) or emission.flux_m2_s <= 0:
-        raise ValueError("use positive half-Maxwellian emission, at least 129 points and quadrature order >= 24")
+    if (points < 129 or order < 24 or not isinstance(emission, (MaxwellianEmission, BinnedEmission))
+            or not emission.flux_above(0.0) > 0):
+        raise ValueError("use positive Maxwellian or binned emission, at least 129 points and quadrature order >= 24")
     model = FixedReservoirOrbits(reservoir, emission, order)
-    t = model.temperature
     factor = 2*QE*model.density/EPS0
     scale = model.speed * model.density
 
@@ -209,7 +208,7 @@ def solve_finite_column(reservoir: FixedReservoir, emission: MaxwellianEmission,
     if available == model.source and branch in (None, "B"):
         z = np.linspace(0, height_m, points)
         zeros = np.zeros_like(z)
-        if abs(model.surface_excess(np.array(0.0), 0, available*2/t)) < 1e-12:
+        if abs(model.surface_excess(np.array(0.0), 0, 0.0)) < 1e-12:
             return FiniteColumnSolution("B", z, zeros, zeros.copy(), available*scale, height_m, math.inf)
     high = 1.0
 
@@ -221,21 +220,20 @@ def solve_finite_column(reservoir: FixedReservoir, emission: MaxwellianEmission,
 
     if branch in (None, "C") and available > model.source:
         depth = cutoff(model.source)
-        pd = model.source * 2/t
-        profile, limit = _monotone(lambda h: model.upstream_edge_excess(h, depth, pd), -depth, 0,
+        profile, limit = _monotone(lambda h: model.upstream_edge_excess(h, depth, -depth), -depth, 0,
                                    height_m, factor, points)
         if profile is None:
             raise ArithmeticError("the monotone negative-wall branch cannot span the requested height")
         z, phi, field = profile
-        return FiniteColumnSolution("C", height_m-z[::-1], phi[::-1], -field[::-1], emission.flux_m2_s, 0.0, limit)
+        return FiniteColumnSolution("C", height_m-z[::-1], phi[::-1], -field[::-1], model.source*scale, 0.0, limit)
     if branch == "C":
         raise ArithmeticError("zero current with all emitted electrons escaping requires a negative wall")
 
     limit = 0.0
     if available < model.source:
-        wall = t * math.log(model.source / available)
+        wall = model.emission.barrier(available)
         if wall < model.ion_limit:
-            profile, limit = _monotone(lambda h: model.surface_excess(h, 0, available*2/t),
+            profile, limit = _monotone(lambda h: model.surface_excess(h, 0, wall),
                                        0, wall, height_m, factor, points)
             if profile is not None and branch != "A":
                 return FiniteColumnSolution("B", *profile, available*scale, height_m, limit)

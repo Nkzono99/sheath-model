@@ -51,15 +51,20 @@ class BranchModelsTest(unittest.TestCase):
         density = quad(lambda v: reservoir.phase(np.sqrt(0.2+v*v)), 0, np.inf)[0]
         self.assertAlmostEqual(reservoir.passing_density(0.2)/density, 1.0, places=12)
         emission = BinnedEmission((0.0, 2.0, 8.0, 10.0), (1e13, 2e13, 0))
-        self.assertEqual(emission.flux_above(5), 1e13)
+        self.assertEqual(emission.flux_above(2.0), 2e13)
+        self.assertEqual(emission.flux_above(8.0), 0.0)
+        for low, high, flux in ((0, 2, 1e13), (2, 8, 2e13), (8, 10, 0)):
+            self.assertAlmostEqual(quad(emission.differential_flux, low, high)[0]/1e13, flux/1e13, places=10)
+        self.assertAlmostEqual(emission.differential_flux(2-1e-9)/emission.differential_flux(2+1e-9), 1, places=6)
+        # A tabulated exponential is reproduced, so the criterion matches the Maxwellian source.
         edges = np.arange(31, dtype=float)
         tabulated = BinnedEmission(edges, -36e-6/QE*np.diff(np.exp(-edges)))
         shape = classify_branch(reservoir, tabulated)
+        exact = classify_branch(reservoir, MaxwellianEmission(36e-6/QE, 1.0))
         self.assertEqual(shape.outcome, "A")
-        self.assertAlmostEqual(shape.emission_barrier_ev, 4.068797017, places=7)
-        # At 4 < K < 5, the tail includes the rest of its bin and all subsequent bins.
-        tail = np.exp(-5) - np.exp(-30) + (5-shape.emission_barrier_ev)*(np.exp(-4)-np.exp(-5))
-        self.assertAlmostEqual(shape.effective_emission_temperature_ev, tail/(np.exp(-4)-np.exp(-5)), places=12)
+        self.assertAlmostEqual(shape.emission_barrier_ev, exact.emission_barrier_ev, places=9)
+        self.assertAlmostEqual(shape.ratio, exact.ratio, places=9)
+        self.assertAlmostEqual(shape.effective_emission_temperature_ev, 1.0, places=9)
         offset, depth, barrier = 1.0, 1.2, 2.3
 
         def integrand(t):
@@ -69,6 +74,29 @@ class BranchModelsTest(unittest.TestCase):
         expected = 4*QE/EPS0 * quad(integrand, 0, offset, points=[barrier-2])[0]
         self.assertAlmostEqual(turning_field_difference(reservoir, emission, depth, barrier, offset),
                                expected, places=11)
+
+    def test_binned_reconstruction_keeps_bins_and_exponentials(self):
+        edges = np.r_[0, 1e-3*10**(np.arange(145)/24)]
+        bins = 1e13*(0.7*-np.diff(np.exp(-edges/2.2)) + 0.3*-np.diff(np.exp(-edges/8.0)))
+        bins[59] = 0
+        emission = BinnedEmission(edges, bins)
+        for k in range(50, 70):
+            integral = quad(emission.differential_flux, edges[k], edges[k+1], epsabs=0, epsrel=1e-12)[0]
+            self.assertLessEqual(abs(integral - bins[k]), 1e-9*max(bins[k], 1e-3*bins[50]))
+        self.assertEqual(emission.differential_flux(0.5*(edges[59]+edges[60])), 0.0)
+        exponential = BinnedEmission(edges, 1e13*-np.diff(np.exp(-edges/2.2)))
+        energies = np.array([0.5, 2.2, 9.14, 30.0])
+        np.testing.assert_allclose(exponential.differential_flux(energies), 1e13/2.2*np.exp(-energies/2.2),
+                                   rtol=1e-10)
+        self.assertAlmostEqual(exponential.barrier(1e13*np.exp(-9.14/2.2)), 9.14, places=12)
+        # The binned exponential gives the Maxwellian solution.
+        flux = 36e-6/QE
+        reference = solve_finite_column(wind(4), MaxwellianEmission(flux, 2.2), 56.5, points=513)
+        binned = solve_finite_column(wind(4), BinnedEmission(edges, flux*-np.diff(np.exp(-edges/2.2))), 56.5,
+                                     points=513)
+        self.assertEqual(binned.branch, reference.branch)
+        self.assertAlmostEqual(binned.potential_v[0], reference.potential_v[0], places=9)
+        self.assertAlmostEqual(np.min(binned.potential_v), np.min(reference.potential_v), places=9)
 
     def test_finite_column_against_short_and_tall_reference_cases(self):
         hot = MaxwellianEmission(36e-6/QE, 2.2)

@@ -163,9 +163,53 @@ class MaxwellianEmission:
         return self.flux_m2_s / self.temperature_ev * np.exp(-energy_ev / self.temperature_ev)
 
 
+_GAUSS8 = tuple(map(np.asarray, ((np.polynomial.legendre.leggauss(8)[0] + 1) / 2,
+                                  np.polynomial.legendre.leggauss(8)[1] / 2)))
+
+
+def monotone_slopes(x, y, lower_free):
+    """Node slopes of the monotone (Fritsch-Carlson) cubic through nonincreasing y.
+
+    Interior slopes are weighted harmonic means of the adjacent secants (zero beside a
+    flat interval). The upper end uses the limited three-point estimate; the lower end
+    too when lower_free, and is zero otherwise.
+    """
+    x = np.asarray(x, dtype=float)
+    widths = np.diff(x)
+    delta = np.diff(np.asarray(y, dtype=float)) / widths
+    slopes = np.zeros(len(x))
+    for k in range(1, len(delta)):
+        if delta[k - 1] < 0 and delta[k] < 0:
+            w1 = 2 * widths[k] + widths[k - 1]
+            w2 = widths[k] + 2 * widths[k - 1]
+            slopes[k] = (w1 + w2) / (w1 / delta[k - 1] + w2 / delta[k])
+
+    def end(h0, h1, d0, d1):
+        if h1 is None:
+            return d0
+        value = ((2 * h0 + h1) * d0 - h0 * d1) / (h0 + h1)
+        if np.sign(value) != np.sign(d0):
+            return 0.0
+        if np.sign(d0) != np.sign(d1) and abs(value) > 3 * abs(d0):
+            return 3 * d0
+        return value
+
+    two = len(delta) > 1
+    if lower_free:
+        slopes[0] = end(widths[0], widths[1] if two else None, delta[0], delta[1] if two else None)
+    slopes[-1] = end(widths[-1], widths[-2] if two else None, delta[-1], delta[-2] if two else None)
+    return slopes
+
+
 @dataclass(frozen=True)
 class BinnedEmission:
-    """Number flux per energy bin, with constant differential flux within each bin."""
+    """Number flux per energy bin, reconstructed as a continuous spectrum.
+
+    The logarithm of the outward flux above K is the monotone cubic Hermite interpolant
+    of the cumulative bin fluxes at the edges, so every bin keeps its flux, dGamma/dK is
+    continuous and nonnegative, and an exponential spectrum is reproduced exactly. In the
+    last nonzero bin the flux itself is cubic and falls to zero with zero slope.
+    """
 
     energy_edges_ev: tuple[float, ...]
     bin_flux_m2_s: tuple[float, ...]
@@ -178,17 +222,110 @@ class BinnedEmission:
                 or np.any(np.diff(self.energy_edges_ev) <= 0)
                 or not np.all(np.isfinite(self.bin_flux_m2_s)) or min(self.bin_flux_m2_s) < 0):
             raise ValueError("invalid emission energy edges or bin fluxes")
+        edges = np.asarray(self.energy_edges_ev)
+        bins = np.asarray(self.bin_flux_m2_s)
+        tails = np.r_[np.cumsum(bins[::-1])[::-1], 0.0]
+        positive = np.flatnonzero(tails > 0)
+        last = int(positive[-1]) if positive.size else -1
+        log_slopes = np.zeros(max(last + 1, 1))
+        if last >= 1:
+            log_slopes = monotone_slopes(edges[:last + 1], np.log(tails[:last + 1]), edges[0] == 0)
+        # The final nonzero bin is cubic in the flux and ends with zero slope.
+        if last >= 0:
+            delta = -tails[last] / (edges[last + 1] - edges[last])
+            if last >= 1:
+                slope = tails[last] * log_slopes[last]
+            else:
+                slope = delta if edges[0] == 0 else 0.0
+            final = (min(max(slope, 3 * delta), 0.0), 0.0)
+        else:
+            final = (0.0, 0.0)
+        object.__setattr__(self, "_tails", tails)
+        object.__setattr__(self, "_last", last)
+        object.__setattr__(self, "_log_slopes", log_slopes)
+        object.__setattr__(self, "_final_slopes", final)
+
+    def _evaluate(self, energy):
+        """Outward flux above the energies and its derivative (arrays)."""
+        energy = np.asarray(energy, dtype=float)
+        edges = np.asarray(self.energy_edges_ev)
+        tails, last = self._tails, self._last
+        value = np.where(energy < edges[0], tails[0], 0.0)
+        slope = np.zeros(energy.shape)
+        if last < 0:
+            return value, slope
+        inside = (energy >= edges[0]) & (energy < edges[last + 1])
+        k = np.clip(np.searchsorted(edges, energy, side="right") - 1, 0, last)
+        h = edges[k + 1] - edges[k]
+        t = (energy - edges[k]) / h
+        h00, h10, h01, h11 = 2*t**3 - 3*t**2 + 1, t**3 - 2*t**2 + t, -2*t**3 + 3*t**2, t**3 - t**2
+        d00, d10, d01, d11 = (6*t**2 - 6*t)/h, 3*t**2 - 4*t + 1, (-6*t**2 + 6*t)/h, 3*t**2 - 2*t
+        logs = np.log(np.maximum(tails[:last + 1], np.finfo(float).tiny))
+        slopes = np.r_[self._log_slopes, 0.0]
+        a = logs[k]
+        b = logs[np.minimum(k + 1, last)]
+        ma, mb = slopes[k], slopes[np.minimum(k + 1, last)]
+        exponent = h00*a + h10*h*ma + h01*b + h11*h*mb
+        smooth = np.exp(np.where(k < last, exponent, 0.0))
+        smooth_slope = smooth * (d00*a + d10*ma + d01*b + d11*mb)
+        fa, fb = self._final_slopes
+        final = h00*tails[last] + h10*h*fa + h11*h*fb
+        final_slope = d00*tails[last] + d10*fa + d11*fb
+        value = np.where(inside, np.where(k < last, smooth, final), value)
+        slope = np.where(inside, np.where(k < last, smooth_slope, final_slope), 0.0)
+        return value, slope
 
     def flux_above(self, barrier_ev):
-        edges = np.asarray(self.energy_edges_ev)
-        fractions = np.clip((edges[1:] - barrier_ev) / np.diff(edges), 0, 1)
-        return float(fractions @ self.bin_flux_m2_s)
+        return float(self._evaluate(barrier_ev)[0])
 
     def differential_flux(self, energy_ev):
+        return np.maximum(-self._evaluate(energy_ev)[1], 0.0)
+
+    def barrier(self, flux):
+        """Smallest normal energy above which the outward flux is at most flux > 0."""
+        if flux >= self._tails[0]:
+            return 0.0
+        k = int(np.flatnonzero(self._tails[1:] <= flux)[0])
         edges = self.energy_edges_ev
-        index = np.searchsorted(edges, energy_ev, side="right") - 1
-        values = np.r_[0.0, np.asarray(self.bin_flux_m2_s) / np.diff(edges), 0.0]
-        return values[index + 1]
+        if self._tails[k] <= flux:
+            return float(edges[k])
+        return brentq(lambda e: self.flux_above(e) - flux, edges[k], edges[k + 1], xtol=1e-15)
+
+    def speed_integral(self, shift, low, high):
+        """Integral of dGamma/dK(w*w + shift) over w in [low, high].
+
+        Each bin is split into subpanels of at most two e-folds of the outward flux, with
+        eight-point Gauss-Legendre in w on each. Bins carrying less than 1e-15 of the
+        total flux are skipped.
+        """
+        shift, low, high = np.broadcast_arrays(*(np.asarray(v, dtype=float) for v in (shift, low, high)))
+        edges = np.asarray(self.energy_edges_ev)
+        total = np.zeros(shift.shape)
+        x, w = _GAUSS8
+        # Only bins between the end energies contribute; above the last nonnegligible bin the tail is skipped.
+        high_energy = np.max(np.where(high > low, high*high + shift, -np.inf), initial=-np.inf)
+        low_energy = np.min(np.where(high > low, low*low + shift, np.inf), initial=np.inf)
+        first = max(int(np.searchsorted(edges, low_energy, side="right")) - 1, 0) if np.isfinite(low_energy) else 0
+        lows, highs = [], []
+        for k in range(first, self._last + 1):
+            if edges[k] >= high_energy or self._tails[k] <= 1e-15 * self._tails[0]:
+                break
+            if self._tails[k] - self._tails[k + 1] <= 1e-15 * self._tails[0]:
+                continue
+            drop = math.log(self._tails[k] / self._tails[k + 1]) if k < self._last else 1.0
+            count = min(max(int(math.ceil(drop / 2)), 1), 64)
+            marks = edges[k] + (edges[k + 1] - edges[k]) * np.arange(count + 1) / count
+            lows.append(marks[:-1])
+            highs.append(marks[1:])
+        if not lows:
+            return total
+        lows, highs = np.concatenate(lows), np.concatenate(highs)
+        a = np.maximum(low[..., None], np.sqrt(np.maximum(lows - shift[..., None], 0)))
+        b = np.maximum(np.minimum(high[..., None], np.sqrt(np.maximum(highs - shift[..., None], 0))), a)
+        speed = a[..., None] + (b - a)[..., None] * x
+        values = self.differential_flux(speed**2 + shift[..., None, None])
+        total += np.sum((b - a) * (values @ w), axis=-1)
+        return total
 
 
 @dataclass(frozen=True)
@@ -208,14 +345,9 @@ def _emission_at_minimum(emission, flux, total_flux, speed_unit):
         barrier = temperature * math.log(total_flux / flux)
         return barrier, flux / speed_unit * math.sqrt(math.pi / temperature), flux / temperature
     if isinstance(emission, BinnedEmission):
-        edges = np.asarray(emission.energy_edges_ev)
-        bins = np.asarray(emission.bin_flux_m2_s)
-        tails = np.r_[np.cumsum(bins[::-1])[::-1], 0.0]
-        k = int(np.searchsorted(-tails, -flux, side="right") - 1)
-        barrier = edges[k + 1] - (flux - tails[k + 1]) / bins[k] * (edges[k + 1] - edges[k])
-        widths = np.sqrt(np.maximum(edges - barrier, 0))
-        density = 2 / speed_unit * (np.diff(widths) @ (bins / np.diff(edges)))
-        return barrier, density, bins[k] / (edges[k + 1] - edges[k])
+        barrier = emission.barrier(flux)
+        density = 2 / speed_unit * float(emission.speed_integral(barrier, 0.0, math.inf))
+        return barrier, density, float(emission.differential_flux(barrier))
     high = 1.0
     while emission.flux_above(high) > flux and high < 1e12:
         high *= 2

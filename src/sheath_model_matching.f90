@@ -13,6 +13,7 @@ module sheath_model_matching
   use sheath_model_state, only: plasma_input, prepare_plasma_params, boundary_field
   use sheath_model_search, only: sheath_search_options, sheath_search_diagnostics, valid_search_options
   use sheath_model_scalar_search, only: find_scalar_roots
+  use sheath_model_selection, only: select_combined_candidate
   use sheath_model_equilibrium, only: sheath_equilibrium_input, sheath_equilibrium_result, &
       prepare_equilibrium_params => prepare_params
   use sheath_model_field, only: prescribed_field_input, prescribed_field_result
@@ -58,11 +59,35 @@ module sheath_model_matching
     real(dp) :: upstream_field_deficit_v_m = 0.0_dp
   end type sheath_matching_conditions
 
+  !> Plane thresholds and the upstream electron flux at a local plane potential; the fixed-reservoir conditions
+  !! add their own specific procedures to these generic names.
+  interface plane_electron_access_energy_ev
+    module procedure zhao_electron_access_energy_ev
+  end interface plane_electron_access_energy_ev
+  interface plane_ion_access_energy_ev
+    module procedure zhao_ion_access_energy_ev
+  end interface plane_ion_access_energy_ev
+  interface plane_electron_escape_threshold_ev
+    module procedure zhao_electron_escape_threshold_ev
+  end interface plane_electron_escape_threshold_ev
+  interface plane_ion_escape_threshold_ev
+    module procedure zhao_ion_escape_threshold_ev
+  end interface plane_ion_escape_threshold_ev
+  interface plane_electron_inward_flux_m2_s
+    module procedure zhao_electron_inward_flux_m2_s
+  end interface plane_electron_inward_flux_m2_s
+
   !> Build matching conditions from a J=0 or prescribed-field root and the input it was solved for.
   !! The root's potentials and electron normalization are re-evaluated with the input; no search is made.
   interface evaluate_matching_conditions
     module procedure matching_from_equilibrium, matching_from_field
   end interface evaluate_matching_conditions
+  interface matching_states_at
+    module procedure zhao_matching_states_at
+  end interface matching_states_at
+  interface select_combined_matching_conditions
+    module procedure zhao_select_combined
+  end interface select_combined_matching_conditions
 
 contains
 
@@ -70,7 +95,7 @@ contains
   !! Tests B or C and brackets Type A connections on the supplied increasing gap grid [V]
   !! below min(phi_H,0). Its default is 33 logarithmic points from 0.1 mV to sqrt(10) V.
   !! A finite scan can miss roots. search governs acceptance of an upstream negative-E^2 band.
-  subroutine matching_states_at(input, plane_potential_v, candidates, status, message, minimum_gaps_v, search)
+  subroutine zhao_matching_states_at(input, plane_potential_v, candidates, status, message, minimum_gaps_v, search)
     class(plasma_input), intent(in) :: input
     real(dp), intent(in) :: plane_potential_v
     type(sheath_matching_conditions), allocatable, intent(out) :: candidates(:)
@@ -152,69 +177,29 @@ contains
       trial%upstream_field_deficit_v_m = deficit
       candidates = [candidates, trial]
     end subroutine
-  end subroutine matching_states_at
+  end subroutine zhao_matching_states_at
 
   !> Select a connected exterior candidate by the weighted mismatch in inner field and current.
   !! sigma_current is the uncertainty in J/(e Gamma_i). The caller can assemble the candidate grid
   !! in parallel. On success target_index locates the minimum and selected_index locates the updated
   !! state of that type nearest the relaxed potential. max_step_v=0 disables the step cap.
-  subroutine select_combined_matching_conditions(candidates, previous, inner_field_v_m, sigma_field_v_m, &
+  subroutine zhao_select_combined(candidates, previous, inner_field_v_m, sigma_field_v_m, &
       sigma_current, relaxation, max_step_v, selected_index, target_index, status, message)
     type(sheath_matching_conditions), intent(in) :: candidates(:), previous
     real(dp), intent(in) :: inner_field_v_m, sigma_field_v_m, sigma_current, relaxation, max_step_v
     integer, intent(out) :: selected_index, target_index
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
-    real(dp) :: score, best, ion_current, step, proposed, distance, closest
+    character(len=1) :: branches(size(candidates))
     integer :: i
-    logical :: usable(size(candidates))
-
-    selected_index = 0
-    target_index = 0
-    status = SHEATH_INVALID_ARGUMENT
-    message = 'Combined matching requires a valid previous state and finite field/current scales and update controls.'
-    if (.not. previous%valid) return
-    if (.not. all(ieee_is_finite([inner_field_v_m, sigma_field_v_m, sigma_current, relaxation, max_step_v, &
-        previous%plane_potential_v]))) return
-    if (min(sigma_field_v_m, sigma_current) <= 0.0_dp .or. max_step_v < 0.0_dp) return
-    if (relaxation <= 0.0_dp .or. relaxation > 1.0_dp) return
-
-    best = huge(1.0_dp)
-    usable = .false.
     do i = 1, size(candidates)
-      if (.not. candidates(i)%valid) cycle
-      ion_current = qe*candidates(i)%ion_inward_flux_m2_s
-      if (ion_current <= 0.0_dp) cycle
-      if (.not. all(ieee_is_finite([ion_current, candidates(i)%plane_field_v_m, candidates(i)%net_current_a_m2, &
-          candidates(i)%plane_potential_v, candidates(i)%electron_path_minimum_v]))) cycle
-      score = hypot((candidates(i)%plane_field_v_m - inner_field_v_m)/sigma_field_v_m, &
-          (candidates(i)%net_current_a_m2/ion_current)/sigma_current)
-      if (.not. ieee_is_finite(score)) cycle
-      usable(i) = .true.
-      if (score >= best) cycle
-      best = score
-      target_index = i
+      branches(i) = candidates(i)%branch
     end do
-    status = SHEATH_NO_PHYSICAL_SOLUTION
-    message = 'No finite, valid exterior candidate for combined matching.'
-    if (target_index == 0) return
-
-    step = relaxation*(candidates(target_index)%plane_potential_v - previous%plane_potential_v)
-    if (max_step_v > 0.0_dp) step = sign(min(abs(step), max_step_v), step)
-    proposed = previous%plane_potential_v + step
-    closest = huge(1.0_dp)
-    do i = 1, size(candidates)
-      if (.not. usable(i) .or. candidates(i)%branch /= candidates(target_index)%branch) cycle
-      distance = abs(candidates(i)%plane_potential_v - proposed) &
-          + 1e-3_dp*abs(candidates(i)%electron_path_minimum_v - candidates(target_index)%electron_path_minimum_v)
-      if (distance >= closest) cycle
-      closest = distance
-      selected_index = i
-    end do
-    if (selected_index == 0) return
-    status = SHEATH_OK
-    message = ''
-  end subroutine select_combined_matching_conditions
+    call select_combined_candidate(candidates%valid, candidates%plane_potential_v, candidates%plane_field_v_m, &
+        candidates%net_current_a_m2, qe*candidates%ion_inward_flux_m2_s, candidates%electron_path_minimum_v, &
+        branches, previous%valid, previous%plane_potential_v, inner_field_v_m, sigma_field_v_m, sigma_current, &
+        relaxation, max_step_v, selected_index, target_index, status, message)
+  end subroutine zhao_select_combined
 
   subroutine matching_from_equilibrium(input, root, conditions, status, message)
     class(sheath_equilibrium_input), intent(in) :: input
@@ -301,53 +286,53 @@ contains
 
   !> Normal energy [eV] an upstream electron needs at infinity to reach a plane at local potential plane_potential_v:
   !! -min(plane_potential_v, electron_path_minimum_v, 0). Zero when no potential repels it.
-  pure real(dp) function plane_electron_access_energy_ev(conditions, plane_potential_v) result(energy_ev)
+  pure real(dp) function zhao_electron_access_energy_ev(conditions, plane_potential_v) result(energy_ev)
     type(sheath_matching_conditions), intent(in) :: conditions
     real(dp), intent(in) :: plane_potential_v
     energy_ev = -min(plane_potential_v, conditions%electron_path_minimum_v, 0.0_dp)
-  end function plane_electron_access_energy_ev
+  end function zhao_electron_access_energy_ev
 
   !> Normal energy [eV] an upstream ion needs at infinity to reach a plane at local potential plane_potential_v:
   !! max(plane_potential_v, ion_path_maximum_v, 0).
-  pure real(dp) function plane_ion_access_energy_ev(conditions, plane_potential_v) result(energy_ev)
+  pure real(dp) function zhao_ion_access_energy_ev(conditions, plane_potential_v) result(energy_ev)
     type(sheath_matching_conditions), intent(in) :: conditions
     real(dp), intent(in) :: plane_potential_v
     energy_ev = max(plane_potential_v, conditions%ion_path_maximum_v, 0.0_dp)
-  end function plane_ion_access_energy_ev
+  end function zhao_ion_access_energy_ev
 
   !> Normal energy [eV] at the plane above which an electron leaving outward passes the outer sheath:
   !! plane_potential_v - min(plane_potential_v, electron_path_minimum_v). Below it the electron returns with the same
   !! normal energy.
-  pure real(dp) function plane_electron_escape_threshold_ev(conditions, plane_potential_v) result(energy_ev)
+  pure real(dp) function zhao_electron_escape_threshold_ev(conditions, plane_potential_v) result(energy_ev)
     type(sheath_matching_conditions), intent(in) :: conditions
     real(dp), intent(in) :: plane_potential_v
     energy_ev = plane_potential_v - min(plane_potential_v, conditions%electron_path_minimum_v)
-  end function plane_electron_escape_threshold_ev
+  end function zhao_electron_escape_threshold_ev
 
   !> Normal energy [eV] at the plane above which an ion leaving outward passes the outer sheath:
   !! max(plane_potential_v, ion_path_maximum_v) - plane_potential_v.
-  pure real(dp) function plane_ion_escape_threshold_ev(conditions, plane_potential_v) result(energy_ev)
+  pure real(dp) function zhao_ion_escape_threshold_ev(conditions, plane_potential_v) result(energy_ev)
     type(sheath_matching_conditions), intent(in) :: conditions
     real(dp), intent(in) :: plane_potential_v
     energy_ev = max(plane_potential_v, conditions%ion_path_maximum_v) - plane_potential_v
-  end function plane_ion_escape_threshold_ev
+  end function zhao_ion_escape_threshold_ev
 
   !> Number flux [1/(m^2 s)] of upstream electrons reaching a plane at local potential plane_potential_v: the
   !! inward-drifting Maxwellian of the conditions restricted to the access energy,
   !! N_e v_th/(2 sqrt(pi)) [exp(-(b-u)^2) + sqrt(pi) u erfc(b-u)] with v_th = sqrt(2 e T_e/m_e),
   !! b = sqrt(K_access/T_e) and u = v_d/v_th. At the plane potential of the conditions it equals
   !! electron_inward_flux_m2_s. NaN for a nonpositive temperature or mass.
-  pure real(dp) function plane_electron_inward_flux_m2_s(conditions, plane_potential_v, electron_mass_kg) result(flux)
+  pure real(dp) function zhao_electron_inward_flux_m2_s(conditions, plane_potential_v, electron_mass_kg) result(flux)
     type(sheath_matching_conditions), intent(in) :: conditions
     real(dp), intent(in) :: plane_potential_v, electron_mass_kg
     real(dp) :: thermal_speed, b, u
     flux = ieee_value(0.0_dp, ieee_quiet_nan)
     if (.not. (conditions%electron_temperature_ev > 0.0_dp .and. electron_mass_kg > 0.0_dp)) return
     thermal_speed = sqrt(2.0_dp*qe*conditions%electron_temperature_ev/electron_mass_kg)
-    b = sqrt(plane_electron_access_energy_ev(conditions, plane_potential_v)/conditions%electron_temperature_ev)
+    b = sqrt(zhao_electron_access_energy_ev(conditions, plane_potential_v)/conditions%electron_temperature_ev)
     u = conditions%electron_drift_mps/thermal_speed
     flux = conditions%electron_reservoir_density_m3*thermal_speed/(2.0_dp*sqrt(pi))* &
         (exp(-(b - u)**2) + sqrt(pi)*u*erfc(b - u))
-  end function plane_electron_inward_flux_m2_s
+  end function zhao_electron_inward_flux_m2_s
 
 end module sheath_model_matching

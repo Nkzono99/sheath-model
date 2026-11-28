@@ -1,6 +1,6 @@
 # 粒子シミュレータとの結合
 
-このページでは、PIC や BEM などの粒子シミュレータの計算領域の上端面（**matching plane**）を、その上に広がる平面・定常の外部 1 次元シースへ接続するための **Fortran API** と、利用側が担う責務を説明します。
+このページでは、PIC や BEM などの粒子シミュレータの計算領域の上端面（**matching plane**）を、その上に広がる平面・定常の外部 1 次元シースへ接続するための **Fortran API** と、利用側が担う責務を説明します。外部シースには Zhao モデル（第 2〜6 節）と固定入射モデル（[第 7 節](#fixed-reservoir-coupling)）を使えます。
 
 本ライブラリはシミュレータ固有の概念（粒子種 ID・メッシュ幾何・面積・超粒子重み・MPI 通信など）を持ちません。BEACH で採用されているほか、EMSES など任意の粒子シミュレータから同じ手順で利用できます。
 
@@ -14,13 +14,14 @@
 4. [流出スペクトルから放出源を作る](#流出スペクトルから放出源を作る)
 5. [更新方式 A：零電流での反復と checkpoint](#外部解を更新する)
 6. [更新方式 B：電場と電流を合わせる候補選択](#combined-matching)
-7. [MPI での運用と利用側の責務](#mpi-での使い方)
+7. [固定入射モデルを外部解にする](#fixed-reservoir-coupling)
+8. [MPI での運用と利用側の責務](#mpi-での使い方)
 
 ---
 
 <a id="構成"></a>
 
-## 1. 結合の仕組みと 2 つの更新方式
+## 1. 結合の仕組みと外部モデル・更新方式
 
 ![結合の概念図。物体表面の上にシミュレータの計算領域、その上端の matching plane（外部モデルの z=0）、さらに外部シースと上流がある。外部モデルから面の条件を渡し、シミュレータから流出電子のエネルギー別流束を返して窓ごとに更新する。](figures/matching_plane_coupling.png)
 
@@ -33,6 +34,15 @@
 - **放出電子の定義（重要）**：外部モデルにとって、**面を外向き（$`+z`$ 向き）に通過する電子は由来を問わずすべて放出電子** です。表面由来の光電子・二次電子だけでなく、**計算領域内で反射して面を外へ抜けた上流電子も含めます**。面より内側で表面へ戻った電子は足し戻しません（[検証記録](../outputs/boundary_validation_20260923/REPORT.md)）。
 - **零電流と粒子種への配分**：$`J_z = 0`$ の外部根では、面へ入る上流電子を外部モデル側で吸収として数え、反射して面を出る電子を放出源に含めます（障壁を越える分が `escape`）。両者を合わせると面の正味電流収支と整合します。外部モデルは電子の由来を区別しないため、`emitted_escape_flux_m2_s` / `emitted_return_flux_m2_s` を各粒子種へどう配分するかは利用側で決めます（追跡で決まる二次電子・反射電子に観測値を充て、残りを光電子に割り当てると窓内でも電荷収支が閉じます）。
 - **弱連成**：一定の観測期間（窓）に計測した流出から定常の外部解を解き直し、次の窓に適用します。外部解は各窓での定常解であり、結合ループの収束や動的安定性は保証しません。
+
+### 外部モデルの選び方
+
+| 外部モデル | 上流の扱い | 使う型 |
+| --- | --- | --- |
+| **Zhao モデル** | 半無限の準中性上流。背景電子の規格化 $`N_e`$ を未知数として解く | `plasma_input`、`sheath_solver`、`sheath_matching_conditions`、`sheath_matching_iteration` |
+| **固定入射モデル** | 遠方の電子分布と密度を固定し、面の上に 0 V の上端を置く有限箱、または電子置換のある準中性の外側領域で閉じる | `fixed_reservoir_input`、`fixed_reservoir_solver`、`fixed_reservoir_matching_conditions`、`fixed_reservoir_matching_iteration`（[第 7 節](#fixed-reservoir-coupling)） |
+
+手順・総称名・純関数は共通で、以下の第 2〜6 節は Zhao モデルの型で説明します。固定入射モデルでの違いは第 7 節にまとめています。
 
 ### 2 つの更新方式の選び方
 
@@ -310,9 +320,115 @@ end program combined_matching_example
 
 ---
 
+<a id="fixed-reservoir-coupling"></a>
+
+## 7. 固定入射モデルを外部解にする
+
+[固定入射モデル](model.md#fixed-reservoir) は、遠方の電子分布と密度を固定したまま外部シースを解きます。Zhao モデルのように $`N_e`$ を調整しないため、上流の電子分布を観測値などで決めたい場合に使います。閉じ方は `fixed_reservoir_solver%closure` で選びます。
+
+- `'finite_column'`：面から高さ `height_m` に 0 V の上端を置く有限箱（枝 `A` / `B` / `C`）
+- `'presheath'`：無衝突シースの外に電子置換のある準中性の外側領域（枝 `A` / `B_out` / `B_nw` / `C`）
+
+基本ワークフロー（[第 2 節](#結合の流れ)）と放出源の作り方（[第 4 節](#流出スペクトルから放出源を作る)）は同じです。初期化から更新・checkpoint 往復までのサンプルが [example/fixed_matching_plane.f90](../example/fixed_matching_plane.f90) にあります（引数で閉じ方を選びます。既定は `presheath`）。
+
+```bash
+fpm run --example fixed_matching_plane -- finite_column
+```
+
+### Zhao モデルとの対応
+
+| 役割 | Zhao モデル | 固定入射モデル |
+| --- | --- | --- |
+| 上流と放出源 | `plasma_input` | `fixed_reservoir_input`（[Fortran API](fortran-api.md#fixed-reservoir-input)） |
+| 数値設定 | `sheath_solver` | `fixed_reservoir_solver`（`closure` で閉じ方を選ぶ） |
+| 面上の条件 | `sheath_matching_conditions` | `fixed_reservoir_matching_conditions` |
+| 条件の生成 | `evaluate_matching_conditions(input, root, ...)` | 同じ総称名。`root` は `finite_column_result` または `presheath_result` |
+| 方式 A | `sheath_matching_iteration` | `fixed_reservoir_matching_iteration`（型束縛手続きは同じ） |
+| 方式 B | `matching_states_at(input, phi, ...)` | `matching_states_at(reservoir, solver, phi, ...)`。選択は同じ総称名 |
+| 到達・脱出の判定 | `plane_*` の純関数 | 同じ総称名。追加で `plane_electron_reflection_threshold_ev` |
+
+### 条件型の違い（`fixed_reservoir_matching_conditions`）
+
+面電位・面電場・経路電位・流束・電流の成分は [第 3 節](#面上の条件を取り出す) と同じ名前・単位です。違うのは次の成分です。
+
+| 成分 | 単位・意味 |
+| --- | --- |
+| `closure`, `branch` | 閉じ方（`'finite_column'` / `'presheath'`）と枝（5 文字） |
+| `electron_path_minimum_v` | 面と遠方の間で電子が越える最低電位 [V]（`A` と `B_out` は谷、他は `0`） |
+| `electrons(:)`, `electron_mass_kg` | 遠方の電子成分と電子質量（Zhao モデルの $`N_e`$・温度・ドリフトの代わり） |
+| `electron_reflection_potential_v` | 面を出た電子のうち、そのまま戻る電子の最も低い折り返し電位 [V]（`B_out`・`B_nw` は準中性接合点の帯、他は経路の最低電位） |
+| `emitted_reflected_flux_m2_s` | 戻る放出電子 `emitted_return_flux_m2_s` のうち、変化せずに戻る分 [m⁻² s⁻¹] |
+| `replaced_return_energy_edges_ev(:)`, `replaced_return_flux_m2_s(:)` | 外側領域で置換されて面へ戻る電子の遠方エネルギー $`E`$ の bin 境界 [eV] と bin ごとの数流束 [m⁻² s⁻¹]。面での法線エネルギーは $`K = E + \phi_{\mathrm{loc}}`$。置換がなければ空 |
+
+上流の帯の成分（`upstream_negative_band_v` など）はありません。`plane_electron_inward_flux_m2_s(conditions, phi_loc_v, electron_mass_kg)` は電子成分ごとの到達流束の和で、`electron_mass_kg` が 0 以下なら条件に保存した質量を使います。注入では各成分の壁向き半分を $`K_\infty \ge K_{\mathrm{acc},e}`$ に制限して標本化します。
+
+<a id="fixed-reflection"></a>
+
+### 流出電子の 3 区分
+
+面を外へ出た電子は、法線エネルギー $`K`$ で 3 つに分けます。$`K_{\mathrm{refl}} =`$ `plane_electron_reflection_threshold_ev(plane, phi_loc_v)`、$`K_{\mathrm{esc}} =`$ `plane_electron_escape_threshold_ev(plane, phi_loc_v)` です。
+
+| 法線エネルギー | 扱い |
+| --- | --- |
+| $`K \le K_{\mathrm{refl}}`$ | 無衝突シース内で折り返す。同じ $`K`$ で面へ戻す（反射） |
+| $`K_{\mathrm{refl}} < K < K_{\mathrm{esc}}`$ | 外側領域で折り返して置換される。計算領域から除き（外部モデルが吸収）、代わりに `replaced_return_*` の表のスペクトルで注入する |
+| $`K \ge K_{\mathrm{esc}}`$ | 遠方へ脱出する。計算領域から除く |
+
+置換が起きるのは外側領域付きの `B_out` と `B_nw` だけです。他の枝では $`K_{\mathrm{refl}} = K_{\mathrm{esc}}`$ となり、[第 3 節](#粒子の注入反射除去) の 2 区分と同じです。流出の集計（[第 4 節](#流出スペクトルから放出源を作る)）では、除く電子も含めてすべての外向き通過を反射処理の前に数えます。
+
+```fortran
+k_refl = plane_electron_reflection_threshold_ev(plane, phi_loc_v)
+k_esc = plane_electron_escape_threshold_ev(plane, phi_loc_v)
+if (electron_normal_energy_ev <= k_refl) then
+  ! 同じ法線エネルギーで面へ戻す
+else
+  ! 計算領域から除く（k_esc 未満なら置換分として表のスペクトルで注入する）
+end if
+```
+
+### 方式 A（`fixed_reservoir_matching_iteration`）
+
+型束縛手続きと失敗時の扱いは [第 5 節](#外部解を更新する) と同じです（`initialize(reservoir, solver, ...)`、`read_state(unit, reservoir, solver, ...)`）。
+
+- **`branch`**：`'auto'`（既定）または閉じ方の枝の 1 つ。明示した枝だけを試します。
+- **初回の試行順（`auto`）**：`initial_order` に枝名を空白区切りで渡せます（例：`'B_out B_nw A C'`）。省略時は、有限箱では単調解を先に試す `solve_finite_column` の既定の探索、外側領域では 0 V でも全放出が脱出するなら `C` から、それ以外は [分岐判定](model.md#fixed-reservoir) の結果に応じて `A` または `B_out` から試します。
+- **更新**：現在の枝を先頭に残りの枝を試します。`B_out` は前回の谷を、`B_nw` は前回の面電位を初期値に使います。
+- **checkpoint**：`read_state` は保存した放出源で保存した枝だけを解き直します（`B_out` は保存した谷から）。`closure` は渡した `solver` と一致する必要があります。
+
+<a id="fixed-combined"></a>
+
+### 方式 B（壁電位を指定した候補）
+
+固定入射モデルでも、各面電位で零電流の条件を外して解いた候補（[壁電位を指定した解](model.md#fixed-reservoir-at-wall)）から、[第 6 節](#combined-matching) と同じ目的関数で選びます。
+
+```fortran
+call matching_states_at(reservoir, solver, plane_potential_v, candidates, status, message [, seed])
+call select_combined_matching_conditions(candidates, previous, inner_field_v_m, &
+    sigma_field_v_m, sigma_current, relaxation, max_step_v, &
+    selected_index, target_index, status, message)
+```
+
+| 閉じ方 | 1 つの面電位で返す候補 |
+| --- | --- |
+| `finite_column` | 面電位が正なら `B`、負なら `C` と、谷の深さの走査で見つかった `A` の全根 |
+| `presheath` | 負なら `C` と `A`、0 V 以上なら `A`・`B_out`（`A` が見つからないときだけ）・`B_nw` |
+
+- `reservoir` は最新の放出源を `emission` に持つ入力、`solver%closure` が閉じ方を決めます。`seed`（`outer_well_seed`）は外側領域の `B_out` を近い谷から継続するときに渡します（有限箱では指定不可）。
+- 候補がなければ長さ 0 の配列と、`SHEATH_NO_PHYSICAL_SOLUTION` または `SHEATH_NUMERICAL_FAILURE` を返します。有限の走査のため、格子より狭い有効な深さの窓や近接した 2 根は見落とすことがあります（[ソルバーの注意](fortran-api.md#fixed-reservoir-solver)）。
+- `select_combined_matching_conditions` は `previous` と `closure` が異なる候補を使いません。
+- 1 電位あたりの計算時間（release・1 コア）は、有限箱（`column_points = 1025`）で 0.3〜0.5 s、外側領域（`presheath_order = 48`）で約 1.2 s です。
+
+前の状態のまわりの電位格子で候補を集めて選ぶ例が [example/fixed_combined_matching.f90](../example/fixed_combined_matching.f90) にあります（引数 `finite_column`（既定）または `presheath`）。
+
+```bash
+fpm run --example fixed_combined_matching -- presheath
+```
+
+---
+
 <a id="mpi-での使い方"></a>
 
-## 7. MPI での運用と利用側の責務
+## 8. MPI での運用と利用側の責務
 
 ### MPI での推奨分担
 
@@ -321,14 +437,14 @@ end program combined_matching_example
 - **流出の集計**：各ランクで物理粒子重みを bin 集計し、窓の終わりに全ランクで `allreduce` 合算する。
 - **方式 A の更新**：全ランクが同じ放出源で `outer%update` を呼ぶ（同じバイナリ・入力なら全ランクで同じ根が得られる。念のため `status` を照合すると不一致を検出できる）。
 - **checkpoint**：代表 1 ランクが `write_state` で書き、再開時は全ランクが同じファイルを `read_state` で読む。
-- **方式 B の候補列挙**：電位格子をランク間に分割して `matching_states_at` を並列実行し、候補配列を一定順序で集約してから `select_combined_matching_conditions` を呼ぶ。
+- **方式 B の候補列挙**：電位格子をランク間に分割して `matching_states_at` を並列実行し、候補配列を一定順序で集約してから `select_combined_matching_conditions` を呼ぶ。固定入射モデルでは 1 電位あたり 0.3〜1.2 s 程度かかるため（[第 7 節](#fixed-combined)）、分割の効果が大きい。
 
 ### 利用側が担う責務チェックリスト
 
 | 責務 | 実装・確認すべき事項 |
 | --- | --- |
 | **幾何と単位換算** | 面の位置・法線・面積を定義し、シミュレータ規格化単位と SI / eV を相互換算する |
-| **入射と反射** | 粒子種を上流電子・イオン・放出電子に対応づけ、接線方向を含めた注入・反射・除去を実装し、入射数流束を `electron_inward_flux_m2_s`・`ion_inward_flux_m2_s` と照合する |
+| **入射と反射** | 粒子種を上流電子・イオン・放出電子に対応づけ、接線方向を含めた注入・反射・除去を実装し、入射数流束を `electron_inward_flux_m2_s`・`ion_inward_flux_m2_s` と照合する。固定入射モデルの `B_out`・`B_nw` では置換されて戻る電子も注入する（[流出電子の 3 区分](#fixed-reflection)） |
 | **電位・電場** | $`\phi_H`$ の Dirichlet か $`E(H^+)`$ の Neumann かを選び、符号と基準を `plane_potential_v`・`plane_field_v_m` と揃える |
 | **流出の集計** | 由来を問わず外向き通過電子を**反射処理の前**に数え（Type A で上から戻る遅い電子も放出源に含まれる）、`emitted_*_flux_m2_s` と照合する |
 | **更新の制御** | 時間積分・更新間隔・失敗時の扱い・`relative_change()` による収束判断を管理する |

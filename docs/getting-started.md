@@ -145,7 +145,7 @@ print(f"J_net   = {fluxes['J_net_Apm2']:.3e} A/m^2")
 ```
 
 - 入口速度や放出源を直接指定したい場合は [`FixedEntryParams`](python-api.md#fixedentryparams) を使います。
-- 遠方の電子分布を固定したい場合は [固定入射モデルの計算例](python-api.md#fixed-reservoir) を参照してください。
+- 遠方の電子分布を固定したい場合は [固定入射モデルの計算例](python-api.md#fixed-reservoir) を参照してください（Fortran 版は [`fixed_reservoir_solver`](fortran-api.md#fixed-reservoir)）。
 - コマンドラインから手軽に試すこともできます：
 
   ```bash

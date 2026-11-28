@@ -12,7 +12,7 @@ module sheath_model_emission
   public :: emitted_density_integral, emitted_sqrt_coefficient
   public :: emitted_upper_delta_scaled
   public :: log_energy_edges, energy_bin, observed_outflow_source, log_energy_bin_count, log_energy_bin
-  public :: write_emission_source, read_emission_source
+  public :: write_emission_source, read_emission_source, emission_definition
 
   !> Outward boundary distribution: analytic Maxwellian or piecewise constant dGamma/dK.
   !! Construct with maxwellian_emission or binned_emission; no history is stored.
@@ -497,6 +497,26 @@ contains
       value = 1.0_dp - exp(x)
     end if
   end function
+
+  !> Defining data of a validated source: bin edges [eV] and fluxes [m^-2 s^-1] when binned, otherwise the
+  !! Maxwellian total outward number flux [m^-2 s^-1] and temperature [eV] with empty arrays.
+  pure subroutine emission_definition(source, mass_kg, binned, outward_flux_m2_s, temperature_ev, edges_ev, flux_m2_s)
+    type(emission_source), intent(in) :: source
+    real(dp), intent(in) :: mass_kg
+    logical, intent(out) :: binned
+    real(dp), intent(out) :: outward_flux_m2_s, temperature_ev
+    real(dp), allocatable, intent(out) :: edges_ev(:), flux_m2_s(:)
+    real(dp) :: escape, returning
+    binned = source%binned
+    temperature_ev = source%temperature_ev
+    call emitted_fluxes(source, mass_kg, 0.0_dp, outward_flux_m2_s, escape, returning)
+    if (binned) then
+      edges_ev = source%edges_ev
+      flux_m2_s = source%flux_m2_s
+    else
+      allocate (edges_ev(0), flux_m2_s(0))
+    end if
+  end subroutine emission_definition
 
   !> Write a source to an unformatted unit; the caller owns the unit and its access mode.
   subroutine write_emission_source(source, unit, iostat)

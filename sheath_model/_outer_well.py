@@ -23,7 +23,7 @@ class OuterWellSeed:
 @dataclass(frozen=True)
 class TurningRegion:
     seed: OuterWellSeed
-    amplitude: float
+    wall: float
     potential_v: np.ndarray
     tau: np.ndarray
     current: float
@@ -35,7 +35,7 @@ class TurningRegion:
         gap = self.seed.band_above_minimum_v
         turn = self.path(np.sqrt(np.clip((depth-energy)/gap, 0, 1)))
         outward, inward = _targets(orbits, energy, depth)
-        return returning(orbits.photo(energy, depth, self.amplitude), outward, inward, turn, 0.0)
+        return returning(orbits.photo(energy, self.wall), outward, inward, turn, 0.0)
 
 
 def replacement_targets(reservoir, energy_ev, outer_depth_v=0.0):
@@ -113,36 +113,40 @@ class _TurningGrid:
         return path, right(1.0, 1)/(2*(1-cross)), extrema
 
 
-def _moments(orbits, path, s, depth, gap, amplitude):
+def _moments(orbits, path, s, depth, gap, wall):
     """Net electron excess and normalized wall current for a trial turning path."""
     tau, psi = path(s), depth - gap*s*s
     cutoff_speed = math.sqrt(gap)*s
-    photo_pass = orbits.photo_density(-psi, amplitude, depth)
+    photo_pass = orbits.photo_density(wall, -psi, depth)
     passing = orbits.passing(psi, depth, 1) + relax(photo_pass, orbits.passing(psi, depth, -1), tau)
-    # Split the energy integral at the wind potential, where the target changes law.
-    cut = np.arcsin(np.clip(np.sqrt(np.maximum(-psi, 0)) / np.maximum(cutoff_speed, 1e-100), 0, 1))
+    # Split the energy integral at the wind potential, where the target changes law, and at emission bin edges.
+    scale = np.maximum(cutoff_speed, 1e-100)[:, None]
+    energies = np.r_[0.0, orbits.emission.breaks(wall, float(np.min(psi)), depth)]
+    angles = np.arcsin(np.clip(np.sqrt(np.maximum(energies[None, :] - psi[:, None], 0)) / scale, 0, 1))
+    nodes = np.sort(np.concatenate([np.zeros_like(s)[:, None], angles, np.full_like(s, np.pi/2)[:, None]], axis=1),
+                    axis=1)
     turning_density = np.zeros_like(s)
     back_flux = np.zeros_like(s)
-    for lo, hi in ((np.zeros_like(s), cut), (cut, np.full_like(s, np.pi/2))):
+    for k in range(nodes.shape[1] - 1):
+        lo, hi = nodes[:, k], nodes[:, k + 1]
         angle = lo[:, None] + (hi-lo)[:, None]*orbits.x
         v = cutoff_speed[:, None]*np.sin(angle)
         energy = psi[:, None] + v*v
         weight = cutoff_speed[:, None]*np.cos(angle)*(hi-lo)[:, None]*orbits.w
         turn = path(s[:, None]*np.cos(angle))
         out_target, in_target = _targets(orbits, energy, depth)
-        photo = orbits.photo(energy, depth, amplitude)
+        photo = orbits.photo(energy, wall)
         outward = relax(photo, out_target, tau[:, None])
         incoming = returning(photo, out_target, in_target, turn, tau[:, None])
         turning_density += np.sum(weight*(outward + incoming), axis=-1)
         back_flux += np.sum(weight*v*incoming, axis=-1)
-    t = orbits.temperature
-    current = orbits.influx(depth) + back_flux[-1] - amplitude*t/2*np.exp(gap/t) - orbits.ion_flux
+    current = (orbits.influx(depth) + back_flux[-1] - orbits.emission.flux_above(wall + depth - gap)
+               - orbits.ion_flux)
     return passing + turning_density - orbits.ions(-psi), current
 
 
 def solve_turning_region(orbits, seed, nodes):
     """Solve neutrality, the edge fold and wall current for the turning path."""
-    t = orbits.temperature
     d0, gap0 = seed.minimum_depth_v, seed.band_above_minimum_v
     grid = _TurningGrid(nodes, gap0 > d0)
 
@@ -150,11 +154,11 @@ def solve_turning_region(orbits, seed, nodes):
         if (not np.all(np.isfinite(pars)) or np.max(np.abs(pars[:-3])) > 40
                 or np.any(np.abs(pars[-3:]) > 27)):
             return np.full(pars.shape, 1e3)
-        depth, gap, amplitude = np.exp(pars[-3:])
-        if gap-depth >= orbits.ion_limit or gap / t > 80 or (grid.split and gap <= depth):
+        depth, gap, barrier = np.exp(pars[-3:])
+        if gap-depth >= orbits.ion_limit or barrier <= depth or (grid.split and gap <= depth):
             return np.full(pars.shape, 1e3)
         path, fold, _ = grid.spline(depth, gap, np.r_[pars[:-3], 0.0])
-        excess, current = _moments(orbits, path, grid.points(depth, gap), depth, gap, amplitude)
+        excess, current = _moments(orbits, path, grid.points(depth, gap), depth, gap, barrier - depth)
         return np.r_[excess, fold, current]
 
     def jacobian(pars):
@@ -163,25 +167,26 @@ def solve_turning_region(orbits, seed, nodes):
         return np.column_stack([(residual(pars + step) - base) / dv
                                 for step, dv in zip(np.diag(increments), increments)])
 
-    p0 = seed.escaping_flux_m2_s / (orbits.speed*orbits.density) * 2/t
+    b0 = orbits.emission.barrier(seed.escaping_flux_m2_s / (orbits.speed*orbits.density))
     s0 = grid.points(d0, gap0)
     tau0 = seed.minimum_tau*(1-s0[:-1])**2
     if seed.turning_path:
         path_seed = np.asarray(seed.turning_path)
         tau0 = np.interp(s0[:-1], path_seed[:, 0], path_seed[:, 1])
-    start = np.r_[tau0, np.log([d0, gap0, p0])]
+    start = np.r_[tau0, np.log([d0, gap0, max(b0, 1.001*d0)])]
     sol = root(residual, start, jac=jacobian, options={"xtol": 3e-10})
     if np.max(np.abs(residual(sol.x))) > 3e-9:
         raise ArithmeticError(f"outer minimum collocation did not converge: {sol.message}")
-    depth, gap, amplitude = np.exp(sol.x[-3:])
+    depth, gap, barrier = np.exp(sol.x[-3:])
     path, _, critical = grid.spline(depth, gap, np.r_[sol.x[:-3], 0.0], inspect=True)
     sample = np.unique(np.r_[np.linspace(0, 1, 4*nodes), grid.points(depth, gap), critical[np.isfinite(critical)]])
     tau = path(sample)
-    new_seed = OuterWellSeed(depth, gap, tau[0], amplitude*t/2*orbits.speed*orbits.density, tuple(zip(sample, tau)))
+    escaping = orbits.emission.flux_above(barrier)*orbits.speed*orbits.density
+    new_seed = OuterWellSeed(depth, gap, tau[0], escaping, tuple(zip(sample, tau)))
     if not grid.split and gap > depth:
         return solve_turning_region(orbits, new_seed, nodes)
     reversal = np.max(np.maximum.accumulate(tau[::-1])[::-1] - tau)
     if tau[0] <= 0 or reversal > 1e-8:
         raise ArithmeticError(f"outer minimum path reverses by {reversal:g} in tau")
-    excess, current = _moments(orbits, path, sample, depth, gap, amplitude)
-    return TurningRegion(new_seed, amplitude, gap*sample**2-depth, tau, current, np.max(np.abs(excess)), path)
+    excess, current = _moments(orbits, path, sample, depth, gap, barrier - depth)
+    return TurningRegion(new_seed, barrier - depth, gap*sample**2-depth, tau, current, np.max(np.abs(excess)), path)

@@ -16,7 +16,8 @@ Fortran ライブラリの公開窓口は **`use sheath_model` のみ** です�
 6. [静的評価（`evaluate_sheath_state`）](#静的評価)
 7. [解マップと continuation](#解マップと-continuation)
 8. [探索の診断（`sheath_search_diagnostics`）](#探索の診断)
-9. [補助関数と定数](#補助関数と定数)
+9. [固定入射モデル（`fixed_reservoir_solver`）](#fixed-reservoir)
+10. [補助関数と定数](#補助関数と定数)
 
 ---
 
@@ -30,7 +31,8 @@ Fortran ライブラリの公開窓口は **`use sheath_model` のみ** です�
 | **結果・密度・診断** | [`sheath_equilibrium_result`](#j0-の結果)、[`prescribed_field_result`](#e_h-指定の結果)、[`sheath_profile_result`](#プロファイル)、[`sheath_density_result`](#局所密度)、`evaluate_density`、[`sheath_search_diagnostics`](#探索の診断) |
 | **静的評価** | [`evaluate_sheath_state`](#静的評価)、`sheath_state_result` |
 | **解マップ** | [`sheath_equilibrium_atlas`](#解マップと-continuation)、`sheath_field_atlas`、`sheath_atlas_options`、`sheath_atlas_point` |
-| **シミュレータ結合** | `sheath_matching_conditions`、`evaluate_matching_conditions`、`sheath_matching_iteration`、`matching_states_at`、`select_combined_matching_conditions`、`plane_electron_access_energy_ev`、`plane_ion_access_energy_ev`、`plane_electron_escape_threshold_ev`、`plane_ion_escape_threshold_ev`、`plane_electron_inward_flux_m2_s`、`log_energy_edges`、`log_energy_bin_count`、`log_energy_bin`、`energy_bin`、`observed_outflow_source`、`LOG_ENERGY_DEFAULT_*`（詳細は [結合 API](coupling.md)） |
+| **固定入射モデル** | [`fixed_reservoir_input`](#fixed-reservoir-input)、`reservoir_electrons`、`maxwellian_electrons`、`kappa_electrons`、[`fixed_reservoir_solver`](#fixed-reservoir-solver)、[`fixed_branch_criterion`](#fixed-reservoir-results)、`finite_column_result`、`presheath_result`、`outer_well_seed` |
+| **シミュレータ結合** | `sheath_matching_conditions`、`fixed_reservoir_matching_conditions`、`evaluate_matching_conditions`、`sheath_matching_iteration`、`fixed_reservoir_matching_iteration`、`matching_states_at`、`select_combined_matching_conditions`、`plane_electron_access_energy_ev`、`plane_ion_access_energy_ev`、`plane_electron_escape_threshold_ev`、`plane_ion_escape_threshold_ev`、`plane_electron_reflection_threshold_ev`、`plane_electron_inward_flux_m2_s`、`log_energy_edges`、`log_energy_bin_count`、`log_energy_bin`、`energy_bin`、`observed_outflow_source`、`LOG_ENERGY_DEFAULT_*`（詳細は [結合 API](coupling.md)）。結合の総称名は Zhao モデルと固定入射モデルの両方の型を受け付ける |
 | **補助関数・定数** | [`ion_density_ratio`、`ion_critical_potential`](#補助関数と定数)、`dp`、`i32`、`SHEATH_OK` ほか（[ステータス](conventions.md#ステータスとエラー処理)） |
 
 ---
@@ -81,7 +83,7 @@ plasma%emission = binned_emission( &
 | `energy_edges_ev(N+1)` | 有限・非負・厳密に昇順、$`N \ge 1`$（先頭は 0 より大きくても可） |
 | `bin_flux_m2_s(N)` | 有限・非負（すべて `0` も可） |
 
-bin 源では各 bin 内で $`g(K) =`$ `bin_flux` $`/ (K_{\mathrm{high}} - K_{\mathrm{low}})`$ が一定、範囲外は 0 です（[放出電子](model.md#放出電子)）。配列はコピーされて所有されます。不正な源は求解・評価時に `SHEATH_INVALID_ARGUMENT` になります。
+Zhao モデルの bin 源では各 bin 内で $`g(K) =`$ `bin_flux` $`/ (K_{\mathrm{high}} - K_{\mathrm{low}})`$ が一定、範囲外は 0 です（[放出電子](model.md#放出電子)）。固定入射モデルは同じ源を連続なスペクトルに再構成して使います（[bin スペクトルの再構成](model.md#fixed-binned-emission)）。配列はコピーされて所有されます。不正な源は求解・評価時に `SHEATH_INVALID_ARGUMENT` になります。
 
 **型束縛手続きと流束評価**：
 
@@ -467,9 +469,129 @@ call solver%solve_equilibrium(query, root, status, message, diagnostics)
 
 ---
 
+<a id="fixed-reservoir"></a>
+
+## 8. 固定入射モデル（`fixed_reservoir_solver`）
+
+遠方 0 V のリザーバーの電子分布と密度を固定し、有限箱または外側領域付きモデルで閉じる解法です（仮定と各枝の意味は [物理モデル：固定入射モデル](model.md#fixed-reservoir)）。Python の `classify_branch`・`solve_finite_column`・`solve_presheath` と同じ物理・同じ既定値を持ち、Fortran ではさらに壁電位を指定した解（壁電流が出力）を解けます。シミュレータとの結合は [固定入射モデルを外部解にする](coupling.md#fixed-reservoir-coupling) を参照してください。
+
+```fortran
+program fixed_reservoir_example
+  use sheath_model
+  implicit none
+  type(fixed_reservoir_input) :: reservoir
+  type(fixed_reservoir_solver) :: solver
+  type(finite_column_result) :: column
+  type(presheath_result) :: outer
+  integer(i32) :: status
+  character(len=256) :: message
+
+  ! 遠方 0 V: 4 eV・壁向き 400 km/s の電子と、温かいイオン
+  reservoir%electrons = [maxwellian_electrons(20e6_dp, 4.0_dp, 400e3_dp)]
+  reservoir%ion_density_m3 = 20e6_dp
+  reservoir%ion_entry_speed_mps = 400e3_dp
+  reservoir%ion_temperature_ev = 10.0_dp
+  ! 36 uA/m^2・2.2 eV の半 Maxwell 放出（規格化密度で指定。binned_emission も可）
+  reservoir%emission = maxwellian_emission(9.0544e8_dp, 2.2_dp)
+
+  solver%height_m = 56.5_dp
+  call solver%solve_finite_column(reservoir, column, status, message)
+  if (status /= SHEATH_OK) stop 1
+  call solver%solve_presheath(reservoir, 'B_out', outer, status, message)
+  if (status /= SHEATH_OK) stop 1
+  print '(a,a,f8.4,a)', 'finite column ', column%branch, column%wall_potential_v, ' V'
+  print '(a,a,f8.4,a)', 'presheath ', trim(outer%branch), outer%wall_potential_v, ' V'
+end program fixed_reservoir_example
+```
+
+<a id="fixed-reservoir-input"></a>
+
+### 入力（`fixed_reservoir_input`）
+
+| 成分 | 既定値 | 制約・意味 |
+| --- | --- | --- |
+| `electrons(:)` | 未確保 | 遠方の電子成分（`reservoir_electrons`）の配列。1 成分以上が必要で、各成分の分布を足し合わせる |
+| `ion_density_m3`, `ion_entry_speed_mps`, `ion_temperature_ev`, `ion_pressure_factor`, `ion_mass_kg`, `electron_mass_kg` | `plasma_input` と同じ | `plasma_input` と同じ意味と制約（温かいイオンの入口は超音速） |
+| `emission` | `plasma_input` と同じ | 境界の放出源。`maxwellian_emission` または `binned_emission`（求解には正の外向き流束が必要） |
+
+電子成分はコンストラクタ関数で作ります。密度は全速度域の数密度 [m⁻³] です。
+
+| 関数 | 成分 |
+| --- | --- |
+| `maxwellian_electrons(density_m3, temperature_ev [, drift_mps])` | 壁向き法線ドリフト `drift_mps` [m/s]（既定 0）の Maxwell 分布 |
+| `kappa_electrons(density_m3, core_temperature_ev, kappa)` | 中心静止の $`\kappa`$ 分布（有限流束のため $`\kappa > 1`$） |
+
+`reservoir_electrons` の成分は `density_m3`, `temperature_ev`, `drift_mps`, `kappa`（`0` が Maxwell）です。外側領域付きモデルでは遠方が準中性（電子密度の和 $`=`$ `ion_density_m3`、相対 $`10^{-10}`$ 以内）である必要があります。
+
+<a id="fixed-reservoir-solver"></a>
+
+### ソルバー（`fixed_reservoir_solver`）
+
+閉じ方と数値設定を保持します。求解メソッドはすべて `intent(in)` で、前回の解を保持しません。
+
+| 成分 | 既定値 | 制約・意味 |
+| --- | --- | --- |
+| `closure` | `'presheath'` | `'presheath'`（外側領域付き）または `'finite_column'`（有限箱）。求解メソッドは閉じ方を問わず呼べ、結合 API がこの値で閉じ方を選ぶ |
+| `height_m` | `0.0` | 有限箱の高さ $`H`$ [m]。有限箱の求解では正が必要 |
+| `column_points`, `column_order` | `2049`, `80` | 有限箱の電位点数（129 以上）と求積次数（24 以上） |
+| `presheath_nodes`, `presheath_order`, `far_tau` | `65`, `96`, `16.0` | 外側領域の collocation 節点数（9 以上の奇数）、求積次数（24 以上）、遠方の光学距離（1〜50） |
+| `ratio_tolerance`, `scan_points` | `1e-7`, `96` | 分岐判定の比の許容値（正）と谷の深さの走査点数（8 以上） |
+
+| メソッド | 動作 |
+| --- | --- |
+| `solver%classify_branch(input, criterion, status, message)` | 仮の中性谷底での分岐判定（[判定の定義](model.md#fixed-reservoir)）→ `fixed_branch_criterion` |
+| `solver%solve_finite_column(input, column, status, message [, branch])` | 有限箱の零電流解 → `finite_column_result`。`branch` は `'auto'`（既定：単調解を先に試し、高さに届かなければ谷のある解）、`'A'`、`'B'`、`'C'` |
+| `solver%solve_presheath(input, branch, solution, status, message [, seed, wall_guess_v])` | 外側領域付きの零電流解 → `presheath_result`。`branch` は `'A'`、`'B_out'`、`'B_nw'`、`'C'`。`seed` は近い条件の `B_out` 解の `solution%seed`（`B_out` のみ）、`wall_guess_v` は `B_nw` で最初に試す壁電位 [V] |
+| `solver%solve_finite_column_at_wall(input, wall_potential_v, columns, status, message)` | 壁電位を指定した有限箱の解をすべて返す（`allocatable` 配列）。壁電位の符号に応じた単調解（正なら B、負なら C）と、谷の深さの走査で見つかった A の全根（深さの昇順） |
+| `solver%solve_presheath_at_wall(input, wall_potential_v, solutions, status, message [, branch, seed])` | 壁電位を指定した外側領域付きの解（`allocatable` 配列）。`branch` 既定 `'auto'` は、負の壁電位で `C`・`A`、0 V 以上で `A`・`B_out`・`B_nw` を試す（`B_out` は `A` が見つからないときだけ）。`seed` は `B_out` の継続に使う |
+
+- **壁電位を指定した解**：零電流の条件を外し、壁電流を `current_residual_a_m2` に出力します（[壁電位を指定した解](model.md#fixed-reservoir-at-wall)）。見つからない枝は飛ばし、配列が空のときは、いずれかの枝が数値的に失敗していれば `SHEATH_NUMERICAL_FAILURE`、そうでなければ `SHEATH_NO_PHYSICAL_SOLUTION` です。配列は失敗時も長さ 0 で確保されます。
+- **走査の限界**：有限箱の A は谷の深さを有限個の点で走査します。無効な軌道の格子点に挟まれた格子より狭い有効な深さの窓や、走査で分解できないほど近い 2 根は見落とすことがあります。
+- **計算時間の目安**（release ビルド・1 コア）：壁電位 1 点あたり、有限箱（`column_points = 1025`）で 0.3〜0.5 s、外側領域（`presheath_order = 48`）で約 1.2 s です。外側領域は零電流の解 1 回と同程度、`B_nw` は約 0.1 s です。
+
+<a id="fixed-reservoir-results"></a>
+
+### 結果型
+
+**`fixed_branch_criterion`**：
+
+| 成分 | 意味 |
+| --- | --- |
+| `outcome` | `'A'`、`'B'`、`'marginal'`、`'no_current'`（放出 0、または障壁なしの電子流束がイオン流束以下）、`'no_minimum'`（走査点で谷の電子過剰がすべて負）、`'unresolved'`（候補を一意に絞れない） |
+| `neutral_depth_v`, `emission_barrier_ev`, `ratio`, `effective_emission_temperature_ev` | 中性谷底の深さ [V]、壁〜谷の放出障壁 [eV]、位相空間密度比 $`R`$、$`\Gamma_{\mathrm{esc}} / g(B)`$ [eV]。`A`・`B`・`marginal` のときだけ設定 |
+
+**`finite_column_result`**：
+
+| 成分 | 単位・意味 |
+| --- | --- |
+| `valid`, `branch` | 有効な解か、枝（`'A'` / `'B'` / `'C'`） |
+| `wall_potential_v`, `minimum_potential_v`, `wall_field_v_m` | 壁電位、最低電位（A は谷、B は 0、C は壁）[V]、壁の電場 $`-d\phi/dz`$ [V/m] |
+| `escaping_flux_m2_s` | 上端から抜ける放出電子の数流束 [m⁻² s⁻¹] |
+| `minimum_height_m`, `monotone_max_height_m` | 谷の高さ [m]、単調解で届く最大高さ [m]（有限の上限がなければ `huge`） |
+| `current_residual_a_m2` | 壁の $`+z`$ 向き通常電流 [A/m²]（壁へ向かう電子が正）。零電流解ではほぼ 0、壁電位を指定した解では出力 |
+| `z_m(:)`, `potential_v(:)`, `field_v_m(:)` | 壁（0 m）から上端 $`H`$ までのプロファイル |
+
+**`presheath_result`**：
+
+| 成分 | 単位・意味 |
+| --- | --- |
+| `valid`, `branch` | 有効な解か、枝（`'A'` / `'B_out'` / `'B_nw'` / `'C'`、5 文字） |
+| `wall_potential_v`, `band_potential_v` | 壁電位と準中性接合点（帯）の電位 [V] |
+| `has_minimum`, `minimum_potential_v` | 谷があるか（`B_nw` は `.false.`）と谷の電位 [V] |
+| `wall_field_v_m` | 壁の電場 [V/m] |
+| `current_residual_a_m2`, `outer_neutrality_residual_m3` | 壁電流（`finite_column_result` と同じ符号）と外側領域の準中性残差 [m⁻³] |
+| `outer_tau(:)`, `outer_potential_v(:)` | 外側領域の光学距離（接合点 $`\tau = 0`$ 起点）と電位 |
+| `sheath_z_m(:)`, `sheath_potential_v(:)`, `sheath_field_v_m(:)` | 無衝突シースのプロファイル（壁から接合点へ、漸近端の手前で停止） |
+| `turning_energy_ev(:)`, `turning_tau(:)` | `B_out`・`B_nw` で外側領域で折り返して置換される電子の遠方エネルギー（昇順）[eV] と折り返し位置 $`\tau`$ |
+| `seed` | `B_out` の継続用 `outer_well_seed` |
+
+**`outer_well_seed`**：成分は `minimum_depth_v`、`band_above_minimum_v`、`minimum_tau`、`escaping_flux_m2_s` と、任意の経路 `path_coordinate(:)`（0 = 谷 から 1 = 帯 へ厳密に増加）・`path_tau(:)` です（Python の `OuterWellSeed` と同じ量）。通常は前回の結果の `seed` をそのまま渡します。
+
+---
+
 <a id="補助関数と定数"></a>
 
-## 8. 補助関数と定数
+## 9. 補助関数と定数
 
 | 名前 | 内容 |
 | --- | --- |

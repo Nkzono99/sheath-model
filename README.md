@@ -11,8 +11,8 @@
 | 用途 | モデルと境界条件 | 得られるもの | 対応言語 | 詳細 |
 | --- | --- | --- | --- | --- |
 | **準中性の上流へつなぐ標準シースを解く** | **Zhao モデル**：上流（$`z \to \infty`$）で $`\phi = 0`$、$`E = 0`$ の準中性域を仮定し、背景電子の規格化 $`N_e`$ を未知数として解く | Type A / B / C の平衡解・プロファイル・流束・解マップ。<br>・零電流（$`J_z = 0`$）<br>・境界電場指定（$`E_H`$ 指定）<br>・任意電位での静的評価 | **Fortran**：全機能（bin 放出スペクトル含む）<br>**Python**：$`J_z = 0`$（Maxwell 源・VDF 評価含む） | [物理モデル](docs/model.md) |
-| **遠方の電子分布を固定して調べる** | **固定入射モデル**：遠方 0 V の電子分布（複数 Maxwell・$`\kappa`$ 分布）の密度をそのまま固定する | 谷底での分岐判定（Type A / B の境界）、上端 0 V の有限箱解、電子置換を伴う準中性外側領域付きプロファイル | **Python** | [固定入射モデル](docs/model.md#fixed-reservoir) |
-| **PIC 等の粒子シミュレータと結合する** | **Matching Plane 結合**：計算領域の上端面（$`z = 0`$）を外側の 1 次元シースに接続する | 面の電位・電場・粒子注入／反射条件、流出電子スペクトルからの放出源構築、零電流反復・電場電流の候補選択・checkpoint | **Fortran** | [シミュレータ結合](docs/coupling.md) |
+| **遠方の電子分布を固定して調べる** | **固定入射モデル**：遠方 0 V の電子分布（複数 Maxwell・$`\kappa`$ 分布）の密度をそのまま固定する | 谷底での分岐判定（Type A / B の境界）、上端 0 V の有限箱解、電子置換を伴う準中性外側領域付きプロファイル（Maxwell・bin 放出源）。<br>・零電流<br>・壁電位指定（壁電流が出力） | **Fortran**：全機能<br>**Python**：零電流 | [固定入射モデル](docs/model.md#fixed-reservoir) |
+| **PIC 等の粒子シミュレータと結合する** | **Matching Plane 結合**：計算領域の上端面（$`z = 0`$）を外側の 1 次元シース（Zhao モデルまたは固定入射モデル）に接続する | 面の電位・電場・粒子注入／反射条件、流出電子スペクトルからの放出源構築、零電流反復・電場電流の候補選択・checkpoint | **Fortran** | [シミュレータ結合](docs/coupling.md) |
 
 ## 計算例（Type A / B / C）
 
@@ -76,9 +76,9 @@ sheath-model = { git = "https://github.com/Nkzono99/sheath-model.git", tag = "v0
 | 環境構築、最初の計算、プロジェクトへの組み込み方 | [導入と最初の計算](docs/getting-started.md) |
 | 単位、座標・符号の規約、エラー処理、解の保証範囲 | [共通の規約](docs/conventions.md) |
 | 物理仮定、基礎方程式、Type A/B/C、固定入射モデル、適用範囲 | [物理モデル](docs/model.md) |
-| Fortran の全型・手続き・オプションの詳細仕様 | [Fortran API リファレンス](docs/fortran-api.md) |
+| Fortran の全型・手続き・オプション（固定入射モデルを含む）の詳細仕様 | [Fortran API リファレンス](docs/fortran-api.md) |
 | Python の全クラス・関数・固定入射モデル・CLI の詳細仕様 | [Python API リファレンス](docs/python-api.md) |
-| 粒子シミュレータ（matching plane）との結合手順と責務 | [粒子シミュレータとの結合](docs/coupling.md) |
+| 粒子シミュレータ（matching plane）との結合手順と責務（Zhao モデル・固定入射モデル） | [粒子シミュレータとの結合](docs/coupling.md) |
 | 規格化、非線形探索、解マップ・continuation、検証内容 | [数値解法と検証](docs/numerics.md) |
 | 模式図、Type マップの読み方、図の再生成手順、実行例一覧 | [図と計算例](docs/examples.md) |
 
