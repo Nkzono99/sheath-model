@@ -23,7 +23,7 @@
 fpm run --example fixed_entry
 ```
 
-温かいイオン（$T_i = 12\text{ eV}$、圧力係数 $3$）と固定した入口速度の条件で、零電流（$J_z = 0$）の Type A を解き、次のような出力を得ます。
+温かいイオン（$`T_i = 12`$ eV、圧力係数 3）と固定した入口速度の条件で、零電流（$`J_z = 0`$）の Type A を解き、次のような出力を得ます。
 
 ```text
 Surface potential [V]:     3.84015185
@@ -38,7 +38,7 @@ Inward ion flux [m^-2 s^-1]:   3.526109E+12
 2. **`sheath_solver` の求解メソッドを呼ぶ**（例：`solver%solve_equilibrium`）
 3. **`status == SHEATH_OK` を確認してから結果を読む**
 
-最小限のコード例（太陽高度 $60^\circ$・無ドリフトの Type A）は次のとおりです。
+最小限のコード例（太陽高度 60°・無ドリフトの Type A）は次のとおりです。
 
 ```fortran
 program quickstart
@@ -161,13 +161,13 @@ print(f"J_net   = {fluxes['J_net_Apm2']:.3e} A/m^2")
 > [!IMPORTANT]
 > **背景電子のドリフトと Type A / C の棄却**
 >
-> `zhao_equilibrium_input`（Fortran）および `ZhaoParams`（Python）の既定値は `electron_drift_mode = 'normal'`（正の内向きドリフト $u > 0$）です。
+> `zhao_equilibrium_input`（Fortran）および `ZhaoParams`（Python）の既定値は `electron_drift_mode = 'normal'`（正の内向きドリフト $`u > 0`$）です。
 >
-> しかし、厳密な半無限境界（$\phi = 0, E = 0$）のもとでは、正ドリフトを持つ背景電子と完全反射を組み合わせた **Type A と Type C は上流近傍で $E^2 < 0$ となるため、既定設定では物理条件により棄却されます**（`branch = 'auto'` では Type B が返り、`branch = 'A'` や `'C'` を明示するとエラーになります）。
+> しかし、厳密な半無限境界（$`\phi = 0`$、$`E = 0`$）のもとでは、正ドリフトを持つ背景電子と完全反射を組み合わせた **Type A と Type C は上流近傍で** $`E^2 < 0`$ **となるため、既定設定では物理条件により棄却されます**（`branch = 'auto'` では Type B が返り、`branch = 'A'` や `'C'` を明示するとエラーになります）。
 >
 > 用途に応じて次のどちらかを選択してください。
 > - **無ドリフトの背景電子として解く**（標準的な比較や代表プロファイル）：`electron_drift_mode = 'zero'`（`plasma_input` / `FixedEntryParams` では既定でドリフト 0）を指定します。
-> - **正ドリフトを保ったまま A / C を解く**：上流の負 $E^2$ 帯の許容条件（`upstream_band_tolerance` または `upstream_field_floor_v_m`）を設定します。物理的な意味は [ドリフトのある A/C と上流の帯](model.md#ドリフトのある-ac-と上流の帯) を参照してください。
+> - **正ドリフトを保ったまま A / C を解く**：上流の負 $`E^2`$ 帯の許容条件（`upstream_band_tolerance` または `upstream_field_floor_v_m`）を設定します。物理的な意味は [ドリフトのある A/C と上流の帯](model.md#ドリフトのある-ac-と上流の帯) を参照してください。
 
 ---
 
