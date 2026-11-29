@@ -541,13 +541,13 @@ end program fixed_reservoir_example
 | --- | --- |
 | `solver%classify_branch(input, criterion, status, message)` | 仮の中性谷底での分岐判定（[判定の定義](model.md#fixed-reservoir)）→ `fixed_branch_criterion` |
 | `solver%solve_finite_column(input, column, status, message [, branch])` | 有限箱の零電流解 → `finite_column_result`。`branch` は `'auto'`（既定：単調解を先に試し、高さに届かなければ谷のある解）、`'A'`、`'B'`、`'C'` |
-| `solver%solve_presheath(input, branch, solution, status, message [, seed, wall_guess_v])` | 外側領域付きの零電流解 → `presheath_result`。`branch` は `'A'`、`'B_out'`、`'B_nw'`、`'C'`。`seed` は近い条件の `B_out` 解の `solution%seed`（`B_out` のみ）、`wall_guess_v` は `B_nw` で最初に試す壁電位 [V] |
+| `solver%solve_presheath(input, branch, solution, status, message [, seed, wall_guess_v])` | 外側領域付きの零電流解 → `presheath_result`。`branch` は `'A'`、`'B_out'`、`'B_nw'`、`'C'`。`seed` は近い条件の `B_out` 解の `solution%seed`（`B_out` のみ）、`wall_guess_v` は `B_nw` で最初に試す壁電位 [V]（その ±0.1% で根を挟めなければ、割線の根へ中心を移して 2 回まで挟み直し（推測の 20% 以内）、それでも駄目なら既定の走査） |
 | `solver%solve_finite_column_at_wall(input, wall_potential_v, columns, status, message)` | 壁電位を指定した有限箱の解をすべて返す（`allocatable` 配列）。壁電位の符号に応じた単調解（正なら B、負なら C）と、谷の深さの走査で見つかった A の全根（深さの昇順） |
 | `solver%solve_presheath_at_wall(input, wall_potential_v, solutions, status, message [, branch, seed])` | 壁電位を指定した外側領域付きの解（`allocatable` 配列）。`branch` 既定 `'auto'` は、負の壁電位で `C`・`A`、0 V 以上で `A`・`B_out`・`B_nw` を試す（`B_out` は `A` が見つからないときだけ）。`seed` は `B_out` の継続に使う |
 
 - **壁電位を指定した解**：零電流の条件を外し、壁電流を `current_residual_a_m2` に出力します（[壁電位を指定した解](model.md#fixed-reservoir-at-wall)）。見つからない枝は飛ばし、配列が空のときは、いずれかの枝が数値的に失敗していれば `SHEATH_NUMERICAL_FAILURE`、そうでなければ `SHEATH_NO_PHYSICAL_SOLUTION` です。配列は失敗時も長さ 0 で確保されます。
 - **走査の限界**：有限箱の A は谷の深さを有限個の点で走査します。無効な軌道の格子点に挟まれた格子より狭い有効な深さの窓や、走査で分解できないほど近い 2 根は見落とすことがあります。
-- **計算時間の目安**（release ビルド・1 コア）：壁電位 1 点あたり、有限箱（`column_points = 1025`）で 0.3〜0.5 s、外側領域（`presheath_order = 48`）で約 1.2 s です。外側領域は零電流の解 1 回と同程度、`B_nw` は約 0.1 s です。
+- **計算時間の目安**（release ビルド・1 コア）：壁電位 1 点あたり、有限箱（`column_points = 1025`）で 0.3〜0.5 s、外側領域（`presheath_order = 48`）で約 1.2 s です。外側領域は零電流の解 1 回と同程度、`B_nw` は約 0.06 s です。
 
 <a id="fixed-reservoir-results"></a>
 

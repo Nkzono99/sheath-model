@@ -439,8 +439,9 @@ contains
   end subroutine outer_well
 
   !> Branch B_nw: no valley; the potential falls monotonically from the wall to the far reservoir.
-  !! A positive wall_guess first brackets the zero-current wall potential within 0.1% of it. A positive fixed_wall
-  !! prescribes the wall potential instead, and the wall current is left free.
+  !! A positive wall_guess first brackets the zero-current wall potential within 0.1% of it, recentring the bracket
+  !! on the secant root of the two currents up to twice (within 20% of the guess) before the default scan.
+  !! A positive fixed_wall prescribes the wall potential instead, and the wall current is left free.
   subroutine no_well(model, extent, result, status, message, wall_guess, fixed_wall)
     type(fixed_orbits), intent(in) :: model
     real(dp), intent(in) :: extent
@@ -451,9 +452,10 @@ contains
     type(sheath_profile) :: inner
     real(dp), allocatable :: tau_hist(:), psi_hist(:), grid(:), tau(:), psi(:)
     real(dp) :: g0, far_outward, wall, value, previous_wall, previous_value, residual, err, band, root
-    real(dp) :: fraction_now, w_now, t_now, q_now
+    real(dp) :: fraction_now, w_now, t_now, q_now, centre
     real(dp), allocatable :: hist_psi(:), hist_tau(:)
-    integer :: i, n, m_now, panel_index
+    real(dp) :: memo_q(4), memo_value(4)
+    integer :: i, n, m_now, panel_index, n_memo, memo_next, attempt
     logical :: have_previous, found, ok
 
     g0 = model%wind(0.0_dp, 1)
@@ -471,18 +473,26 @@ contains
       found = .true.
     else if (present(wall_guess)) then
       if (wall_guess > 0.0_dp .and. ieee_is_finite(wall_guess)) then
-        previous_wall = 0.999_dp*wall_guess
-        wall = 1.001_dp*wall_guess
-        previous_value = current(previous_wall)
-        value = current(wall)
-        if (ieee_is_finite(previous_value) .and. ieee_is_finite(value) .and. &
-            (value == 0.0_dp .or. sign(1.0_dp, value) /= sign(1.0_dp, previous_value))) then
-          call brent_root(current, previous_wall, wall, 1e-12_dp, root, ok, previous_value, value)
-          if (ok) then
-            wall = root
-            found = .true.
+        centre = wall_guess
+        do attempt = 1, 3
+          previous_wall = 0.999_dp*centre
+          wall = 1.001_dp*centre
+          previous_value = current(previous_wall)
+          value = current(wall)
+          if (.not. (ieee_is_finite(previous_value) .and. ieee_is_finite(value))) exit
+          if (value == 0.0_dp .or. sign(1.0_dp, value) /= sign(1.0_dp, previous_value)) then
+            call brent_root(current, previous_wall, wall, 1e-12_dp, root, ok, previous_value, value)
+            if (ok) then
+              wall = root
+              found = .true.
+            end if
+            exit
           end if
-        end if
+          ! Recentre on the secant root of the pair; give up when it leaves 20% of the guess.
+          if (value == previous_value) exit
+          centre = wall - value*(wall - previous_wall)/(value - previous_value)
+          if (.not. (ieee_is_finite(centre) .and. abs(centre - wall_guess) <= 0.2_dp*wall_guess)) exit
+        end do
       end if
     end if
     do i = size(grid), 1, -1
@@ -574,8 +584,9 @@ contains
         floor = max(psi_hist(m_now) - 4.0_dp, -0.999999_dp*model%ion_limit)
         hist_psi = [psi_hist(m_now), psi_hist(m_now:1:-1)]
         hist_tau = [t_now, tau_hist(m_now:1:-1)]
-        call first_root_below(march_excess, psi_hist(m_now), floor, max(1e-14_dp, abs(psi_hist(m_now))*1e-3_dp), &
-            p, good)
+        n_memo = 0
+        memo_next = 1
+        call step_root(psi_hist(m_now), floor, p, good)
         if (.not. good) return
         error = max(error, abs(march_excess(p)))
         tau_hist = [tau_hist, t_now]
@@ -597,7 +608,71 @@ contains
       good = ieee_is_finite(net)
     end subroutine march
 
+    !> Next depth of the march: the first root of march_excess below the previous depth upper. From the third
+    !! marched point on, the bracket is placed around the quadratic extrapolation of the history in tau; it is
+    !! accepted only if march_excess keeps the sign of upper down to its top, so a root between upper and the
+    !! bracket sends the step back to the downward stepping of first_root_below.
+    subroutine step_root(upper, floor, root, good)
+      real(dp), intent(in) :: upper, floor
+      real(dp), intent(out) :: root
+      logical, intent(out) :: good
+      real(dp) :: guess, half, low, high, f_upper, f_low, f_high, t1, t2, t3
+      integer :: attempt
+      good = .false.
+      if (m_now >= 4) then
+        t1 = tau_hist(m_now - 2)
+        t2 = tau_hist(m_now - 1)
+        t3 = tau_hist(m_now)
+        guess = psi_hist(m_now - 2)*(t_now - t2)*(t_now - t3)/((t1 - t2)*(t1 - t3)) &
+            + psi_hist(m_now - 1)*(t_now - t1)*(t_now - t3)/((t2 - t1)*(t2 - t3)) &
+            + psi_hist(m_now)*(t_now - t1)*(t_now - t2)/((t3 - t1)*(t3 - t2))
+        half = 0.05_dp*(upper - guess)
+        if (ieee_is_finite(guess) .and. half > 0.0_dp) then
+          f_upper = march_excess(upper)
+          do attempt = 1, 3
+            high = guess + half
+            low = max(guess - half, floor)
+            if (.not. (high < upper .and. low < high)) exit
+            f_high = march_excess(high)
+            if (.not. (ieee_is_finite(f_upper) .and. ieee_is_finite(f_high))) exit
+            if (f_high == 0.0_dp) then
+              root = high
+              good = .true.
+              return
+            end if
+            if (sign(1.0_dp, f_high) /= sign(1.0_dp, f_upper)) exit
+            f_low = march_excess(low)
+            if (.not. ieee_is_finite(f_low)) exit
+            if (f_low == 0.0_dp .or. sign(1.0_dp, f_low) /= sign(1.0_dp, f_high)) then
+              call brent_root(march_excess, low, high, 1e-15_dp, root, good, f_low, f_high)
+              return
+            end if
+            if (low == floor) exit
+            half = 4.0_dp*half
+          end do
+        end if
+      end if
+      call first_root_below(march_excess, upper, floor, max(1e-14_dp, abs(upper)*1e-3_dp), root, good)
+    end subroutine step_root
+
+    !> Excess of the next march point at depth q; the last few values of the current step are reused.
     real(dp) function march_excess(q)
+      real(dp), intent(in) :: q
+      integer :: k
+      do k = 1, n_memo
+        if (memo_q(k) == q) then
+          march_excess = memo_value(k)
+          return
+        end if
+      end do
+      march_excess = evaluate_excess(q)
+      memo_q(memo_next) = q
+      memo_value(memo_next) = march_excess
+      memo_next = mod(memo_next, size(memo_q)) + 1
+      n_memo = min(n_memo + 1, size(memo_q))
+    end function march_excess
+
+    real(dp) function evaluate_excess(q)
       real(dp), intent(in) :: q
       real(dp) :: below, wind, left, right
       q_now = q
@@ -612,8 +687,8 @@ contains
       end do
       wind = model%passing(q, 0.0_dp, 1) + (1.0_dp - exp(-t_now))*(model%passing(q, 0.0_dp, -1) &
           + g0*sqrt(max(-q, 0.0_dp)))
-      march_excess = wind + exp(-t_now)*model%photo_density(w_now, -q) + below - model%ions(-q)
-    end function march_excess
+      evaluate_excess = wind + exp(-t_now)*model%photo_density(w_now, -q) + below - model%ions(-q)
+    end function evaluate_excess
 
     real(dp) function below_integrand(v)
       real(dp), intent(in) :: v

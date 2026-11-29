@@ -111,6 +111,9 @@ program test_fixed_reservoir
   call solver%solve_presheath(input, 'B_nw', outer, status, message, wall_guess_v=1.0003_dp*outer%wall_potential_v)
   call ok('presheath B_nw from a nearby wall')
   call near(outer%wall_potential_v, 9.86141698788762_dp, 1e-11_dp, 'B_nw wall from a nearby wall')
+  call solver%solve_presheath(input, 'B_nw', outer, status, message, wall_guess_v=0.95_dp*9.86141698788762_dp)
+  call ok('presheath B_nw from a recentred wall bracket')
+  call near(outer%wall_potential_v, 9.86141698788762_dp, 1e-11_dp, 'B_nw wall from a recentred wall bracket')
   input = wind(4.0_dp, maxwellian_flux(36e-6_dp/qe))
   input%ion_density_m3 = 21e6_dp
   call solver%solve_presheath(input, 'C', outer, status, message)
