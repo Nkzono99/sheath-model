@@ -7,7 +7,8 @@ module sheath_model_fixed_matching
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   use sheath_model_constants, only: dp, i32, qe
   use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT, SHEATH_NUMERICAL_FAILURE
-  use sheath_model_emission, only: emission_source, validate_emission, write_emission_source, read_emission_source
+  use sheath_model_emission, only: emission_source, validate_emission, write_emission_source, read_emission_source, &
+      observed_outflow_source
   use sheath_model_reservoir, only: fixed_reservoir_input, reservoir_electrons, reservoir_inward_flux, &
       reservoir_speed_unit
   use sheath_model_fixed_results, only: fixed_branch_criterion, finite_column_result, presheath_result, outer_well_seed
@@ -26,6 +27,8 @@ module sheath_model_fixed_matching
 
   integer, parameter :: state_version = 1
   integer, parameter :: return_bins = 64
+  !> Bins of the far electrons that turn below the plane in a plane source built from a surface solution.
+  integer, parameter :: turning_bins = 48
 
   !> Plane potential/field, path extrema, the far reservoir and fluxes on the matching plane.
   !! Electrons leaving the plane with normal energy K at local potential phi_loc escape for
@@ -97,7 +100,8 @@ module sheath_model_fixed_matching
 
   !> Zero-current fixed-reservoir root that follows the observed emitted source. An explicit branch is the only
   !! one tried. With auto, initialize tries initial_order (default from the branch criterion) and update tries the
-  !! current branch first, then the rest, seeding B_out from the current outer valley.
+  !! current branch first, then the rest, seeding B_out from the current outer valley. initialize_from_wall starts
+  !! from the surface solution seen on a plane above the emitting surface.
   type :: fixed_reservoir_matching_iteration
     private
     logical :: initialized = .false.
@@ -112,6 +116,7 @@ module sheath_model_fixed_matching
     real(dp) :: change = 0.0_dp
   contains
     procedure :: initialize
+    procedure :: initialize_from_wall
     procedure :: update
     procedure :: conditions => iteration_conditions
     procedure :: source => iteration_source
@@ -371,8 +376,8 @@ contains
 
   !> Solve the first root with reservoir%emission as the emitted source. branch is auto (default) or one branch of
   !! the closure (finite_column: A, B, C; presheath: A, B_out, B_nw, C). initial_order lists branches separated by
-  !! spaces for auto; the default is the column's monotone-first search or, for the presheath, C when all emission
-  !! escapes at 0 V, else A or B_out by the branch criterion, then the others.
+  !! spaces for auto; the default is the column's monotone-first search or, for the presheath, default_order: C first
+  !! when all emission escapes at 0 V (A next when the branch criterion gives A), else A or B_out by the criterion.
   subroutine initialize(self, reservoir, solver, status, message, branch, initial_order)
     class(fixed_reservoir_matching_iteration), intent(out) :: self
     type(fixed_reservoir_input), intent(in) :: reservoir
@@ -409,6 +414,103 @@ contains
     self%change = 0.0_dp
     self%initialized = .true.
   end subroutine initialize
+
+  !> Start from the zero-current solution anchored at the emitting surface, seen on a matching plane at
+  !! plane_height_m [m] above it. reservoir%emission is the surface emission and solver the plane-level solver; for
+  !! finite_column, solver%height_m is the column above the plane and the surface solve spans
+  !! plane_height_m + solver%height_m. The surface root is found as initialize finds its first root (initial_order).
+  !! The electrons that cross the plane upward in it become the plane source (plane_source_from_surface), and the
+  !! plane-level root of the branch the plane sees (the surface branch, or C when the electron path below the plane
+  !! passes a lower potential than the plane) must reproduce the surface potential at the plane within
+  !! potential_tolerance_v [V] (default 1e-3). Otherwise the status is SHEATH_NUMERICAL_FAILURE and the iteration
+  !! stays uninitialized. The branch policy is auto, and the stored source, root and conditions are those of the
+  !! plane problem, so update, write_state and read_state continue as after initialize.
+  subroutine initialize_from_wall(self, reservoir, solver, plane_height_m, status, message, initial_order, &
+      potential_tolerance_v)
+    class(fixed_reservoir_matching_iteration), intent(out) :: self
+    type(fixed_reservoir_input), intent(in) :: reservoir
+    type(fixed_reservoir_solver), intent(in) :: solver
+    real(dp), intent(in) :: plane_height_m
+    integer(i32), intent(out) :: status
+    character(len=*), intent(out) :: message
+    character(len=*), intent(in), optional :: initial_order
+    real(dp), intent(in), optional :: potential_tolerance_v
+    type(fixed_reservoir_solver) :: surface_solver
+    type(finite_column_result) :: column
+    type(presheath_result) :: presheath
+    type(fixed_reservoir_matching_conditions) :: surface, empty
+    type(outer_well_seed) :: no_seed
+    character(len=64) :: order
+    character(len=5) :: branch
+    character(len=16) :: values(2)
+    real(dp) :: tolerance, wall, plane, field, lowest
+    logical :: ok
+
+    status = SHEATH_INVALID_ARGUMENT
+    message = 'closure must be finite_column or presheath.'
+    if (trim(solver%closure) /= 'finite_column' .and. trim(solver%closure) /= 'presheath') return
+    message = 'The plane height must be positive and finite, and so must a finite column above the plane.'
+    if (.not. (ieee_is_finite(plane_height_m) .and. plane_height_m > 0.0_dp)) return
+    if (trim(solver%closure) == 'finite_column' .and. &
+        .not. (ieee_is_finite(solver%height_m) .and. solver%height_m > 0.0_dp)) return
+    tolerance = 1e-3_dp
+    if (present(potential_tolerance_v)) tolerance = potential_tolerance_v
+    message = 'The potential tolerance must be positive and finite.'
+    if (.not. (ieee_is_finite(tolerance) .and. tolerance > 0.0_dp)) return
+    surface_solver = solver
+    if (trim(solver%closure) == 'finite_column') surface_solver%height_m = plane_height_m + solver%height_m
+    if (present(initial_order)) then
+      order = initial_order
+      message = 'initial_order must list branches of the closure.'
+      if (.not. valid_order(solver%closure, order)) return
+    else
+      call default_order(surface_solver, reservoir, order, status, message)
+      if (status /= SHEATH_OK) return
+    end if
+    call solve_in_order(surface_solver, reservoir, order, no_seed, .false., column, presheath, surface, status, &
+        message, 0.0_dp)
+    if (status /= SHEATH_OK) then
+      message = 'Surface solve: '//trim(message)
+      return
+    end if
+
+    status = SHEATH_INVALID_ARGUMENT
+    if (trim(solver%closure) == 'finite_column') then
+      call profile_at(column%z_m, column%potential_v, column%field_v_m, plane_height_m, plane, field, lowest, ok)
+    else
+      call profile_at(presheath%sheath_z_m, presheath%sheath_potential_v, presheath%sheath_field_v_m, &
+          plane_height_m, plane, field, lowest, ok)
+    end if
+    message = 'The plane must lie inside the collisionless sheath of the surface solution.'
+    if (.not. ok) return
+    wall = surface%plane_potential_v
+    branch = surface%branch
+    if (lowest < plane) branch = 'C'
+    call plane_source_from_surface(reservoir, wall, plane, lowest, self%reservoir, status, message)
+    if (status /= SHEATH_OK) return
+
+    self%solver = solver
+    call solve_in_order(solver, self%reservoir, branch, presheath%seed, trim(branch) == 'B_out', self%column, &
+        self%presheath, self%matching, status, message, merge(plane, 0.0_dp, trim(branch) == 'B_nw'))
+    if (status /= SHEATH_OK) then
+      message = 'Plane solve: '//trim(message)
+      self%matching = empty
+      return
+    end if
+    if (abs(self%matching%plane_potential_v - plane) > tolerance) then
+      write (values(1), '(es16.8)') self%matching%plane_potential_v
+      write (values(2), '(es16.8)') plane
+      status = SHEATH_NUMERICAL_FAILURE
+      message = 'Plane root '//trim(adjustl(values(1)))//' V does not reproduce the surface solution at the plane, '// &
+          trim(adjustl(values(2)))//' V.'
+      self%matching = empty
+      return
+    end if
+    self%current = self%matching%branch
+    self%solves = 1_i32
+    self%change = 0.0_dp
+    self%initialized = .true.
+  end subroutine initialize_from_wall
 
   !> Re-solve with a new emitted source. On failure the previous source, root and conditions are kept and status
   !! reports why; relative_change is updated only by accepted solves.
@@ -547,6 +649,97 @@ contains
     self%initialized = .true.
   end subroutine read_state
 
+  !> Potential [V] and field [V/m] at height [m] on a profile sampled from the wall at ascending z (cubic Hermite in
+  !! phi with dphi/dz = -E, linear in E), and the lowest potential on [0, height]. ok is false outside the samples.
+  pure subroutine profile_at(z, phi, field, height, phi_at, field_at, lowest, ok)
+    real(dp), intent(in) :: z(:), phi(:), field(:), height
+    real(dp), intent(out) :: phi_at, field_at, lowest
+    logical, intent(out) :: ok
+    real(dp) :: h, t
+    integer :: i, n
+    phi_at = 0.0_dp
+    field_at = 0.0_dp
+    lowest = 0.0_dp
+    n = size(z)
+    ok = .false.
+    if (n < 2 .or. size(phi) /= n .or. size(field) /= n) return
+    if (.not. (height > z(1) .and. height < z(n))) return
+    if (any(z(2:) <= z(:n - 1))) return
+    i = 1
+    do while (z(i + 1) <= height)
+      i = i + 1
+    end do
+    h = z(i + 1) - z(i)
+    t = (height - z(i))/h
+    phi_at = (2.0_dp*t**3 - 3.0_dp*t**2 + 1.0_dp)*phi(i) - (t**3 - 2.0_dp*t**2 + t)*h*field(i) &
+        + (3.0_dp*t**2 - 2.0_dp*t**3)*phi(i + 1) - (t**3 - t**2)*h*field(i + 1)
+    field_at = field(i) + t*(field(i + 1) - field(i))
+    lowest = min(minval(phi(:i)), phi_at)
+    ok = ieee_is_finite(phi_at) .and. ieee_is_finite(field_at)
+  end subroutine profile_at
+
+  !> Source of a plane above the emitting surface: the electrons that cross it upward in a surface solution with
+  !! wall potential wall, plane potential plane and lowest potential lowest between them [V], returned as input with
+  !! that emission. With cut = plane - lowest, they are surface electrons with plane normal energy
+  !! K = K_s - (wall - plane) >= cut, and far electrons that pass the plane toward the wall and turn below it,
+  !! K = E + plane < cut. A Maxwellian surface source with cut = 0 (monotone descent to the plane) stays an attenuated
+  !! Maxwellian; otherwise the outward flux above each edge is evaluated exactly and the source is binned: the
+  !! surface spectrum's edges shifted to the plane, a partial bin split near the cut, 48 bins of the turning far
+  !! electrons clustered toward the cut, and for a Maxwellian, bins growing from T/256 to 48 T above the cut.
+  subroutine plane_source_from_surface(reservoir, wall, plane, lowest, input, status, message)
+    type(fixed_reservoir_input), intent(in) :: reservoir
+    real(dp), intent(in) :: wall, plane, lowest
+    type(fixed_reservoir_input), intent(out) :: input
+    integer(i32), intent(out) :: status
+    character(len=*), intent(out) :: message
+    type(fixed_orbits) :: model
+    real(dp), allocatable :: edges(:), shifted(:), flux(:)
+    real(dp) :: unit, shift, cut, next
+    integer :: i, n
+
+    input = reservoir
+    call model%initialize(reservoir, 24)
+    unit = model%speed*model%density
+    shift = wall - plane
+    cut = max(plane - lowest, 0.0_dp)
+    if (.not. model%emission%binned .and. cut == 0.0_dp) then
+      input%emission = reservoir%emission%with_outward_flux(model%emission%flux_above(shift)*unit, &
+          reservoir%electron_mass_kg)
+      call validate_emission(input%emission, status, message)
+      return
+    end if
+    allocate (edges(0))
+    if (cut > 0.0_dp) edges = [(cut*(1.0_dp - (1.0_dp - real(i, dp)/turning_bins)**2), i=0, turning_bins)]
+    if (model%emission%binned) then
+      shifted = model%emission%edges - shift
+      shifted = pack(shifted, shifted > cut)
+      next = cut
+      if (size(shifted) > 0) next = shifted(1)
+      if (size(shifted) == 0 .or. model%emission%edges(1) - shift < cut) then
+        edges = [edges, cut, (cut + (next - cut)*0.5_dp**i, i=1, 8)]
+      end if
+      edges = [edges, cut, shifted]
+    else
+      edges = [edges, cut, (cut + model%emission%temperature*2.0_dp**i, i=-8, 5), cut + 48.0_dp*model%emission%temperature]
+    end if
+    edges = sort_unique(edges)
+    n = size(edges) - 1
+    allocate (flux(n))
+    do i = 1, n
+      flux(i) = max(outward_above(edges(i)) - outward_above(edges(i + 1)), 0.0_dp)
+    end do
+    call observed_outflow_source(edges, flux, input%emission, status, message)
+    if (status /= SHEATH_OK) message = 'Plane source: '//trim(message)
+  contains
+    !> Outward flux [m^-2 s^-1] above plane normal energy k.
+    real(dp) function outward_above(k)
+      real(dp), intent(in) :: k
+      outward_above = model%emission%flux_above(max(k, cut) + shift)*unit
+      if (k < cut) outward_above = outward_above + reservoir_inward_flux(reservoir%electrons, model%speed, k - plane) &
+          - reservoir_inward_flux(reservoir%electrons, model%speed, cut - plane)
+    end function outward_above
+  end subroutine plane_source_from_surface
+
   !> Try branches in order and return the first root with valid conditions.
   subroutine solve_in_order(solver, input, order, seed, use_seed, column, presheath, matching, status, message, &
       wall_guess)
@@ -592,7 +785,8 @@ contains
   end subroutine solve_in_order
 
   !> Default auto order: the column's own search (auto), or for the presheath C first when every emitted electron
-  !! escapes at 0 V, else A or B_out by the branch criterion, then the rest.
+  !! escapes at 0 V (then A when the branch criterion gives A, else B_nw, B_out, A), else A or B_out by the branch
+  !! criterion, then the rest.
   subroutine default_order(solver, input, order, status, message)
     type(fixed_reservoir_solver), intent(in) :: solver
     type(fixed_reservoir_input), intent(in) :: input
@@ -610,7 +804,9 @@ contains
     call solver%classify_branch(input, criterion, status, message)
     if (status /= SHEATH_OK) return
     call model%initialize(input, 24)
-    if (model%escape(0.0_dp) >= model%source) then
+    if (model%escape(0.0_dp) >= model%source .and. trim(criterion%outcome) == 'A') then
+      order = 'C A B_nw B_out'
+    else if (model%escape(0.0_dp) >= model%source) then
       order = 'C B_nw B_out A'
     else if (trim(criterion%outcome) == 'A') then
       order = 'A B_out B_nw C'

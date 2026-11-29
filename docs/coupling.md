@@ -15,6 +15,7 @@
 5. [更新方式 A：零電流での反復と checkpoint](#外部解を更新する)
 6. [更新方式 B：電場と電流を合わせる候補選択](#combined-matching)
 7. [固定入射モデルを外部解にする](#fixed-reservoir-coupling)
+   - [表面の解から始める](#fixed-init-from-wall)
 8. [MPI での運用と利用側の責務](#mpi-での使い方)
 
 ---
@@ -65,6 +66,8 @@
 4. 窓の終わりに集計を MPI で合算し、面の面積 [m²] と窓の長さ [s] で割って数流束にし、`observed_outflow_source` で bin 放出源を作る。
 5. `outer%update(source, status, message)` で外部根を解き直す。成功時は新しい条件、失敗時は前の条件のまま 3 へ戻る。
 6. checkpoint 時は `outer%write_state`、再開時は `outer%read_state` を呼ぶ。
+
+固定入射モデルで面を表面から離して置く場合は、手順 2 で `initialize` の代わりに `initialize_from_wall` を使います（[表面の解から始める](#fixed-init-from-wall)）。
 
 初期化から流出集計・更新・checkpoint 往復までを通しで実行できるサンプルが [example/matching_plane.f90](../example/matching_plane.f90) にあります。
 
@@ -391,9 +394,44 @@ end if
 型束縛手続きと失敗時の扱いは [第 5 節](#外部解を更新する) と同じです（`initialize(reservoir, solver, ...)`、`read_state(unit, reservoir, solver, ...)`）。
 
 - **`branch`**：`'auto'`（既定）または閉じ方の枝の 1 つ。明示した枝だけを試します。
-- **初回の試行順（`auto`）**：`initial_order` に枝名を空白区切りで渡せます（例：`'B_out B_nw A C'`）。省略時は、有限箱では単調解を先に試す `solve_finite_column` の既定の探索、外側領域では 0 V でも全放出が脱出するなら `C` から、それ以外は [分岐判定](model.md#fixed-reservoir) の結果に応じて `A` または `B_out` から試します。
+- **初回の試行順（`auto`）**：`initial_order` に枝名を空白区切りで渡せます（例：`'B_out B_nw A C'`）。省略時は、有限箱では `solve_finite_column` の既定の探索（0 V で全放出が脱出するなら `C`、そうでなければ `B` の単調解を試し、箱の高さに届かなければ谷のある `A`）、外側領域では 0 V でも全放出が脱出するなら `C` から（次に [分岐判定](model.md#fixed-reservoir) が `A` なら `A`、それ以外は `B_nw`・`B_out`・`A`）、それ以外は分岐判定の結果に応じて `A` または `B_out` から試します。
 - **更新**：現在の枝を先頭に残りの枝を試します。`B_out` は前回の谷を、`B_nw` は前回の面電位を初期値に使います。
 - **checkpoint**：`read_state` は保存した放出源で保存した枝だけを解き直します（`B_out` は保存した谷から）。`closure` は渡した `solver` と一致する必要があります。
+
+<a id="fixed-init-from-wall"></a>
+
+### 表面の解から始める（`initialize_from_wall`）
+
+面を表面から高さ $`H`$ の位置に置く場合、表面の放出源をそのまま `initialize` に渡すと、面を表面とみなした解（面電位が壁電位と同じ正の値）から反復が始まります。この初期状態のあいだに箱の中に電子が閉じ込められ、零電流の反復が誤った状態に留まることがあります。`initialize_from_wall` は表面から解いた外部解を面で評価し、その状態から反復を始めます。
+
+```fortran
+call outer%initialize_from_wall(reservoir, solver, plane_height_m, status, message &
+    [, initial_order, potential_tolerance_v])
+```
+
+| 引数 | 意味 |
+| --- | --- |
+| `reservoir` | 遠方の条件と **表面** の放出源（`reservoir%emission`） |
+| `solver` | 面の外部モデルの設定。有限箱の `height_m` は **面より上** の箱の高さで、表面からの解は高さ `plane_height_m + height_m` で解く |
+| `plane_height_m` | 表面から面までの高さ [m]（正）。外側領域付きモデルでは表面の解の無衝突シースの中（`sheath_z_m` の範囲内）にある必要がある |
+| `initial_order` | 表面からの解の試行順（`initialize` と同じ） |
+| `potential_tolerance_v` | 面の零電流根と表面の解の面電位の許容差 [V]（既定 `1e-3`） |
+
+1. 表面の放出源で、表面から零電流解を解く。
+2. その解の面での電位 $`\phi_H`$・電場と、表面から面までの最低電位を求める。
+3. 面を上向きに横切る電子から面の放出源を作る（下表）。
+4. 面の放出源で面の零電流根を、面が見る枝だけで解く。面電位が $`\phi_H`$ と許容差以内で一致しなければ `SHEATH_NUMERICAL_FAILURE` を返す。
+
+| 表面から面までの電位 | 面が見る枝 | 面の放出源 |
+| --- | --- | --- |
+| 面へ単調に下がる（`A` で谷が面より上、`B`、`B_out`、`B_nw`） | 表面の解と同じ枝（`A` は同じ谷） | 降下 $`W - \phi_H`$ を越えた表面の放出電子。Maxwell 源は同じ温度で流束が $`\exp(-(W-\phi_H)/T)`$ 倍、bin 化した源はエネルギーをずらしたもの |
+| 面より低い点を通る（`A` で谷が面より下、`C`） | `C` | 最低点を越えた表面の放出電子と、面を下向きに通過して面より下で折り返した遠方の電子。bin 化した源として作る |
+
+- 成功すると枝の方針は `auto` になり、保持する放出源・根・条件は面の問題のものです。以後の `update`・`write_state`・`read_state` は `initialize` の後と同じに使えます（checkpoint の形式も同じ）。
+- `B_out`・`B_nw` の外側領域と置換されて戻る電子の表（`replaced_return_*`）は、表面の解と同じものになります。置換された電子は面を下向きに通って表面へ吸収され、面を再び上向きには横切りません。
+- 失敗した場合（表面の解・面の解が得られない、面がシースの外、根が一致しない）は初期化されません（`conditions()%valid` が偽）。
+- 外側領域付きモデルで面が谷のすぐ上（電子過剰の層）にあると、面の `C` 解が求まらず失敗します。
+- 計算時間の目安（release・1 コア、遠方 10 eV・面 8.5 m の例）：有限箱（`column_points = 2049`）で約 0.9 s、外側領域は既定設定で `A`・`B_out` 約 11 s、`B_nw` 約 25 s です（`presheath_order = 24`・`far_tau = 10` ならいずれも 3 s 前後）。
 
 <a id="fixed-combined"></a>
 

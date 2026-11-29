@@ -540,7 +540,7 @@ end program fixed_reservoir_example
 | メソッド | 動作 |
 | --- | --- |
 | `solver%classify_branch(input, criterion, status, message)` | 仮の中性谷底での分岐判定（[判定の定義](model.md#fixed-reservoir)）→ `fixed_branch_criterion` |
-| `solver%solve_finite_column(input, column, status, message [, branch])` | 有限箱の零電流解 → `finite_column_result`。`branch` は `'auto'`（既定：単調解を先に試し、高さに届かなければ谷のある解）、`'A'`、`'B'`、`'C'` |
+| `solver%solve_finite_column(input, column, status, message [, branch])` | 有限箱の零電流解 → `finite_column_result`。`branch` は `'auto'`（既定：0 V で全放出が脱出するなら `C`、そうでなければ `B` の単調解を先に試し、高さに届かなければ谷のある `A`）、`'A'`、`'B'`、`'C'` |
 | `solver%solve_presheath(input, branch, solution, status, message [, seed, wall_guess_v])` | 外側領域付きの零電流解 → `presheath_result`。`branch` は `'A'`、`'B_out'`、`'B_nw'`、`'C'`。`seed` は近い条件の `B_out` 解の `solution%seed`（`B_out` のみ）、`wall_guess_v` は `B_nw` で最初に試す壁電位 [V]（その ±0.1% で根を挟めなければ、割線の根へ中心を移して 2 回まで挟み直し（推測の 20% 以内）、それでも駄目なら既定の走査） |
 | `solver%solve_finite_column_at_wall(input, wall_potential_v, columns, status, message)` | 壁電位を指定した有限箱の解をすべて返す（`allocatable` 配列）。壁電位の符号に応じた単調解（正なら B、負なら C）と、谷の深さの走査で見つかった A の全根（深さの昇順） |
 | `solver%solve_presheath_at_wall(input, wall_potential_v, solutions, status, message [, branch, seed])` | 壁電位を指定した外側領域付きの解（`allocatable` 配列）。`branch` 既定 `'auto'` は、負の壁電位で `C`・`A`、0 V 以上で `A`・`B_out`・`B_nw` を試す（`B_out` は `A` が見つからないときだけ）。`seed` は `B_out` の継続に使う |
@@ -567,7 +567,7 @@ end program fixed_reservoir_example
 | `valid`, `branch` | 有効な解か、枝（`'A'` / `'B'` / `'C'`） |
 | `wall_potential_v`, `minimum_potential_v`, `wall_field_v_m` | 壁電位、最低電位（A は谷、B は 0、C は壁）[V]、壁の電場 $`-d\phi/dz`$ [V/m] |
 | `escaping_flux_m2_s` | 上端から抜ける放出電子の数流束 [m⁻² s⁻¹] |
-| `minimum_height_m`, `monotone_max_height_m` | 谷の高さ [m]、単調解で届く最大高さ [m]（有限の上限がなければ `huge`） |
+| `minimum_height_m`, `monotone_max_height_m` | 谷の高さ [m]、単調解（`C` の領域では `C`、それ以外は `B`）で届く最大高さ [m]（有限の上限がなければ `huge`。`A` 解でも入る） |
 | `current_residual_a_m2` | 壁の $`+z`$ 向き通常電流 [A/m²]（壁へ向かう電子が正）。零電流解ではほぼ 0、壁電位を指定した解では出力 |
 | `z_m(:)`, `potential_v(:)`, `field_v_m(:)` | 壁（0 m）から上端 $`H`$ までのプロファイル |
 

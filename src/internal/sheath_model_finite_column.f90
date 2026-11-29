@@ -27,7 +27,8 @@ module sheath_model_finite_column
 
 contains
 
-  !> Solve branch A, B, C, or ' ' (monotone branch first, then the turning branch) at height_m.
+  !> Solve branch A, B, C, or ' ' (the monotone branch of the escape balance first, then the turning branch when
+  !! the monotone length cannot reach height_m) at height_m.
   subroutine column_solve(model, height_m, branch, points, result, status, message)
     type(fixed_orbits), intent(in) :: model
     real(dp), intent(in) :: height_m
@@ -56,24 +57,27 @@ contains
       end if
     end if
 
-    if ((branch == ' ' .or. branch == 'C') .and. available > model%source) then
+    limit = 0.0_dp
+    if (available > model%source .and. branch /= 'B') then
       call cutoff(model%source, depth, ok)
       message = 'Could not bracket the negative wall potential.'
       if (.not. ok) return
       call monotone(c_excess, -depth, 0.0_dp, height_m, factor, points, profile, status, message)
       if (status /= SHEATH_OK) return
+      limit = profile%limit
+      if (profile%found .and. branch /= 'A') then
+        call store_negative(model, height_m, profile, model%source, result)
+        status = SHEATH_OK
+        message = ''
+        return
+      end if
       status = SHEATH_NO_PHYSICAL_SOLUTION
       message = 'The monotone negative-wall branch cannot span the requested height.'
-      if (.not. profile%found) return
-      call store_negative(model, height_m, profile, model%source, result)
-      status = SHEATH_OK
-      message = ''
-      return
+      if (branch == 'C') return
     end if
     message = 'Zero current with all emitted electrons escaping requires a negative wall.'
     if (branch == 'C') return
 
-    limit = 0.0_dp
     if (available < model%source) then
       call model%emission%barrier(available, wall, ok)
       if (ok .and. wall < model%ion_limit) then

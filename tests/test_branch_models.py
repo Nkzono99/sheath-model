@@ -115,6 +115,23 @@ class BranchModelsTest(unittest.TestCase):
         self.assertEqual(mono.branch, "B")
         self.assertAlmostEqual(np.interp(0.65*56.5, mono.z_m, mono.potential_v), 0.534, delta=0.005)
 
+    def test_finite_column_auto_turns_when_negative_wall_cannot_span(self):
+        # A matching plane 8.5 m above the surface of a 10 eV box sees the surface emission attenuated by the
+        # descent to the plane. Every emitted electron escapes at 0 V, but the monotone negative-wall branch
+        # reaches only about 27 m, so the auto search must go on to the turning root.
+        mass = 9.1093837015e-31/0.000544617021778308
+        box = FixedReservoir((MaxwellianElectrons(2e7, 10.0, 4e5),), 2e7, 4e5, 10.0, 1.0, mass)
+        plane = MaxwellianEmission(36e-6/QE*np.exp(-(6.35782705+2.01612511)/2.2), 2.2)
+        with self.assertRaises(ArithmeticError):
+            solve_finite_column(box, plane, 48.0, branch="C", points=257)
+        auto = solve_finite_column(box, plane, 48.0, points=257)
+        turning = solve_finite_column(box, plane, 48.0, branch="A", points=257)
+        self.assertEqual(auto.branch, "A")
+        self.assertAlmostEqual(auto.potential_v[0], -2.0161, delta=2e-4)
+        self.assertEqual(auto.potential_v[0], turning.potential_v[0])
+        self.assertAlmostEqual(auto.monotone_max_height_m, 27.19, delta=0.01)
+        self.assertEqual(auto.monotone_max_height_m, turning.monotone_max_height_m)
+
     def test_well_outer_matching_and_linear_replacement(self):
         reservoir = wind(4)
         emission = MaxwellianEmission(36e-6/QE, 2.2)

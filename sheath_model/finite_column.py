@@ -188,10 +188,11 @@ def solve_finite_column(reservoir: FixedReservoir, emission: MaxwellianEmission 
                         *, branch: str | None = None, points: int = 2049, order: int = 80) -> FiniteColumnSolution:
     """Solve B, A, or C at fixed inlet VDF and upper potential 0 V.
 
-    The upper field is free and the wall current is zero. Specify A or B to
+    The upper field is free and the wall current is zero. Specify A, B or C to
     search that branch independently. With no branch specified, search the
-    monotone branch followed by the turning branch when the monotone length
-    cannot reach the given height. A finite search gives no uniqueness claim.
+    monotone branch (C when every emitted electron escapes at 0 V, else B)
+    followed by the turning branch when the monotone length cannot reach the
+    given height. A finite search gives no uniqueness claim.
     """
     if branch not in (None, "A", "B", "C") or not math.isfinite(height_m) or height_m <= 0:
         raise ValueError("use a positive finite height and branch A, B, C, or None")
@@ -218,18 +219,20 @@ def solve_finite_column(reservoir: FixedReservoir, emission: MaxwellianEmission 
             high *= 2
         return brentq(lambda d: model.escape_for_zero_current(d)-target, 0, high, xtol=1e-14)
 
-    if branch in (None, "C") and available > model.source:
+    limit = 0.0
+    if branch != "B" and available > model.source:
         depth = cutoff(model.source)
         profile, limit = _monotone(lambda h: model.upstream_edge_excess(h, depth, -depth), -depth, 0,
                                    height_m, factor, points)
-        if profile is None:
+        if profile is not None and branch != "A":
+            z, phi, field = profile
+            return FiniteColumnSolution("C", height_m-z[::-1], phi[::-1], -field[::-1], model.source*scale, 0.0,
+                                        limit)
+        if branch == "C":
             raise ArithmeticError("the monotone negative-wall branch cannot span the requested height")
-        z, phi, field = profile
-        return FiniteColumnSolution("C", height_m-z[::-1], phi[::-1], -field[::-1], model.source*scale, 0.0, limit)
     if branch == "C":
         raise ArithmeticError("zero current with all emitted electrons escaping requires a negative wall")
 
-    limit = 0.0
     if available < model.source:
         wall = model.emission.barrier(available)
         if wall < model.ion_limit:

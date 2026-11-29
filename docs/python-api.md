@@ -281,7 +281,7 @@ print("presheath:", outer.branch, f"phi_band={outer.band_potential_v:.3f} V, phi
 | --- | --- |
 | `classify_branch(reservoir, emission, *, ratio_tolerance=1e-7, scan_points=96) -> BranchCriterion` | 仮の中性谷底を探し、位相空間密度比 $`R`$ で判定する。`ratio_tolerance > 0`, `scan_points >= 8` |
 | `turning_field_difference(reservoir, emission, depth_v, barrier_ev, offset_v) -> float` | 谷から `offset_v` [V] 高い両側での $`E_{\mathrm{wall}}^2 - E_{\mathrm{up}}^2`$ [V²/m²]。`0 <= offset_v <= min(depth_v, barrier_ev)` |
-| `solve_finite_column(reservoir, emission, height_m, *, branch=None, points=2049, order=80) -> FiniteColumnSolution` | 高さ `height_m > 0`・上端 0 V（電場自由）の零電流解。`branch` は `"A"`, `"B"`, `"C"`, または単調解から先に試す `None`。`points >= 129`, `order >= 24`。正の外向き流束を持つ `MaxwellianEmission` または `BinnedEmission` |
+| `solve_finite_column(reservoir, emission, height_m, *, branch=None, points=2049, order=80) -> FiniteColumnSolution` | 高さ `height_m > 0`・上端 0 V（電場自由）の零電流解。`branch` は `"A"`, `"B"`, `"C"`, または `None`（単調解（0 V で全放出が脱出するなら `C`、そうでなければ `B`）を先に試し、高さに届かなければ `A`）。`points >= 129`, `order >= 24`。正の外向き流束を持つ `MaxwellianEmission` または `BinnedEmission` |
 | `solve_presheath(reservoir, emission, branch, *, seed=None, nodes=65, order=96, far_tau=16.0) -> PresheathSolution` | 外側領域付きの零電流解。`branch` は `"A"`, `"B_out"`, `"B_nw"`, `"C"`。遠方は準中性で、放出は正の外向き流束を持つ `MaxwellianEmission` または `BinnedEmission`。`nodes` は 9 以上の奇数、`order >= 24`、`far_tau` は 1〜50 |
 | `replacement_targets(reservoir, energy_ev, outer_depth_v=0.0) -> tuple` | 外側領域の置換先（外向き、内向き）分布（単位は `reservoir.phase` と共通）。負エネルギーには速度 0 の値、`outer_depth_v > 0` で反射軌道に一次混合を適用 |
 
@@ -291,7 +291,7 @@ print("presheath:", outer.branch, f"phi_band={outer.band_potential_v:.3f} V, phi
   - `outcome`：`"A"` / `"B"` / `"marginal"` / `"no_current"`（放出 0 または障壁なし電子流束 $`\le`$ イオン流束）/ `"no_minimum"`（走査点で電子過剰がすべて負）/ `"unresolved"`（候補を一意に絞れなかった）
   - `neutral_depth_v`, `emission_barrier_ev`, `ratio`（比 $`R`$）, `effective_emission_temperature_ev`（$`\Gamma_{\mathrm{esc}} / g(B)`$）
 - **`FiniteColumnSolution`**：
-  - `branch`, `z_m`（壁 0 m → 上端 $`H`$）, `potential_v`, `field_v_m`, `escaping_flux_m2_s`, `minimum_height_m`, `monotone_max_height_m`（有限上限がない場合は `inf`）
+  - `branch`, `z_m`（壁 0 m → 上端 $`H`$）, `potential_v`, `field_v_m`, `escaping_flux_m2_s`, `minimum_height_m`, `monotone_max_height_m`（単調解で届く最大高さ。`A` 解でも入る。有限上限がない場合は `inf`）
 - **`PresheathSolution`**：
   - `branch`, `wall_potential_v`, `band_potential_v`, `minimum_potential_v`（`B_nw` では `None`）
   - 外側領域：`outer_tau`（準中性接合点 $`\tau = 0`$ 起点）, `outer_potential_v`
