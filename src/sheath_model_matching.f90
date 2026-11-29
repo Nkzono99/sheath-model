@@ -132,7 +132,8 @@ contains
     top = min(0.0_dp, phi0)
     if (.not. ieee_is_finite(phi0)) return
     call append_candidate(merge('B', 'C', phi0 >= 0.0_dp), top)
-    call find_scalar_roots(connection, gaps/p%potential_scale_v, p%search, roots, diagnostics, 1, size(gaps))
+    call find_scalar_roots(connection, gaps/p%potential_scale_v, p%search, roots, diagnostics, 1, size(gaps), &
+        accept_root)
     do i = 1, size(roots)
       call append_candidate('A', top - roots(i))
     end do
@@ -158,6 +159,14 @@ contains
         valid = ieee_is_finite(residual)
       end if
     end subroutine
+
+    !> Every residual root is a connection; nothing further is checked.
+    subroutine accept_root(gap, iterations, accepted)
+      real(dp), intent(in) :: gap
+      integer, intent(in) :: iterations
+      logical, intent(out) :: accepted
+      accepted = .true.
+    end subroutine accept_root
 
     subroutine append_candidate(branch, phim)
       character(len=1), intent(in) :: branch

@@ -27,6 +27,7 @@ contains
   !! close pairs; minimization can locate tangencies without a sign change.
   !! Invalid samples split domains; neither a small interval nor a local minimum
   !! alone establishes a root. No finite sampling proves completeness.
+  !! candidate_fn accepts or rejects each root whose residual is within tolerance.
   subroutine find_scalar_roots(residual_fn, knots, options, roots, diagnostics, branch_index, max_roots, candidate_fn)
     procedure(scalar_residual) :: residual_fn
     real(dp), intent(in) :: knots(:)
@@ -34,7 +35,7 @@ contains
     real(dp), allocatable, intent(out) :: roots(:)
     type(sheath_search_diagnostics), intent(inout) :: diagnostics
     integer, intent(in) :: branch_index, max_roots
-    procedure(scalar_candidate), optional :: candidate_fn
+    procedure(scalar_candidate) :: candidate_fn
     real(dp), allocatable :: tested(:)
     real(dp) :: found(max_roots), left, fl, right, fr
     integer :: n, point, k
@@ -149,12 +150,10 @@ contains
         if (abs(x - tested(j)) <= 1e-8_dp*max(1.0_dp, abs(x), abs(tested(j)))) return
       end do
       tested = [tested, x]
-      if (present(candidate_fn)) then
-        count = 0
-        if (present(iterations)) count = iterations
-        call candidate_fn(x, count, accepted)
-        if (.not. accepted) return
-      end if
+      count = 0
+      if (present(iterations)) count = iterations
+      call candidate_fn(x, count, accepted)
+      if (.not. accepted) return
       n = n + 1
       found(n) = x
       if (present(tangent)) then
