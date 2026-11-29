@@ -120,6 +120,7 @@ program test_fixed_reservoir
   call check(status == SHEATH_INVALID_ARGUMENT, 'presheath needs a neutral reservoir')
 
   call binned_cross_check()
+  call grazing_incidence()
   print *, 'Fixed-reservoir moments, branch criterion, finite column and presheath checks passed.'
 
 contains
@@ -257,6 +258,53 @@ contains
     call near(outer%band_potential_v, -0.10847760721223029_dp, 1e-8_dp, 'binned B_out band')
     call near(outer%wall_field_v_m, 8.139538727692143_dp, 1e-8_dp, 'binned B_out field')
   end subroutine binned_cross_check
+
+  !> Valley above a negative wall at 5 degrees and a neutral edge just below the far potential without drift
+  !! (Python values). No monotone column reaches the height at 5 degrees, so the default branch goes on to A.
+  subroutine grazing_incidence()
+    type(fixed_reservoir_solver) :: low
+    type(presheath_result) :: inner
+
+    low%presheath_order = 48
+    low%far_tau = 10.0_dp
+    low%column_points = 513
+    low%height_m = 300.0_dp
+    input = grazing(5.0_dp, 1.0_dp)
+    low%closure = 'presheath'
+    call low%solve_presheath(input, 'A', inner, status, message)
+    call ok('grazing presheath A')
+    call near(inner%wall_potential_v, -6.529060886104745_dp, 1e-8_dp, 'grazing A wall')
+    call near(inner%minimum_potential_v, -7.741688486676227_dp, 1e-8_dp, 'grazing A valley')
+    call near(inner%band_potential_v, -3.784183123067673_dp, 1e-8_dp, 'grazing A band')
+    low%closure = 'finite_column'
+    call low%solve_finite_column(input, column, status, message)
+    call ok('grazing column')
+    call check(column%branch == 'A', 'grazing column goes on to A')
+    call near(column%wall_potential_v, -6.528876468161489_dp, 1e-8_dp, 'grazing column wall')
+    call near(column%minimum_potential_v, -7.741457104569878_dp, 1e-8_dp, 'grazing column valley')
+    call near(column%monotone_max_height_m, 9.982644990050295_dp, 1e-7_dp, 'grazing monotone height limit')
+    call low%solve_finite_column(input, column, status, message, branch='C')
+    call check(status == SHEATH_NO_PHYSICAL_SOLUTION, 'grazing column has no monotone negative-wall profile')
+
+    input = grazing(30.0_dp, 0.0_dp)
+    low%closure = 'presheath'
+    call low%solve_presheath(input, 'A', inner, status, message)
+    call ok('no-drift presheath A')
+    call near(inner%wall_potential_v, 3.5349735200828727_dp, 1e-8_dp, 'no-drift A wall')
+    call near(inner%minimum_potential_v, -1.219263357661364_dp, 1e-8_dp, 'no-drift A valley')
+    call near(inner%band_potential_v, -0.1319106472155327_dp, 1e-7_dp, 'no-drift A band')
+  end subroutine grazing_incidence
+
+  !> 5 cm^-3, 12 eV wind at 400 km/s and 4.5 uA/m^2 emission, projected on the surface normal.
+  type(fixed_reservoir_input) function grazing(elevation_deg, drift_fraction) result(r)
+    real(dp), intent(in) :: elevation_deg, drift_fraction
+    real(dp) :: normal
+    normal = sin(elevation_deg*pi/180.0_dp)
+    r%electrons = [maxwellian_electrons(5e6_dp, 12.0_dp, drift_fraction*400e3_dp*normal)]
+    r%ion_density_m3 = 5e6_dp
+    r%ion_entry_speed_mps = 400e3_dp*normal
+    r%emission = maxwellian_flux(4.5e-6_dp*normal/qe)
+  end function grazing
 
   type(emission_source) function maxwellian_flux(flux) result(source)
     real(dp), intent(in) :: flux

@@ -105,6 +105,23 @@ class _Presheath(FixedReservoirOrbits):
                     return mid, value
             return shallow, math.nan
 
+        def closing_window(shallow, deep):
+            # The edge disappears again where it reaches the far potential; the last depths before that have a
+            # negative mean excess, and a scan step can jump past them as well.
+            left, right = shallow, deep
+            for _ in range(60):
+                mid = (left + right) / 2
+                if mid in (left, right):
+                    break
+                value = candidate(mid)[1]
+                if not math.isfinite(value):
+                    right = mid
+                elif value > 0:
+                    left = mid
+                else:
+                    return mid, value
+            return deep, math.nan
+
         bracket = None
         for i in range(len(scan) - 1):
             if np.isfinite(values[i] + values[i+1]) and np.signbit(values[i]) != np.signbit(values[i+1]):
@@ -114,6 +131,11 @@ class _Presheath(FixedReservoirOrbits):
                 depth, value = boundary_window(scan[i], scan[i+1])
                 if math.isfinite(value):
                     bracket = depth, scan[i+1]
+                    break
+            if np.isfinite(values[i]) and values[i] > 0 and not np.isfinite(values[i+1]):
+                depth, value = closing_window(scan[i], scan[i+1])
+                if math.isfinite(value):
+                    bracket = scan[i], depth
                     break
         if bracket is None:
             raise ArithmeticError("no neutral, field-free edge found above the inner valley")
@@ -269,8 +291,13 @@ class _Presheath(FixedReservoirOrbits):
         y = np.linspace(0, math.sqrt(span), 1800)
         h = y*y
         density = excess(h)
-        field_squared = 2*QE*self.density/EPS0 * cumulative_trapezoid(2*y*density, y, initial=0)
-        floor = max(2e-9, np.max(np.abs(field_squared))*1e-8)
+        factor = 2*QE*self.density/EPS0
+        field_squared = factor * cumulative_trapezoid(2*y*density, y, initial=0)
+        # The field vanishes at a neutral edge, where only the trapezoid error is left. The half-resolution sum
+        # measures that error, so a weak-field sheath is not rejected for it.
+        coarse = factor * cumulative_trapezoid(2*y[::2]*density[::2], y[::2], initial=0)
+        quadrature_error = np.max(np.abs(field_squared[::2] - coarse)) / 3
+        floor = max(2e-9, np.max(np.abs(field_squared))*1e-8, 4*quadrature_error)
         if np.min(field_squared) < -floor:
             raise ArithmeticError("Poisson first integral is negative on the collisionless segment")
         stop = -4 if asymptotic else None

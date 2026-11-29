@@ -257,6 +257,16 @@ contains
           exit
         end if
       end if
+      ! The edge disappears again where it reaches the far potential; the last depths before that have a negative
+      ! mean excess, and a scan step can jump past them as well.
+      if (ieee_is_finite(value_left) .and. value_left > 0.0_dp .and. .not. ieee_is_finite(value_right)) then
+        call closing_window(depth_left, depth_right, window_depth, window_value)
+        if (ieee_is_finite(window_value)) then
+          depth_right = window_depth
+          value_right = window_value
+          exit
+        end if
+      end if
       depth_left = depth_right
       value_left = value_right
     end do
@@ -371,6 +381,33 @@ contains
         end if
       end do
     end subroutine boundary_window
+
+    !> Bisect between a depth with a positive mean excess (shallow) and one without an edge (deep) for a depth with a
+    !! negative mean excess; negative_value stays NaN when none is found.
+    subroutine closing_window(shallow, deep, negative_depth, negative_value)
+      real(dp), intent(in) :: shallow, deep
+      real(dp), intent(out) :: negative_depth, negative_value
+      real(dp) :: left, right, mid, e, v
+      integer :: j
+      negative_depth = deep
+      negative_value = ieee_value(0.0_dp, ieee_quiet_nan)
+      left = shallow
+      right = deep
+      do j = 1, 60
+        mid = 0.5_dp*(left + right)
+        if (mid == left .or. mid == right) return
+        call candidate(mid, e, v)
+        if (.not. ieee_is_finite(v)) then
+          right = mid
+        else if (v > 0.0_dp) then
+          left = mid
+        else
+          negative_depth = mid
+          negative_value = v
+          return
+        end if
+      end do
+    end subroutine closing_window
 
     real(dp) function candidate_ratio(depth)
       real(dp), intent(in) :: depth
@@ -837,7 +874,7 @@ contains
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
     integer, parameter :: points = 1800
-    real(dp) :: y(points), density(points), field_squared(points), floor
+    real(dp) :: y(points), density(points), field_squared(points), coarse((points + 1)/2), factor, floor
     real(dp), allocatable :: e(:), yy(:), integrand(:)
     integer :: i, first, last
 
@@ -848,8 +885,13 @@ contains
     status = SHEATH_NUMERICAL_FAILURE
     message = 'Collisionless segment has a non-finite charge density.'
     if (.not. all(ieee_is_finite(density))) return
-    field_squared = 2.0_dp*qe*model%density/eps0*cumulative_trapezoid(2.0_dp*y*density, y)
-    floor = max(2e-9_dp, maxval(abs(field_squared))*1e-8_dp)
+    factor = 2.0_dp*qe*model%density/eps0
+    field_squared = factor*cumulative_trapezoid(2.0_dp*y*density, y)
+    ! The field vanishes at a neutral edge, where only the trapezoid error is left. The half-resolution sum measures
+    ! that error, so a weak-field sheath is not rejected for it.
+    coarse = factor*cumulative_trapezoid(2.0_dp*y(1:points:2)*density(1:points:2), y(1:points:2))
+    floor = max(2e-9_dp, maxval(abs(field_squared))*1e-8_dp, &
+        4.0_dp*maxval(abs(field_squared(1:points:2) - coarse))/3.0_dp)
     message = 'Poisson first integral is negative on the collisionless segment.'
     if (minval(field_squared) < -floor) return
     first = 1

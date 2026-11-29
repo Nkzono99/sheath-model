@@ -26,6 +26,13 @@ def wind(temperature):
     return FixedReservoir((MaxwellianElectrons(20e6, temperature, 400e3),), 20e6, 400e3, 10.0)
 
 
+def grazing(elevation_deg, drift_fraction):
+    """5 cm^-3, 12 eV wind at 400 km/s and 4.5 uA/m^2 emission, projected on the surface normal."""
+    normal = np.sin(np.radians(elevation_deg))
+    reservoir = FixedReservoir((MaxwellianElectrons(5e6, 12.0, drift_fraction*400e3*normal),), 5e6, 400e3*normal)
+    return reservoir, MaxwellianEmission(4.5e-6*normal/QE, 2.2)
+
+
 class BranchModelsTest(unittest.TestCase):
     def test_neutral_valley_boundary_and_flux(self):
         emission = MaxwellianEmission(36e-6/QE, 2.2)
@@ -164,6 +171,29 @@ class BranchModelsTest(unittest.TestCase):
         self.assertEqual(weak.wall_potential_v, weak.minimum_potential_v)
         self.assertTrue(np.all(weak.sheath_field_v_m < 0))
         self.assertLess(abs(weak.current_residual_a_m2), 1e-12)
+
+    def test_valley_above_a_negative_wall_and_edge_near_the_far_potential(self):
+        # At 5 degrees the wind electrons outrun the emission at 0 V: the wall is negative, the valley lies below it
+        # and the fields are weak. No monotone column reaches the height, so the default branch has to go on to A.
+        reservoir, emission = grazing(5.0, 1.0)
+        inner = solve_presheath(reservoir, emission, "A", order=48, far_tau=10)
+        self.assertAlmostEqual(inner.wall_potential_v, -6.52906, places=4)
+        self.assertAlmostEqual(inner.minimum_potential_v, -7.74169, places=4)
+        self.assertAlmostEqual(inner.band_potential_v, -3.78418, places=4)
+        column = solve_finite_column(reservoir, emission, 300.0, points=513)
+        self.assertEqual(column.branch, "A")
+        self.assertAlmostEqual(column.potential_v[0], inner.wall_potential_v, places=3)
+        self.assertAlmostEqual(np.min(column.potential_v), inner.minimum_potential_v, places=3)
+        self.assertAlmostEqual(column.monotone_max_height_m, 9.9826, places=3)
+        with self.assertRaises(ArithmeticError):
+            solve_finite_column(reservoir, emission, 300.0, branch="C", points=513)
+        # Without drift the neutral edge is just below the far potential and few valley depths have one.
+        reservoir, emission = grazing(30.0, 0.0)
+        inner = solve_presheath(reservoir, emission, "A", order=48, far_tau=10)
+        self.assertAlmostEqual(inner.band_potential_v, -0.131911, places=5)
+        column = solve_finite_column(reservoir, emission, 300.0, points=513)
+        self.assertAlmostEqual(column.potential_v[0], inner.wall_potential_v, places=5)
+        self.assertAlmostEqual(np.min(column.potential_v), inner.minimum_potential_v, places=5)
 
     def test_no_well_outer_matching(self):
         solution = solve_presheath(wind(2.75), MaxwellianEmission(36e-6/QE, 2.2), "B_nw",
