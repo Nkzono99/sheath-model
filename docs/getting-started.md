@@ -77,7 +77,7 @@ end program quickstart
 
 ```toml
 [dependencies]
-sheath-model = { git = "https://github.com/Nkzono99/sheath-model.git", tag = "v0.3.1" }
+sheath-model = { git = "https://github.com/Nkzono99/sheath-model.git", tag = "v0.3.2" }
 ```
 
 > [!NOTE]
