@@ -223,6 +223,38 @@ contains
     end function excess
   end subroutine upward
 
+  !> First root of f below upper where f changes from negative (above the root) to nonnegative (below it), stepping
+  !! down by a growing step toward floor; roots where f falls through zero are passed over. found is false otherwise.
+  subroutine rising_root_below(f, upper, floor, step0, root, found)
+    procedure(scalar_function) :: f
+    real(dp), intent(in) :: upper, floor, step0
+    real(dp), intent(out) :: root
+    logical, intent(out) :: found
+    real(dp) :: right, f_right, left, f_left, step
+    found = .false.
+    root = upper
+    right = upper
+    f_right = f(upper)
+    step = step0
+    do while (right > floor)
+      left = max(right - step, floor)
+      if (left == right) return
+      f_left = f(left)
+      if (ieee_is_finite(f_left) .and. ieee_is_finite(f_right) .and. f_right < 0.0_dp .and. f_left >= 0.0_dp) then
+        if (f_left == 0.0_dp) then
+          root = left
+          found = .true.
+        else
+          call brent_root(f, left, right, 1e-15_dp, root, found, f_left, f_right)
+        end if
+        return
+      end if
+      right = left
+      f_right = f_left
+      step = 1.5_dp*step
+    end do
+  end subroutine rising_root_below
+
   !> Branch A: valley inside the collisionless sheath, near the hint from the branch criterion. With fixed_wall the
   !! wall potential is prescribed instead of the zero-current barrier.
   subroutine inside_well(model, depth_hint, extent, result, status, message, fixed_wall)
@@ -502,8 +534,12 @@ contains
     found = .false.
     previous_wall = 0.0_dp
     previous_value = 0.0_dp
+    ! Without a valley every far electron reaches the wall and returning electrons only add to them, so the wall
+    ! current is at least escape(0) - source: it cannot vanish when every emitted electron escapes at 0 V.
+    status = SHEATH_NO_PHYSICAL_SOLUTION
+    message = 'Every emitted electron escapes at 0 V, so no monotone outer solution carries zero current.'
+    if (.not. present(fixed_wall) .and. model%escape(0.0_dp) > model%source) return
     if (present(fixed_wall)) then
-      status = SHEATH_NO_PHYSICAL_SOLUTION
       message = 'A monotone outer solution needs a positive prescribed wall potential.'
       if (.not. fixed_wall > 0.0_dp) return
       wall = fixed_wall
@@ -754,6 +790,10 @@ contains
   end subroutine no_well
 
   !> Branch C: negative wall with every emitted electron escaping (at the prescribed fixed_wall < 0 if present).
+  !! The sheath edge is the first point above the wall where the charge turns from ion rich to neutral, so that the
+  !! field vanishes there; an electron-rich layer at the wall (a plane just above a valley) lies inside the sheath
+  !! and only lowers the wall field. When it would need an imaginary wall field, the first integral is negative and
+  !! the valley lies above the wall (branch A).
   subroutine weak_emission(model, extent, result, status, message, fixed_wall)
     type(fixed_orbits), intent(in) :: model
     real(dp), intent(in) :: extent
@@ -782,7 +822,7 @@ contains
       call brent_root(balance, 0.0_dp, top, 1e-13_dp, d, ok)
       if (.not. ok) return
     end if
-    call first_root_below(edge_excess, d, 0.0_dp, max(d*1e-5_dp, 1e-12_dp), edge, ok)
+    call rising_root_below(edge_excess, d, 0.0_dp, max(d*1e-5_dp, 1e-12_dp), edge, ok)
     message = 'No negative-potential neutral edge found above the wall.'
     if (.not. ok .or. edge >= d) return
     call upward(model, d, -d, 0.0_dp, edge, extent, taus, outer, err, ok, message)

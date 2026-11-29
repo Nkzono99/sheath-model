@@ -124,9 +124,68 @@ program test_fixed_from_wall
   call near(after%plane_potential_v, plane%plane_potential_v, 1e-9_dp, 'presheath update keeps the root')
   call iteration%initialize_from_wall(reservoir, solver, 1e3_dp, status, message)
   call check(status == SHEATH_INVALID_ARGUMENT, 'plane beyond the collisionless sheath')
+
+  ! Plane 2 m above the surface valley: the plane is the lowest point of its own problem (C), with the
+  ! electron-rich layer of the valley inside its sheath. The C edge is the ion-rich-to-neutral point above it.
+  call iteration%initialize_from_wall(reservoir, solver, 12.0_dp, status, message)
+  call ok('presheath plane just above the valley')
+  plane = iteration%conditions()
+  call sample(outer%sheath_z_m, outer%sheath_potential_v, outer%sheath_field_v_m, 12.0_dp)
+  call check(trim(plane%branch) == 'C', 'presheath plane above the valley sees C')
+  call near(plane%plane_potential_v, phi, 1e-3_dp, 'presheath C root on the surface profile')
+  call near(plane%plane_field_v_m, field, 2e-3_dp, 'presheath C field on the surface profile')
+  call zero_current(plane, 'presheath plane above the valley')
+
+  call continuation('finite_column')
+  call continuation('presheath')
   print *, 'Fixed-reservoir start from the surface checks passed.'
 
 contains
+
+  !> A and C are one zero-current family on a negative plane: with 3% less plane emission the valley above the plane
+  !! is gone and the plane is the lowest point (C, E(H+) < 0); with the emission restored the update returns to the
+  !! same A root. Both closures put the C plane where every emitted electron escapes for zero current.
+  subroutine continuation(closure)
+    character(len=*), intent(in) :: closure
+    type(fixed_reservoir_matching_iteration) :: follow
+    type(fixed_reservoir_matching_conditions) :: start, weak, back
+    type(fixed_reservoir_matching_conditions), allocatable :: candidates(:)
+    type(emission_source) :: plane_source, reduced
+    type(fixed_reservoir_solver) :: column_solver
+    real(dp) :: density
+    solver%closure = closure
+    call follow%initialize_from_wall(reservoir, solver, plane_height, status, message)
+    call ok(closure//' start for the continuation')
+    start = follow%conditions()
+    call check(trim(start%branch) == 'A' .and. start%plane_field_v_m > 0.0_dp, closure//' starts on A')
+    plane_source = follow%source()
+    density = 2.0_dp*sqrt(pi)*start%emitted_outward_flux_m2_s/sqrt(2.0_dp*qe*2.2_dp/me)
+    reduced = maxwellian_emission(0.97_dp*density, 2.2_dp)
+    call follow%update(reduced, status, message)
+    call ok(closure//' update with less emission')
+    weak = follow%conditions()
+    call check(trim(weak%branch) == 'C' .and. weak%plane_field_v_m < 0.0_dp, closure//' turns into C')
+    call zero_current(weak, closure//' C')
+    plane_input = reservoir
+    plane_input%emission = reduced
+    column_solver = solver
+    column_solver%closure = 'finite_column'
+    call column_solver%solve_finite_column(plane_input, direct, status, message, branch='C')
+    call ok(closure//' column C with the same source')
+    call near(weak%plane_potential_v, direct%wall_potential_v, 1e-9_dp, closure//' C plane of the escape balance')
+    call matching_states_at(plane_input, solver, weak%plane_potential_v + 0.05_dp, candidates, status, message)
+    call ok(closure//' states at a prescribed plane potential above the C root')
+    call check(any(candidates%branch == 'C'), closure//' C state at the prescribed plane potential')
+    if (closure == 'presheath') then
+      call solver%solve_presheath(plane_input, 'B_nw', outer, status, message)
+      call check(status == SHEATH_NO_PHYSICAL_SOLUTION, 'no monotone outer solution when all emission escapes at 0 V')
+    end if
+    call follow%update(plane_source, status, message)
+    call ok(closure//' update with the emission restored')
+    back = follow%conditions()
+    call check(trim(back%branch) == 'A', closure//' returns to A')
+    call near(back%plane_potential_v, start%plane_potential_v, 1e-9_dp, closure//' returns to the same root')
+  end subroutine continuation
 
   !> Surface column through the plane at height (column above the plane unchanged), sampled at the plane.
   subroutine surface_column(height)

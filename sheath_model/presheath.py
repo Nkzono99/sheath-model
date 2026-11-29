@@ -168,6 +168,11 @@ class _Presheath(FixedReservoirOrbits):
                            max(err, region.neutrality_error), region.seed)
 
     def no_well(self, extent):
+        # Without a valley every far electron reaches the wall and returning electrons only add to them, so the
+        # wall current is at least escape(0) - source: it cannot vanish when every emitted electron escapes at 0 V.
+        if self.escape_for_zero_current(0) > self.source:
+            raise ArithmeticError("every emitted electron escapes at 0 V, so no monotone outer solution carries "
+                                  "zero current")
         g0 = self.wind(0.0, 1)
         far_outward = self.passing(np.asarray(0.0), 0, -1)
 
@@ -255,8 +260,10 @@ class _Presheath(FixedReservoirOrbits):
         if balance(0) <= 0 or balance(top) >= 0:
             raise ArithmeticError("no negative wall potential balances the fixed reservoir and source")
         d = brentq(balance, 0, top, xtol=1e-13)
-        edge = _first_root_below(lambda psi: self.upstream_edge_excess(np.asarray(d-psi), d, -d),
-                                 d, 0.0, max(d*1e-5, 1e-12))
+        # The sheath edge is where the charge turns from ion rich to neutral; an electron-rich layer at the wall
+        # (a plane just above a valley) lies inside the sheath and only lowers the wall field.
+        edge = _first_rising_root_below(lambda psi: self.upstream_edge_excess(np.asarray(d-psi), d, -d),
+                                        d, 0.0, max(d*1e-5, 1e-12))
         if edge is None or edge >= d:
             raise ArithmeticError("no negative-potential neutral edge found above the wall")
         tau, outer_phi, err = self.upward(d, -d, 0, edge, extent)
@@ -327,6 +334,21 @@ def _first_root_below(function, upper, floor, step):
         f_left = function(left)
         if f_left == 0 or np.signbit(f_left) != np.signbit(f_right):
             return brentq(function, left, right, xtol=1e-15)
+        right, f_right = left, f_left
+        step *= 1.5
+    return None
+
+
+def _first_rising_root_below(function, upper, floor, step):
+    """First root below upper where the function turns from negative above it to nonnegative below it."""
+    right, f_right = upper, function(upper)
+    while right > floor:
+        left = max(right - step, floor)
+        if left == right:
+            return None
+        f_left = function(left)
+        if f_right < 0 <= f_left:
+            return left if f_left == 0 else brentq(function, left, right, xtol=1e-15)
         right, f_right = left, f_left
         step *= 1.5
     return None

@@ -100,7 +100,8 @@ module sheath_model_fixed_matching
 
   !> Zero-current fixed-reservoir root that follows the observed emitted source. An explicit branch is the only
   !! one tried. With auto, initialize tries initial_order (default from the branch criterion) and update tries the
-  !! current branch first, then the rest, seeding B_out from the current outer valley. initialize_from_wall starts
+  !! current branch first, then the branch it joins continuously (continuation_order), then the rest, seeding B_out
+  !! from the current outer valley. initialize_from_wall starts
   !! from the surface solution seen on a plane above the emitting surface.
   type :: fixed_reservoir_matching_iteration
     private
@@ -533,7 +534,7 @@ contains
     if (trim(self%policy) /= 'auto') then
       order = self%policy
     else
-      order = continuation_order(self%solver%closure, self%current)
+      order = continuation_order(self%solver%closure, self%current, self%matching%plane_potential_v)
     end if
     trial = self%reservoir
     trial%emission = source
@@ -815,25 +816,33 @@ contains
     end if
   end subroutine default_order
 
-  !> Current branch first, then the rest of the closure's branches.
-  function continuation_order(closure, current) result(order)
+  !> Current branch first, then the branch it joins continuously, then the rest. Below 0 V, A and C are one
+  !! zero-current family: the valley above the plane reaches the plane where E(H+) changes sign, so A on a negative
+  !! plane tries C next and C tries A next (then the monotone B_nw before the outer valley B_out). Otherwise the
+  !! rest follow in the closure's order (A, B, C; A, B_out, B_nw, C).
+  function continuation_order(closure, current, plane_potential_v) result(order)
     character(len=*), intent(in) :: closure, current
+    real(dp), intent(in) :: plane_potential_v
     character(len=64) :: order
     character(len=5) :: words(4)
-    integer :: i
+    integer :: i, count
     if (trim(closure) == 'finite_column') then
+      count = 3
       words(1:3) = [character(len=5) :: 'A', 'B', 'C']
-      order = current
-      do i = 1, 3
-        if (trim(words(i)) /= trim(current)) order = trim(order)//' '//words(i)
-      end do
+      if (trim(current) == 'A' .and. plane_potential_v < 0.0_dp) words(1:3) = [character(len=5) :: 'A', 'C', 'B']
     else
+      count = 4
       words = [character(len=5) :: 'A', 'B_out', 'B_nw', 'C']
-      order = current
-      do i = 1, 4
-        if (trim(words(i)) /= trim(current)) order = trim(order)//' '//words(i)
-      end do
+      if (trim(current) == 'A' .and. plane_potential_v < 0.0_dp) then
+        words = [character(len=5) :: 'A', 'C', 'B_out', 'B_nw']
+      else if (trim(current) == 'C') then
+        words = [character(len=5) :: 'C', 'A', 'B_nw', 'B_out']
+      end if
     end if
+    order = current
+    do i = 1, count
+      if (trim(words(i)) /= trim(current)) order = trim(order)//' '//words(i)
+    end do
   end function continuation_order
 
   logical function allowed(closure, branch, allow_auto)

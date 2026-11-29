@@ -139,6 +139,33 @@ class BranchModelsTest(unittest.TestCase):
         self.assertAlmostEqual(auto.monotone_max_height_m, 27.19, delta=0.01)
         self.assertEqual(auto.monotone_max_height_m, turning.monotone_max_height_m)
 
+    def test_plane_just_above_a_valley_joins_a_and_c(self):
+        # The same plane with 3% less emission: the valley above it is gone and the plane is the lowest point (C),
+        # with the electron-rich layer of the former valley inside its sheath. The outer-region C edge is the
+        # ion-rich-to-neutral point above that layer, and the plane is where every emitted electron escapes for zero
+        # current, as in the finite column. With 1% less emission the valley stays just above the plane (A).
+        mass = 9.1093837015e-31/0.000544617021778308
+        box = FixedReservoir((MaxwellianElectrons(2e7, 10.0, 4e5),), 2e7, 4e5, 10.0, 1.0, mass)
+        weak = MaxwellianEmission(0.97*4.995e12, 2.2)
+        column = solve_finite_column(box, weak, 48.0, branch="C", points=257)
+        outer = solve_presheath(box, weak, "C", order=48, far_tau=10)
+        self.assertAlmostEqual(outer.wall_potential_v, column.potential_v[0], places=9)
+        self.assertAlmostEqual(outer.wall_potential_v, -2.13618, places=4)
+        self.assertLess(outer.sheath_field_v_m[0], 0)
+        self.assertAlmostEqual(outer.sheath_field_v_m[0], column.field_v_m[0], delta=2e-3)
+        self.assertLess(abs(outer.current_residual_a_m2), 1e-12)
+        with self.assertRaises(ArithmeticError):
+            solve_presheath(box, weak, "A", order=48, far_tau=10)
+        # Every emitted electron escapes at 0 V, so no monotone outer solution carries zero current.
+        with self.assertRaisesRegex(ArithmeticError, "escapes at 0 V"):
+            solve_presheath(box, weak, "B_nw", order=48, far_tau=10)
+        near = MaxwellianEmission(0.99*4.995e12, 2.2)
+        inner = solve_presheath(box, near, "A", order=48, far_tau=10)
+        self.assertGreater(inner.sheath_field_v_m[0], 0)
+        self.assertAlmostEqual(inner.wall_potential_v, -2.04151, places=4)
+        with self.assertRaises(ArithmeticError):
+            solve_presheath(box, near, "C", order=48, far_tau=10)
+
     def test_well_outer_matching_and_linear_replacement(self):
         reservoir = wind(4)
         emission = MaxwellianEmission(36e-6/QE, 2.2)
