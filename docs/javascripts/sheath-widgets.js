@@ -9,6 +9,8 @@
  *   branch-ratio       Fixed-reservoir local test: the neutral valley and the phase-space density
  *                      ratio R for a drifting Maxwellian wind and half-Maxwellian emission.
  *   outer-replacement  Fixed-reservoir A: outgoing electrons replaced along the optical path tau.
+ *   type-explorer      Type over emission current and electron temperature, with the whole potential
+ *                      profile (data-model="fixed" or "zhao"; examples/branch_explorer_data.py).
  *
  * Velocities inside the physics functions are in sqrt(eV) (v = w * sqrt(2e/m_e)) and
  * distributions are per sqrt(eV), as in sheath_model.branch. Node can load this file to test them.
@@ -307,7 +309,127 @@
     return out;
   }
 
-  const physics = { erfcx, erfc, ionDensityRatio, makeReservoir, classifyBranch, makeReplacement, zhaoParts, UNIT };
+  // ------------------------------------------------- type explorers (data from examples/branch_explorer_data.py)
+
+  /**
+   * The A or B curve at a smaller current. For a half-Maxwellian source the densities depend on the
+   * current J and the wall potential W only through J exp(-W/T_em), so the curve solved at jMax with
+   * its wall lowered by T_em ln(jMax/j) is the solution at j. Returns null below the lowest wall
+   * (the valley for A, the quasi-neutral edge for B), where this family ends.
+   */
+  function cutCurve(curve, j, jMax, tem) {
+    const z = curve.z;
+    const v = curve.v;
+    const w = curve.wall - tem * Math.log(jMax / j);
+    let end = 0;
+    for (let i = 1; i < v.length; i++) if (v[i] < v[end]) end = i;
+    if (w <= v[end]) return null;
+    if (w >= v[0]) return { wall: v[0], shift: 0, z: z.slice(), v: v.slice() };
+    let k = 1;
+    while (k < end && v[k] > w) k++;
+    const zw = z[k - 1] + ((z[k] - z[k - 1]) * (v[k - 1] - w)) / (v[k - 1] - v[k]);
+    return { wall: w, shift: zw, z: [0, ...z.slice(k).map((a) => a - zw)], v: [w, ...v.slice(k)] };
+  }
+
+  /**
+   * Thin sheath (metres) and outer region (optical distance times the exchange length) added as one
+   * curve, the common quasi-neutral edge potential subtracted once.
+   */
+  function compositeCurve(row, cut, length, kind) {
+    const tau = row.tau;
+    const o = row.o;
+    const band = row.band;
+    const z = cut.z;
+    const v = cut.v;
+    const n = z.length;
+    const far = length * tau[tau.length - 1];
+    const xs = new Set([0]);
+    for (let i = 0; i <= 400; i++) xs.add(0.01 * Math.pow(far / 0.01, i / 400));
+    z.forEach((a) => { if (a <= far) xs.add(a); });
+    tau.forEach((t) => xs.add(length * t));
+    const x = Array.from(xs).sort((a, b) => a - b);
+    const decay = n > 1 ? (v[n - 1] - band) / (v[n - 2] - band) : 0;
+    const y = x.map((a) => {
+      let inner;
+      if (a <= z[n - 1]) inner = interp(a, z, v);
+      else if (kind === "B_out") inner = band + (v[n - 1] - band) * (z[n - 1] / a) ** 2;
+      else if (decay > 0 && decay < 1 && z[n - 1] > z[n - 2]) {
+        inner = band + (v[n - 1] - band) * Math.exp((Math.log(decay) * (a - z[n - 1])) / (z[n - 1] - z[n - 2]));
+      } else inner = band;
+      return inner + interp(a / length, tau, o) - band;
+    });
+    // The sheath ends where the inner curve is within 2% of its drop from the edge (past the valley in A).
+    let k = kind === "A" ? v.indexOf(Math.min(...v)) : 0;
+    const drop = Math.abs(v[0] - band);
+    while (k < n - 1 && Math.abs(v[k] - band) > 0.02 * drop) k++;
+    return { x, y, sheathEnd: z[k] };
+  }
+
+  /** Top of the Type C currents: contiguous successes from the lowest sample. */
+  function cLimit(samples, top, jMin) {
+    const sorted = samples.slice().sort((a, b) => a.j - b.j);
+    let last = -1;
+    for (let i = 0; i < sorted.length && sorted[i].ok; i++) last = i;
+    if (last < 0) return jMin;
+    if (last === sorted.length - 1) return top;
+    return Math.sqrt(sorted[last].j * sorted[last + 1].j);
+  }
+
+  /** Current intervals of one temperature row: [{lo, hi, key}] with key A, B_out, B_nw, C or none. */
+  function fixedSegments(row, jMin, jMax) {
+    const edge = row.kind ? Math.min(jMax, Math.max(jMin, row.j_edge)) : jMax;
+    const top = cLimit(row.c, edge, jMin);
+    const segments = [];
+    if (top > jMin) segments.push({ lo: jMin, hi: top, key: "C" });
+    if (edge > top) segments.push({ lo: top, hi: edge, key: "none" });
+    if (row.kind && edge < jMax) segments.push({ lo: edge, hi: jMax, key: row.kind });
+    return segments;
+  }
+
+  const ZHAO_KEYS = ["none", "A", "B", "A+B", "C", "A+C", "B+C", "A+B+C"];
+
+  /**
+   * Lower ends of A and B and the upper end of C. The A minimum reaching the wall is the E_H = 0 end
+   * of C, so a C end within the bisection accuracy (2%) of the A end is taken to be that end.
+   */
+  function zhaoLimits(row, jMin, jMax) {
+    const clamp = (j) => Math.min(jMax, Math.max(jMin, j));
+    const a = row.A ? clamp(row.A.j_edge) : null;
+    const b = row.B ? clamp(row.B.j_edge) : null;
+    let c = row.c.some((s) => s.ok) ? cLimit(row.c, jMax, jMin) : null;
+    if (c !== null && a !== null && Math.abs(Math.log(c / a)) < 0.02) c = a;
+    return { a, b, c };
+  }
+
+  function zhaoSegments(row, jMin, jMax) {
+    const { a, b, c } = zhaoLimits(row, jMin, jMax);
+    const marks = Array.from(new Set([jMin, jMax, a, b, c].filter((m) => m !== null))).sort((p, q) => p - q);
+    const segments = [];
+    for (let i = 0; i + 1 < marks.length; i++) {
+      const mid = Math.sqrt(marks[i] * marks[i + 1]);
+      const mask = (a !== null && mid >= a ? 1 : 0) | (b !== null && mid >= b ? 2 : 0) | (c !== null && mid <= c ? 4 : 0);
+      const key = ZHAO_KEYS[mask];
+      const previous = segments[segments.length - 1];
+      if (previous && previous.key === key) previous.hi = marks[i + 1];
+      else segments.push({ lo: marks[i], hi: marks[i + 1], key });
+    }
+    return segments;
+  }
+
+  /** The computed Type C sample nearest in log current, if j lies in the C range. */
+  function nearestC(samples, j, top) {
+    if (j > top * (1 + 1e-9)) return null;
+    let best = null;
+    for (const s of samples) {
+      if (s.ok && (!best || Math.abs(Math.log(s.j / j)) < Math.abs(Math.log(best.j / j)))) best = s;
+    }
+    return best;
+  }
+
+  const physics = {
+    erfcx, erfc, ionDensityRatio, makeReservoir, classifyBranch, makeReplacement, zhaoParts, UNIT,
+    cutCurve, compositeCurve, cLimit, fixedSegments, zhaoLimits, zhaoSegments, nearestC,
+  };
   if (typeof module === "object" && module.exports) {
     module.exports = physics;
     return;
@@ -387,7 +509,27 @@
     return ticks;
   }
 
-  /** A small SVG chart: linear axes, ticks and named layers, drawn in a fixed viewBox. */
+  /** Decade ticks, with 2 and 5 in between when the range spans few decades. */
+  function logTicks(min, max) {
+    const ticks = [];
+    const few = Math.log10(max / min) < 2.6;
+    for (let e = Math.floor(Math.log10(min)); e <= Math.ceil(Math.log10(max)); e++) {
+      for (const m of few ? [1, 2, 5] : [1]) {
+        const t = m * Math.pow(10, e);
+        if (t >= min * (1 - 1e-9) && t <= max * (1 + 1e-9)) ticks.push(t);
+      }
+    }
+    return ticks;
+  }
+
+  /** Powers of ten as 10⁻², other values as plain numbers. */
+  function fmtPower(t) {
+    const e = Math.round(Math.log10(t));
+    if (Math.abs(t - Math.pow(10, e)) > 1e-9 * t || (e >= -1 && e <= 2)) return fmtTick(t);
+    return `10${superscript(e)}`;
+  }
+
+  /** A small SVG chart: linear or logarithmic axes, ticks and named layers, drawn in a fixed viewBox. */
   class Chart {
     constructor(parent, options) {
       this.o = Object.assign({ width: 640, height: 260, margin: { top: 16, right: 16, bottom: 44, left: 58 } }, options);
@@ -418,19 +560,38 @@
       this.drawAxes();
     }
 
+    tx(v) {
+      return this.o.xLog ? Math.log10(Math.max(v, this.xd[0] * 1e-3)) : v;
+    }
+
+    ty(v) {
+      return this.o.yLog ? Math.log10(Math.max(v, this.yd[0] * 1e-3)) : v;
+    }
+
     x(v) {
       const { x0, x1 } = this.inner;
-      return x0 + ((v - this.xd[0]) / (this.xd[1] - this.xd[0])) * (x1 - x0);
+      const [a, b] = [this.tx(this.xd[0]), this.tx(this.xd[1])];
+      return x0 + ((this.tx(v) - a) / (b - a)) * (x1 - x0);
     }
 
     y(v) {
       const { y0, y1 } = this.inner;
-      return y0 + ((v - this.yd[0]) / (this.yd[1] - this.yd[0])) * (y1 - y0);
+      const [a, b] = [this.ty(this.yd[0]), this.ty(this.yd[1])];
+      return y0 + ((this.ty(v) - a) / (b - a)) * (y1 - y0);
     }
 
     invertX(px) {
       const { x0, x1 } = this.inner;
-      return this.xd[0] + ((px - x0) / (x1 - x0)) * (this.xd[1] - this.xd[0]);
+      const [a, b] = [this.tx(this.xd[0]), this.tx(this.xd[1])];
+      const t = a + ((px - x0) / (x1 - x0)) * (b - a);
+      return this.o.xLog ? Math.pow(10, t) : t;
+    }
+
+    invertY(py) {
+      const { y0, y1 } = this.inner;
+      const [a, b] = [this.ty(this.yd[0]), this.ty(this.yd[1])];
+      const t = a + ((py - y0) / (y1 - y0)) * (b - a);
+      return this.o.yLog ? Math.pow(10, t) : t;
     }
 
     drawAxes() {
@@ -438,13 +599,18 @@
       g.replaceChildren();
       const { x0, x1, y0, y1 } = this.inner;
       const o = this.o;
-      for (const t of niceTicks(this.yd[0], this.yd[1], o.yTicks || 5)) {
+      const yTicks = o.yLog ? logTicks(this.yd[0], this.yd[1]) : niceTicks(this.yd[0], this.yd[1], o.yTicks || 5);
+      for (const t of yTicks) {
         svgEl("line", { x1: x0, x2: x1, y1: this.y(t), y2: this.y(t), class: "sm-grid" }, g);
-        svgEl("text", { x: x0 - 7, y: this.y(t) + 4, class: "sm-tick", "text-anchor": "end" }, g, fmtTick(t));
+        svgEl("text", { x: x0 - 7, y: this.y(t) + 4, class: "sm-tick", "text-anchor": "end" }, g,
+          o.yLog ? fmtPower(t) : fmtTick(t));
       }
-      for (const t of niceTicks(this.xd[0], this.xd[1], o.xTicks || 6)) {
+      const xTicks = o.xLog ? logTicks(this.xd[0], this.xd[1]) : niceTicks(this.xd[0], this.xd[1], o.xTicks || 6);
+      for (const t of xTicks) {
+        if (o.xLog && o.xGrid) svgEl("line", { x1: this.x(t), x2: this.x(t), y1: y0, y2: y1, class: "sm-grid" }, g);
         svgEl("line", { x1: this.x(t), x2: this.x(t), y1: y0, y2: y0 + 5, class: "sm-axis" }, g);
-        svgEl("text", { x: this.x(t), y: y0 + 19, class: "sm-tick", "text-anchor": "middle" }, g, fmtTick(t));
+        svgEl("text", { x: this.x(t), y: y0 + 19, class: "sm-tick", "text-anchor": "middle" }, g,
+          o.xLog ? fmtPower(t) : fmtTick(t));
       }
       svgEl("line", { x1: x0, x2: x1, y1: y0, y2: y0, class: "sm-axis" }, g);
       svgEl("line", { x1: x0, x2: x0, y1: y0, y2: y1, class: "sm-axis" }, g);
@@ -1224,9 +1390,350 @@
     });
   }
 
+  // ---------------------------------------------------- widget: type explorer
+
+  const EXPLORER = {
+    fixed: {
+      file: "figures/data/explorer_fixed.json",
+      title: "放出電流と電子温度で型がどう変わるか（固定入射モデル・外側領域付き）",
+      names: {
+        A: ["A", "谷がシースの中（壁と準中性域の間）"],
+        B_out: ["B_out", "谷が外側の領域（準中性域より遠方）"],
+        B_nw: ["B_nw", "谷なし（壁から準中性域へ単調に下がる）"],
+        C: ["C", "壁が最低電位（放出電子はすべて逃げる）"],
+        none: ["解なし", "この計算では解が見つからない"],
+      },
+      legend: ["A", "B_out", "B_nw", "C", "none"],
+    },
+    zhao: {
+      file: "figures/data/explorer_zhao.json",
+      title: "放出電流と電子温度で型がどう変わるか（Zhao モデル）",
+      names: {
+        A: ["A", "谷あり（非単調）"],
+        B: ["B", "正の壁から単調に下がる"],
+        C: ["C", "負の壁から単調に上がる"],
+        none: ["解なし", "この探索では解が見つからない"],
+      },
+      legend: ["A", "B", "A+B", "C", "B+C", "A+B+C", "none"],
+    },
+  };
+
+  const TYPE_CLASS = (key) => `sm-type-${key.toLowerCase().replace(/\+/g, "").replace("_", "-")}`;
+
+  function volts(value) {
+    if (!Number.isFinite(value)) return "—";
+    const sign = value > 0 ? "+" : value < 0 ? MINUS : "";
+    const a = Math.abs(value);
+    if (a >= 1) return `${sign}${a.toFixed(2)} V`;
+    if (a >= 0.01) return `${sign}${a.toFixed(3)} V`;
+    return `${sign}${(a * 1000).toFixed(2)} mV`;
+  }
+
+  function current(j) {
+    return `${j >= 10 ? j.toFixed(0) : j >= 1 ? j.toFixed(1) : j.toFixed(2)} µA/m²`;
+  }
+
+  function metres(z) {
+    if (z >= 1e5) return `${(z / 1e3).toExponential(1).replace("e+", " × 10^")} km`;
+    if (z >= 1e3) return `${(z / 1e3).toFixed(z >= 1e4 ? 0 : 1)} km`;
+    return `${z >= 10 ? z.toFixed(1) : z.toFixed(2)} m`;
+  }
+
+  async function typeExplorer(root) {
+    const model = root.dataset.model === "zhao" ? "zhao" : "fixed";
+    const spec = EXPLORER[model];
+    const data = JSON.parse(await fetchText(spec.file));
+    const rows = data.rows;
+    const inputs = data.inputs;
+    const jMin = inputs.j_min_ua;
+    const jMax = inputs.j_max_ua;
+    const tem = inputs.emission_temperature_ev;
+    const length = inputs.exchange_length_m;
+    const tLo = rows[0].te;
+    const tHi = rows[rows.length - 1].te;
+    const segments = rows.map((r) => (model === "fixed" ? fixedSegments(r, jMin, jMax) : zhaoSegments(r, jMin, jMax)));
+    const cTop = rows.map((r, i) => {
+      if (model === "fixed") {
+        const edge = r.kind ? Math.min(jMax, Math.max(jMin, r.j_edge)) : jMax;
+        return cLimit(r.c, edge, jMin);
+      }
+      const { c } = zhaoLimits(r, jMin, jMax);
+      return c === null ? 0 : c;
+    });
+
+    root.classList.add("sm-ready");
+    const head = el("div", { class: "sm-head" }, root);
+    el("div", { class: "sm-title" }, head, spec.title);
+    const top = el("div", { class: "sm-explorer" }, root);
+    const map = new Chart(top, {
+      width: 360, height: 320, xLog: true, yLog: true, xLabel: "放出電流 [µA/m²]", yLabel: "電子温度 T_e [eV]",
+      label: "型の地図", margin: { top: 10, right: 12, bottom: 44, left: 56 },
+    });
+    const side = el("div", { class: "sm-explorer-side" }, top);
+    const jSlider = slider(side, { label: "放出電流", min: jMin, max: jMax, value: 4.5, unit: "µA/m²", digits: 2, log: true });
+    const tSlider = slider(side, { label: "電子温度 T_e", min: tLo, max: tHi, value: model === "fixed" ? 6 : 20, unit: "eV", digits: 2, log: true });
+    const readout = el("div", { class: "sm-readout" }, side);
+    const present = new Set(segments.flat().map((s) => s.key));
+    legend(root, spec.legend.filter((key) => present.has(key))
+      .map((key) => ({ cls: `${TYPE_CLASS(key)} sm-swatch-type`, label: spec.names[key] ? spec.names[key][0] : key })));
+    const full = new Chart(root, {
+      height: 250, xLog: true, xGrid: true, xLabel: "表面からの高さ [m]", yLabel: "電位 [V]（遠方 0 V）",
+      label: "全域の電位", margin: { top: 12, right: 18, bottom: 44, left: 62 },
+    });
+    const zoom = new Chart(root, {
+      height: 200, xLog: true, xGrid: true, xLabel: "表面からの高さ [m]", yLabel: "拡大 [V]",
+      label: "電位の拡大", margin: { top: 12, right: 18, bottom: 44, left: 62 },
+    });
+    el("p", { class: "sm-hint" }, root, model === "fixed"
+      ? "地図をクリック（ドラッグ）するかスライダーで選ぶ。灰色の背景はシース、その外は交換長を月半径とした外側の領域。細い灰色の線は同じ温度の 1・10・100 µA/m²。"
+      : "地図をクリック（ドラッグ）するかスライダーで選ぶ。同じ入力で複数の型が見つかる点では、見つかった型をすべて描く。");
+
+    let row = 0;
+    let j = 4.5;
+
+    const nearestRow = (t) => {
+      let best = 0;
+      rows.forEach((r, i) => { if (Math.abs(Math.log(r.te / t)) < Math.abs(Math.log(rows[best].te / t))) best = i; });
+      return best;
+    };
+    const bandOf = (i) => [i ? Math.sqrt(rows[i - 1].te * rows[i].te) : tLo, i < rows.length - 1 ? Math.sqrt(rows[i].te * rows[i + 1].te) : tHi];
+
+    function drawMap() {
+      map.domain([jMin, jMax], [tLo, tHi]);
+      const g = map.clear("cells");
+      const best = {};
+      rows.forEach((r, i) => {
+        const [lo, hi] = bandOf(i);
+        for (const s of segments[i]) {
+          const x = map.x(s.lo);
+          const w = map.x(s.hi) - x;
+          svgEl("rect", { x, y: map.y(hi), width: Math.max(0, w + 0.4), height: map.y(lo) - map.y(hi) + 0.4,
+            class: `sm-map-cell ${TYPE_CLASS(s.key)}` }, g);
+          const area = Math.log(s.hi / s.lo) * Math.log(hi / lo);
+          if (!best[s.key] || area > best[s.key].area) best[s.key] = { area, s, lo, hi };
+        }
+      });
+      // Label each type once, in its widest run of cells.
+      for (const [key, b] of Object.entries(best)) {
+        const name = spec.names[key] ? spec.names[key][0] : key;
+        if (b.area < 0.25) continue;
+        svgEl("text", { x: map.x(Math.sqrt(b.s.lo * b.s.hi)), y: map.y(Math.sqrt(b.lo * b.hi)) + 5,
+          class: "sm-map-label", "text-anchor": "middle" }, g, name);
+      }
+      svgEl("line", { x1: map.x(4.5), x2: map.x(4.5), y1: map.inner.y0, y2: map.inner.y1, class: "sm-zero" }, g);
+      svgEl("text", { x: map.x(4.5) + 4, y: map.inner.y1 + 12, class: "sm-annot" }, g, "4.5");
+      drawDot();
+    }
+
+    function drawDot() {
+      const g = map.clear("dot");
+      const x = map.x(j);
+      const y = map.y(rows[row].te);
+      svgEl("circle", { cx: x, cy: y, r: 8, class: "sm-map-dot" }, g);
+      svgEl("circle", { cx: x, cy: y, r: 3, class: "sm-map-dot-core" }, g);
+    }
+
+    function pickMap(event) {
+      const rect = map.svg.getBoundingClientRect();
+      const px = ((event.clientX - rect.left) / rect.width) * map.o.width;
+      const py = ((event.clientY - rect.top) / rect.height) * map.o.height;
+      const { x0, x1, y0, y1 } = map.inner;
+      if (px < x0 - 6 || px > x1 + 6 || py < y1 - 6 || py > y0 + 6) return;
+      j = Math.min(jMax, Math.max(jMin, map.invertX(px)));
+      row = nearestRow(Math.min(tHi, Math.max(tLo, map.invertY(py))));
+      jSlider.set(j);
+      tSlider.set(rows[row].te);
+      update();
+    }
+
+    /** Curves at the selection: [{key, x, y, wall, valley, valleyZ, band, sheathEnd, sample}]. */
+    function curves(i, jj, withC = true) {
+      const r = rows[i];
+      const out = [];
+      if (model === "fixed") {
+        const cut = r.kind && jj >= r.j_edge ? cutCurve(r, jj, jMax, tem) : null;
+        if (cut) out.push(fixedEntry(r, cut, r.kind, null));
+        else if (withC) {
+          const c = nearestC(r.c, jj, cTop[i]);
+          if (c) out.push(fixedEntry(c, { wall: c.wall, shift: 0, z: c.z, v: c.v }, "C", c.j));
+        }
+        return out;
+      }
+      for (const key of ["A", "B"]) {
+        const curve = r[key];
+        if (!curve || jj < curve.j_edge) continue;
+        const cut = cutCurve(curve, jj, jMax, tem);
+        if (!cut) continue;
+        const k = cut.v.indexOf(Math.min(...cut.v));
+        out.push({ key, x: cut.z, y: cut.v, wall: cut.wall, valley: key === "A" ? cut.v[k] : null,
+          valleyZ: key === "A" ? cut.z[k] : null, band: 0, sample: null });
+      }
+      const c = withC ? nearestC(r.c, jj, cTop[i]) : null;
+      if (c) out.push({ key: "C", x: c.z, y: c.v, wall: c.wall, valley: null, valleyZ: null, band: 0, sample: c.j });
+      return out;
+    }
+
+    function fixedEntry(r, cut, key, sample) {
+      const comp = compositeCurve(r, cut, length, key);
+      let k = 0;
+      comp.y.forEach((y, n) => { if (y < comp.y[k]) k = n; });
+      const outer = key === "B_out";
+      return { key, x: comp.x, y: comp.y, wall: cut.wall, band: r.band, sheathEnd: comp.sheathEnd,
+        valley: key === "A" || outer ? comp.y[k] : null, valleyZ: key === "A" || outer ? comp.x[k] : null, sample };
+    }
+
+    function drawProfiles(found) {
+      const xLo = 1e-2;
+      const xHi = model === "fixed" ? length * rows[row].tau[rows[row].tau.length - 1]
+        : Math.pow(10, Math.ceil(Math.log10(Math.max(10, ...rows.flatMap((r) => [r.A, r.B].filter(Boolean)
+          .map((c) => c.z[c.z.length - 1]))))));
+      const refs = model === "fixed" ? [1, 10, 100].map((jr) => curves(row, jr, false)[0]).filter(Boolean) : [];
+      const all = [...found, ...refs];
+      const ys = all.flatMap((c) => c.y);
+      const yLo = Math.min(0, ...ys);
+      const yHi = Math.max(0, ...ys);
+      const pad = 0.08 * (yHi - yLo || 1);
+      full.domain([xLo, xHi], [yLo - pad, yHi + pad]);
+      zoom.domain([xLo, xHi], zoomRange(found));
+      for (const chart of [full, zoom]) {
+        const g = chart.clear("curves");
+        const clip = `sm-clip-${Math.random().toString(36).slice(2)}`;
+        const cp = svgEl("clipPath", { id: clip }, svgEl("defs", {}, g));
+        const { x0, x1, y0, y1 } = chart.inner;
+        svgEl("rect", { x: x0, y: y1, width: x1 - x0, height: y0 - y1 }, cp);
+        const body = svgEl("g", { "clip-path": `url(#${clip})` }, g);
+        const sheath = found.find((c) => c.sheathEnd);
+        if (sheath) {
+          svgEl("rect", { x: x0, y: y1, width: Math.max(0, chart.x(sheath.sheathEnd) - x0), height: y0 - y1, class: "sm-sheath-bg" }, body);
+        }
+        svgEl("line", { x1: x0, x2: x1, y1: chart.y(0), y2: chart.y(0), class: "sm-zero" }, body);
+        const draw = (c, cls) => {
+          const d = c.x.map((x, n) => `${n ? "L" : "M"}${chart.x(Math.max(x, xLo)).toFixed(2)},${chart.y(c.y[n]).toFixed(2)}`).join("");
+          svgEl("path", { d, class: cls }, body);
+        };
+        if (chart === full) {
+          refs.forEach((c) => draw(c, "sm-ref-curve"));
+          refs.forEach((c, n) => {
+            if (Math.abs(c.wall - (found[0] ? found[0].wall : NaN)) < 0.06 * (yHi - yLo)) return;
+            svgEl("text", { x: x0 + 6, y: chart.y(c.wall) - 5, class: "sm-ref-label" }, body, current([1, 10, 100][n]));
+          });
+        }
+        found.forEach((c) => draw(c, `sm-type-curve ${TYPE_CLASS(c.key)}`));
+        if (chart === zoom) {
+          for (const c of found) {
+            if (c.band !== 0 && Number.isFinite(c.band)) {
+              svgEl("line", { x1: x0, x2: x1, y1: chart.y(c.band), y2: chart.y(c.band), class: "sm-band-line" }, body);
+              svgEl("text", { x: x1 - 6, y: chart.y(c.band) - 5, class: "sm-annot", "text-anchor": "end" }, body,
+                `準中性域 ${volts(c.band)}`);
+            }
+            if (c.valleyZ !== null && c.valleyZ > xLo) {
+              const vx = chart.x(c.valleyZ);
+              const vy = chart.y(c.valley);
+              svgEl("path", { d: `M${vx},${vy + 4}l-5,9h10z`, class: `sm-valley-mark ${TYPE_CLASS(c.key)}` }, body);
+              svgEl("text", { x: vx, y: vy + 26, class: "sm-annot", "text-anchor": "middle" }, body, `谷 ${volts(c.valley)}`);
+            }
+          }
+        } else if (found[0]) {
+          if (found[0].sheathEnd) {
+            svgEl("text", { x: chart.x(found[0].sheathEnd) - 6, y: y1 + 14, class: "sm-annot sm-muted-text", "text-anchor": "end" }, body, "シース");
+            svgEl("text", { x: x1 - 6, y: y1 + 14, class: "sm-annot sm-muted-text", "text-anchor": "end" }, body, "外側の領域（交換長＝月半径）");
+          }
+          // Wall values listed at the upper right of the sheath side, one line per type.
+          found.forEach((c, n) => {
+            svgEl("text", { x: x0 + 8 + (refs.length ? 90 : 0), y: y1 + 16 + 16 * n, class: `sm-annot sm-strong sm-type-text ${TYPE_CLASS(c.key)}` }, body,
+              `${found.length > 1 ? `${c.key}：` : ""}月面 ${volts(c.wall)}`);
+          });
+        }
+      }
+    }
+
+    /** The zoom shows the quasi-neutral part (fixed) or the potential near 0 V (Zhao). */
+    function zoomRange(found) {
+      if (!found.length) return [-1, 1];
+      let lo = 0;
+      let hi = 0;
+      for (const c of found) {
+        if (model === "fixed") {
+          c.x.forEach((x, n) => { if (x >= c.sheathEnd) { lo = Math.min(lo, c.y[n]); hi = Math.max(hi, c.y[n]); } });
+          if (c.valley !== null && c.key !== "A") lo = Math.min(lo, c.valley);
+        } else {
+          const limit = Math.max(0.02 * Math.abs(c.wall), 1e-3);
+          c.y.forEach((y) => { if (Math.abs(y) <= limit) { lo = Math.min(lo, y); hi = Math.max(hi, y); } });
+          if (c.valley !== null) lo = Math.min(lo, c.valley);
+        }
+      }
+      const pad = 0.15 * (hi - lo || 0.01);
+      return [lo - pad, hi + pad];
+    }
+
+    function drawReadout(found) {
+      readout.replaceChildren();
+      const r = rows[row];
+      if (!found.length) {
+        const title = el("div", { class: "sm-kind" }, readout);
+        el("span", { class: `sm-swatch ${TYPE_CLASS("none")} sm-swatch-type` }, title);
+        title.appendChild(document.createTextNode(`${spec.names.none[0]}：${spec.names.none[1]}`));
+        return;
+      }
+      for (const c of found) {
+        const title = el("div", { class: "sm-kind" }, readout);
+        el("span", { class: `sm-swatch ${TYPE_CLASS(c.key)} sm-swatch-type` }, title);
+        title.appendChild(document.createTextNode(`${spec.names[c.key][0]}：${spec.names[c.key][1]}`));
+        const table = el("table", {}, readout);
+        const line = (k, v) => {
+          const tr = el("tr", {}, table);
+          el("th", {}, tr, k);
+          el("td", {}, tr, v);
+        };
+        line("月面（壁）", volts(c.wall));
+        if (model === "fixed") line("準中性域", volts(c.band));
+        if (c.valley !== null) line("谷底", `${volts(c.valley)}（高さ ${metres(c.valleyZ)}）`);
+        if (c.sample) line("計算点", `${current(c.sample)} の解`);
+      }
+      if (model === "fixed" && r.ratio) {
+        el("p", { class: "sm-small" }, readout, `谷底の位相空間密度比 R = ${fmt(r.ratio, 3)}（3.1 節）。`);
+      }
+    }
+
+    function update() {
+      jSlider.show();
+      const found = curves(row, j);
+      drawDot();
+      drawProfiles(found);
+      drawReadout(found);
+    }
+
+    jSlider.input.addEventListener("input", () => {
+      j = jSlider.read();
+      update();
+    });
+    tSlider.input.addEventListener("input", () => {
+      row = nearestRow(tSlider.read());
+      tSlider.set(rows[row].te); // computed temperatures only
+      update();
+    });
+    map.svg.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      map.svg.setPointerCapture(e.pointerId);
+      pickMap(e);
+    });
+    map.svg.addEventListener("pointermove", (e) => {
+      if (e.buttons) pickMap(e);
+    });
+    row = nearestRow(tSlider.read());
+    tSlider.set(rows[row].te);
+    responsive(root, [map, full, zoom], () => {
+      drawMap();
+      update();
+    });
+  }
+
   // ------------------------------------------------------------------ mount
 
-  const WIDGETS = { "zhao-populations": zhaoPopulations, "branch-ratio": branchRatio, "outer-replacement": outerReplacement };
+  const WIDGETS = {
+    "zhao-populations": zhaoPopulations, "branch-ratio": branchRatio, "outer-replacement": outerReplacement,
+    "type-explorer": typeExplorer,
+  };
 
   function mountAll() {
     document.querySelectorAll(".sm-widget[data-widget]").forEach((node) => {

@@ -384,3 +384,135 @@
   color: var(--md-typeset-color);
   font-size: 0.7rem;
 }
+
+/* Type explorer: one colour per type, the same as the static type maps (examples/plot_readme_figures.py). */
+.sm-widget {
+  --sm-type-a: #0072b2;
+  --sm-type-b: #d55e00;
+  --sm-type-b-nw: #e69f00;
+  --sm-type-c: #009e73;
+  --sm-type-ab: #8a65b5;
+  --sm-type-ac: #397c90;
+  --sm-type-bc: #b2993e;
+  --sm-type-abc: #454560;
+  --sm-type-none: #b8c2ca;
+}
+
+[data-md-color-scheme="slate"] .sm-widget {
+  --sm-type-a: #4aa3df;
+  --sm-type-b: #f07c3a;
+  --sm-type-b-nw: #f2b84b;
+  --sm-type-c: #2fc79b;
+  --sm-type-ab: #a787d1;
+  --sm-type-none: #5b6670;
+}
+
+.sm-type-a { --sm-type: var(--sm-type-a); }
+.sm-type-b,
+.sm-type-b-out { --sm-type: var(--sm-type-b); }
+.sm-type-b-nw { --sm-type: var(--sm-type-b-nw); }
+.sm-type-c { --sm-type: var(--sm-type-c); }
+.sm-type-ab { --sm-type: var(--sm-type-ab); }
+.sm-type-ac { --sm-type: var(--sm-type-ac); }
+.sm-type-bc { --sm-type: var(--sm-type-bc); }
+.sm-type-abc { --sm-type: var(--sm-type-abc); }
+.sm-type-none { --sm-type: var(--sm-type-none); }
+
+.sm-explorer {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: 0.4rem 1.2rem;
+  align-items: start;
+}
+
+@media (max-width: 760px) {
+  .sm-explorer {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.sm-explorer-side {
+  padding-top: 0.4rem;
+}
+
+/* Opaque mixed fills, so that the slightly overlapping rows do not show seams. */
+.sm-map-cell {
+  fill: color-mix(in srgb, var(--sm-type) 30%, var(--md-default-bg-color));
+}
+
+.sm-map-cell.sm-type-none {
+  fill: color-mix(in srgb, var(--sm-type) 35%, var(--md-default-bg-color));
+}
+
+.sm-chart .sm-map-label {
+  font-size: 14px;
+  font-weight: 700;
+  fill: var(--sm-ink);
+}
+
+.sm-map-dot {
+  fill: var(--md-default-bg-color);
+  stroke: var(--sm-ink);
+  stroke-width: 2.5;
+}
+
+.sm-map-dot-core {
+  fill: var(--sm-ink);
+}
+
+.sm-type-curve {
+  fill: none;
+  stroke: var(--sm-type);
+  stroke-width: 2.4;
+}
+
+.sm-ref-curve {
+  fill: none;
+  stroke: var(--sm-muted);
+  stroke-opacity: 0.45;
+  stroke-width: 1.3;
+}
+
+.sm-chart .sm-ref-label {
+  font-size: 11px;
+  fill: var(--sm-muted);
+}
+
+.sm-sheath-bg {
+  fill: var(--sm-panel);
+}
+
+.sm-band-line {
+  stroke: var(--sm-muted);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+
+.sm-valley-mark {
+  fill: var(--sm-type);
+}
+
+.sm-swatch-type {
+  background: var(--sm-type);
+}
+
+.sm-kind {
+  display: flex;
+  align-items: center;
+  font-weight: 700;
+  font-size: 0.74rem;
+  margin: 0.5rem 0 0.2rem;
+}
+
+.sm-chart .sm-annot.sm-muted-text {
+  fill: var(--sm-muted) !important;
+}
+
+.sm-chart .sm-annot.sm-strong {
+  font-weight: 700;
+  font-size: 12.5px;
+}
+
+.sm-chart .sm-annot.sm-type-text {
+  fill: var(--sm-type) !important;
+}

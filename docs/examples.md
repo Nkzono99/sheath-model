@@ -1,6 +1,6 @@
 # 図と計算例
 
-このページでは、ドキュメント全体で使う模式図の一覧、Zhao モデルの代表プロファイルと解の Type マップの読み方・再生成手順、および Fortran / Python の全実行例をまとめます。
+このページでは、ドキュメント全体で使う模式図の一覧、Zhao モデルの代表プロファイルと解の Type マップの読み方・再生成手順、放出電流と電子温度で型を比べる対話図、および Fortran / Python の全実行例をまとめます。
 
 ---
 
@@ -142,9 +142,54 @@ python examples/plot_readme_figures.py
 
 ---
 
+<a id="type-explorer"></a>
+
+## 3. 放出電流と電子温度で型を見る
+
+放出電流 $`J`$ と背景電子の温度 $`T_e`$ を変えると、解の型と表面から遠方までの電位がどう変わるかを、固定入射モデル（外側領域付き）と Zhao モデルで比べます。サイト版では地図のクリックかスライダーで点を選べます。
+
+### 計算条件
+
+| 量 | 値 |
+| --- | --- |
+| 上流の密度 | 20 cm⁻³（イオン・電子とも） |
+| イオン | 陽子、法線入射 400 km/s、等温の圧力 $`T_i = 10`$ eV（圧力係数 1） |
+| 背景電子 | 単一の Maxwell 分布、$`T_e = 1`$〜100 eV の 34 点。壁向きのドリフトは固定入射モデルで 400 km/s、Zhao モデルで 0（正のドリフトでは A・C が成り立たないため。[物理モデル](model.md#ドリフトのある-ac-と上流の帯)） |
+| 放出電子 | 半 Maxwell 源、2.2 eV、$`J = 0.1`$〜100 µA/m² |
+| 高さの換算（固定入射モデル） | 外側領域の光学距離 $`\tau`$ に交換長として月半径 1737.4 km を掛ける |
+
+半 Maxwell 源では、どの密度も放出電流 $`J`$ と壁電位 $`W`$ の組み合わせ $`J e^{-W/T_{\mathrm{em}}}`$ だけで決まります。そのため A・B の解は $`J = 100`$ µA/m² で一度解けば、小さい電流の解は同じ電位曲線を、壁を $`T_{\mathrm{em}} \ln(100\,\mu\mathrm{A\,m^{-2}}/J)`$ だけ下げた位置で切ったものになります。壁が谷底（B では準中性域の端）まで下がると、その型は終わります。C の解は電流ごとに解いており、対話図は最も近い計算点の解を表示します。
+
+### 固定入射モデル（外側領域付き）
+
+<div class="sm-widget" data-widget="type-explorer" data-model="fixed"></div>
+
+- A と B の境は放出電流によらず、電子温度だけで決まります。計算点では 4.75 eV 以上が A、3.5〜4.5 eV が `B_out`、1.5〜3.25 eV が `B_nw` で、A と `B_out` の境は谷底の位相空間密度比 $`R = 1`$ となる 4.64 eV です。$`R`$ が放出電流によらないこと（[物理モデル 3.1 節](model.md#fixed-reservoir)）と同じ理由です。
+- A・B の中では、放出電流は月面の電位を動かすだけで、準中性域と谷は変わりません（灰色の線）。4.5 µA/m² では 14 eV 以上で月面が負になります。
+- 電流を下げて壁が谷底（B では準中性域の端）まで下がると C に替わります。その電流は 1.5 eV の 0.44 µA/m² から 100 eV の 2.7 µA/m² へ上がります。
+- 1.5〜3.25 eV では、C の解が見つかる電流と `B_nw` の縁の間に、どちらの解も見つからない帯が残ります。1 eV ではどの型も見つかりませんでした。
+
+### Zhao モデル
+
+<div class="sm-widget" data-widget="type-explorer" data-model="zhao"></div>
+
+- 8 eV 以上では、A と B が広い電流範囲で共存します。背景電子の規格化 $`N_e`$ を未知数にする Zhao モデルでは、同じ入力に複数の解が立ちます（[解の Type マップ](#maps) と同じ傾向）。固定入射モデルが各点で一つの型を返すのと対照的です。
+- C は小さい電流の側にあり、その上端は A の縁（壁が谷底まで下がる電流）に一致します。A の谷が壁に届く極限が C の $`E_H = 0`$ 端点になるためです。B の縁から A の縁までの間では、B と C が共存します。
+- 7 eV 以下では A も B も見つからず、小さい電流の C だけが残ります（1〜1.5 eV では C も見つかりません）。
+
+### データの再生成
+
+```bash
+python examples/branch_explorer_data.py --workers 8
+```
+
+[examples/branch_explorer_data.py](../examples/branch_explorer_data.py) が両モデルを解き、[explorer_fixed.json](figures/data/explorer_fixed.json) と [explorer_zhao.json](figures/data/explorer_zhao.json) を書き出します（手元の PC で固定入射モデルが 7 並列で約 20 分、Zhao モデルが 5 並列で約 50 分）。`--model fixed` か `--model zhao` で片方だけ、`--temps 4,10` で一部の温度だけを解けます。
+
+---
+
 <a id="実行例の一覧"></a>
 
-## 3. 実行例の一覧
+## 4. 実行例の一覧
 
 すべてリポジトリ直下から実行できます。
 
@@ -174,3 +219,4 @@ python examples/plot_readme_figures.py
 | [plot_readme_figures.py](../examples/plot_readme_figures.py) | 保存済み CSV からプロファイル図と Type マップを描画 | [図を再生成する](#図を再生成する) |
 | [plot_schematics.py](../examples/plot_schematics.py) | 固定入射モデルと候補選択の模式図（PNG）を生成 | [模式図の一覧](#模式図) |
 | [plot_replacement.py](../examples/plot_replacement.py) | `solve_presheath` の `A` を解き、外側領域での電子の置き換えの図（PNG）と電位データ（JSON）を生成 | [模式図の一覧](#模式図) |
+| [branch_explorer_data.py](../examples/branch_explorer_data.py) | 固定入射モデルと Zhao モデルを放出電流と電子温度の格子で解き、型の対話図のデータ（JSON）を生成 | [放出電流と電子温度で型を見る](#type-explorer) |
