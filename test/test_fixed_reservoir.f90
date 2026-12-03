@@ -48,10 +48,10 @@ program test_fixed_reservoir
   call solver%solve_finite_column(input, column, status, message)
   call ok('tall column')
   call check(column%branch == 'A', 'tall column is A')
-  call near(column%minimum_potential_v, -0.14868549301508469_dp, 1e-9_dp, 'tall column valley')
+  call near(column%minimum_potential_v, -0.14868537847851426_dp, 1e-9_dp, 'tall column valley')
   call near(minval(column%potential_v), column%minimum_potential_v, 1e-12_dp, 'valley is the profile minimum')
-  call near(column%minimum_height_m, 44.86534915725115_dp, 1e-9_dp, 'tall column valley height')
-  call near(column%wall_potential_v, 9.203735059310791_dp, 1e-11_dp, 'tall column wall potential')
+  call near(column%minimum_height_m, 44.86541396723979_dp, 1e-9_dp, 'tall column valley height')
+  call near(column%wall_potential_v, 9.203735044883667_dp, 1e-11_dp, 'tall column wall potential')
   call check(abs(column%potential_v(size(column%potential_v))) < 1e-12_dp .and. &
       column%field_v_m(size(column%field_v_m)) < 0.0_dp, 'tall column top at 0 V with a negative field')
   call solver%solve_finite_column(input, column, status, message, branch='C')
@@ -59,6 +59,7 @@ program test_fixed_reservoir
   solver%height_m = -1.0_dp
   call solver%solve_finite_column(input, column, status, message)
   call check(status == SHEATH_INVALID_ARGUMENT, 'negative height rejected')
+  call column_height_limit()
 
   ! Presheath (Python solve_presheath).
   solver%closure = 'presheath'
@@ -227,9 +228,9 @@ contains
     call binned%solve_finite_column(input, column, status, message)
     call ok('binned column')
     call check(column%branch == 'A', 'binned tall column is A')
-    call near(column%wall_potential_v, 9.42760337977943_dp, 1e-11_dp, 'binned column wall')
+    call near(column%wall_potential_v, 9.427603327795287_dp, 1e-11_dp, 'binned column wall')
     call near(column%wall_field_v_m, 8.13964484120497_dp, 1e-9_dp, 'binned column field')
-    call near(column%minimum_potential_v, -0.11584848835823806_dp, 1e-9_dp, 'binned column valley')
+    call near(column%minimum_potential_v, -0.11584812555145749_dp, 1e-9_dp, 'binned column valley')
 
     binned%presheath_order = 48
     binned%presheath_nodes = 33
@@ -305,6 +306,49 @@ contains
     r%ion_entry_speed_mps = 400e3_dp*normal
     r%emission = maxwellian_flux(4.5e-6_dp*normal/qe)
   end function grazing
+
+  !> Without drift at 30 degrees the top field reaches zero while the top still carries charge: the longest turning
+  !! orbit is 49.6 m and no taller column exists. At 20 degrees the field and the charge vanish together below the
+  !! top, and that level takes any height (values from Python solve_finite_column).
+  subroutine column_height_limit()
+    type(fixed_reservoir_solver) :: still
+    type(fixed_reservoir_input) :: plasma
+    integer :: n
+    still%closure = 'finite_column'
+    still%column_points = 513
+    plasma = still_wind(30.0_dp)
+    still%height_m = 48.0_dp
+    call still%solve_finite_column(plasma, column, status, message)
+    call ok('column below the longest turning orbit')
+    n = size(column%z_m)
+    call check(column%branch == 'A' .and. column%field_v_m(n) < 0.0_dp, 'column below the longest orbit is A')
+    call near(column%wall_potential_v, 1.592639575374162_dp, 1e-9_dp, 'wall below the longest orbit')
+    call near(column%z_m(n), 48.0_dp, 1e-9_dp, 'height below the longest orbit')
+    still%height_m = 60.0_dp
+    call still%solve_finite_column(plasma, column, status, message)
+    call check(status == SHEATH_NO_PHYSICAL_SOLUTION, 'no column above the longest turning orbit')
+    still%height_m = 1000.0_dp
+    call still%solve_finite_column(plasma, column, status, message)
+    call check(status == SHEATH_NO_PHYSICAL_SOLUTION, 'no column far above the longest turning orbit')
+    plasma = still_wind(20.0_dp)
+    call still%solve_finite_column(plasma, column, status, message)
+    call ok('column with an extended neutral level')
+    n = size(column%z_m)
+    call near(column%z_m(n), 1000.0_dp, 1e-9_dp, 'extended column height')
+    call check(all(column%z_m(2:) > column%z_m(:n - 1)), 'extended column heights increase')
+    call near(column%wall_potential_v, -0.4142427856479105_dp, 1e-7_dp, 'extended column wall')
+    call near(column%minimum_potential_v, -1.7442851579105254_dp, 1e-7_dp, 'extended column valley')
+  end subroutine column_height_limit
+
+  type(fixed_reservoir_input) function still_wind(elevation_deg) result(r)
+    real(dp), intent(in) :: elevation_deg
+    real(dp) :: normal
+    normal = sin(elevation_deg*pi/180.0_dp)
+    r%electrons = [maxwellian_electrons(8.7e6_dp, 12.0_dp)]
+    r%ion_density_m3 = 8.7e6_dp
+    r%ion_entry_speed_mps = 468e3_dp*normal
+    r%emission = maxwellian_emission(64e6_dp*normal, 2.2_dp)
+  end function still_wind
 
   type(emission_source) function maxwellian_flux(flux) result(source)
     real(dp), intent(in) :: flux

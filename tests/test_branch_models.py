@@ -144,6 +144,34 @@ class BranchModelsTest(unittest.TestCase):
         self.assertEqual(mono.branch, "B")
         self.assertAlmostEqual(np.interp(0.65*56.5, mono.z_m, mono.potential_v), 0.534, delta=0.005)
 
+    def test_finite_column_height_is_bounded_without_a_neutral_level(self):
+        def still(elevation_deg):
+            normal = np.sin(np.radians(elevation_deg))
+            flux = 64e6*normal*np.sqrt(2*QE*2.2/ME)/(2*np.sqrt(np.pi))
+            return (FixedReservoir((MaxwellianElectrons(8.7e6, 12.0, 0.0),), 8.7e6, 468e3*normal),
+                    MaxwellianEmission(flux, 2.2))
+
+        # At 30 degrees the top field reaches zero while the top still carries charge: the longest turning orbit is
+        # 49.6 m and no taller column exists.
+        reservoir, emission = still(30.0)
+        column = solve_finite_column(reservoir, emission, 48.0, points=513)
+        self.assertEqual(column.branch, "A")
+        self.assertAlmostEqual(column.potential_v[0], 1.59264, places=4)
+        self.assertAlmostEqual(column.z_m[-1], 48.0, places=8)
+        self.assertLess(column.field_v_m[-1], 0)
+        for height in (60.0, 1000.0):
+            with self.assertRaises(ArithmeticError):
+                solve_finite_column(reservoir, emission, height, points=513)
+        # At 20 degrees the field and the charge vanish together below the top, and that level takes any height.
+        reservoir, emission = still(20.0)
+        edge = solve_presheath(reservoir, emission, "A", order=48, far_tau=10)
+        column = solve_finite_column(reservoir, emission, 1000.0, points=513)
+        self.assertAlmostEqual(column.z_m[-1], 1000.0, places=8)
+        self.assertTrue(np.all(np.diff(column.z_m) > 0))
+        self.assertAlmostEqual(column.potential_v[0], edge.wall_potential_v, places=3)
+        self.assertAlmostEqual(np.min(column.potential_v), edge.minimum_potential_v, places=3)
+        self.assertAlmostEqual(np.interp(500.0, column.z_m, column.potential_v), edge.band_potential_v, delta=5e-3)
+
     def test_finite_column_auto_turns_when_negative_wall_cannot_span(self):
         # A matching plane 8.5 m above the surface of a 10 eV box sees the surface emission attenuated by the
         # descent to the plane. Every emitted electron escapes at 0 V, but the monotone negative-wall branch

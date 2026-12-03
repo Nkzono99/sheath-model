@@ -102,8 +102,10 @@ program test_fixed_states
 contains
 
   !> A narrow emission bin near 1 eV (with and without a dilute 10 keV tail) leaves the shallow valley electron poor
-  !! while deeper valleys carry turning profiles; at 4, 5 and 8 m both roots appear, including those next to the
-  !! orbit validity boundary. An absurd negative wall returns (without hanging) with no profile.
+  !! while deeper valleys carry turning profiles; at 4 and 5 m both roots appear, including the one next to the orbit
+  !! validity boundary. There the top field reaches zero at a finite charge, so the orbit has a finite longest
+  !! height (5.18 m) and 8 m keeps only the shallower root. An absurd negative wall returns (without hanging) with
+  !! no profile.
   subroutine narrow_bin_valleys()
     type(fixed_reservoir_input) :: dilute
     type(fixed_reservoir_solver) :: short
@@ -129,32 +131,39 @@ contains
               'narrow-bin valley in the electron-rich depth interval')
           call near(columns(j)%z_m(size(columns(j)%z_m)), short%height_m, 1e-6_dp, 'narrow-bin valley spans the height')
         end do
-        call check(found == 2, 'electron-poor shallow valley does not hide the two deeper turning profiles')
+        call check(found == merge(2, 1, heights(h) < 5.17_dp), &
+            'electron-poor shallow valley does not hide the deeper turning profiles')
       end do
     end do
-    ! Close to the minimum height of the turning orbits the two roots nearly touch (0.6 mV apart). The 129-point
-    ! bracketing span stays above 3.29 m there (minimum 3.2911 m) while the 257-point span dips to 3.2887 m; the
+    ! Close to the minimum height of the turning orbits the two roots nearly touch (0.2 mV apart). The 129-point
+    ! bracketing span stays above 3.2889 m there (minimum 3.28917 m) while the 257-point span dips to 3.28870 m; the
     ! roots below come from an independent evaluation of the 257-point span.
     dilute%electrons = [maxwellian_electrons(1e6_dp, 4.0_dp)]
-    short%height_m = 3.29_dp
+    short%height_m = 3.2889_dp
     call short%solve_finite_column_at_wall(dilute, 0.0_dp, columns, status, message)
     call ok('near-tangent narrow-bin column')
     call check(size(columns) == 2, 'near-tangent pair of turning roots')
     if (size(columns) == 2) then
-      call near(max(columns(1)%minimum_potential_v, columns(2)%minimum_potential_v), -0.993358525848_dp, 1e-9_dp, &
+      call near(max(columns(1)%minimum_potential_v, columns(2)%minimum_potential_v), -0.993552332546_dp, 1e-9_dp, &
           'near-tangent shallow root')
-      call near(min(columns(1)%minimum_potential_v, columns(2)%minimum_potential_v), -0.993981806660_dp, 1e-9_dp, &
+      call near(min(columns(1)%minimum_potential_v, columns(2)%minimum_potential_v), -0.993794172877_dp, 1e-9_dp, &
           'near-tangent deep root')
     end if
     ! Pairs at positive walls: one straddles the last main-grid samples and a boundary cell, the other sits inside one
     ! coarse cell whose bracket and rescan step over it (depths from an independent 257-point evaluation).
-    call near_pair(dilute, short, 0.95_dp, 1.3996_dp, -0.050687402_dp, -0.051385529_dp)
-    call near_pair(dilute, short, 0.98_dp, 1.259835_dp, -0.022160109_dp, -0.022191429_dp)
+    call near_pair(dilute, short, 0.95_dp, 1.3996_dp, -0.050684182_dp, -0.051388822_dp)
+    call near_pair(dilute, short, 0.98_dp, 1.259835_dp, -0.022118884_dp, -0.022232887_dp)
     ! A root between a failed coarse orbit and the next valid one, and a rescan window holding two roots.
-    call near_pair(dilute, short, 0.0_dp, 12.0_dp, -0.300776005_dp, -0.999058524_dp)
-    call near_pair(dilute, short, 0.95_dp, 1.40163548_dp, -0.050416908_dp, -0.051630365_dp)
+    call near_pair(dilute, short, 0.0_dp, 5.17_dp, -0.829437074_dp, -0.999058503_dp)
+    ! Above the longest orbit next to the validity boundary only the shallower root remains.
+    short%height_m = 12.0_dp
+    call short%solve_finite_column_at_wall(dilute, 0.0_dp, columns, status, message)
+    call ok('narrow-bin column above the longest boundary orbit')
+    call check(count(columns%branch == 'A') == 1, 'one turning root above the longest boundary orbit')
+    call near(minval(columns%minimum_potential_v), -0.300597170_dp, 1e-7_dp, 'turning root at 12 m')
+    call near_pair(dilute, short, 0.95_dp, 1.40163548_dp, -0.050415100_dp, -0.051632266_dp)
     ! Roots where the 129-point bracketing span does not change sign but the full-resolution span does.
-    call near_pair(dilute, short, 0.992_dp, 1.6177_dp, -0.0000199919_dp, -0.0000567868_dp, 1e-4_dp)
+    call near_pair(dilute, short, 0.992_dp, 1.6177_dp, -0.0000203780_dp, -0.0000561419_dp, 1e-4_dp)
     call short%solve_finite_column_at_wall(dilute, -1e17_dp, columns, status, message)
     call check(status /= SHEATH_OK .and. size(columns) == 0, 'absurd negative wall returns no profile')
   end subroutine narrow_bin_valleys

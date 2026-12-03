@@ -107,7 +107,7 @@ contains
     call turning_depths(model, height_m, points, lo, upper, .false., 0.0_dp, .true., depths)
     message = 'No real turning orbit was bracketed at the requested height.'
     if (size(depths) == 0) return
-    call turning_result(model, depths(1), points, .false., 0.0_dp, limit, result, ok)
+    call turning_result(model, depths(1), height_m, points, .false., 0.0_dp, limit, result, ok)
     status = SHEATH_NUMERICAL_FAILURE
     message = 'Turning orbit root search failed.'
     if (.not. ok) return
@@ -193,7 +193,7 @@ contains
     do k = 1, size(lows)
       call turning_depths(model, height_m, points, lows(k), highs(k), .true., wall, .false., depths)
       do i = 1, size(depths)
-        call turning_result(model, depths(i), points, .true., wall, limit, trial, ok)
+        call turning_result(model, depths(i), height_m, points, .true., wall, limit, trial, ok)
         if (ok) results = [results, trial]
       end do
     end do
@@ -626,8 +626,10 @@ contains
     integer, intent(in) :: points
     type(turning_segment), intent(out) :: profile
     logical, intent(out) :: found
-    real(dp), allocatable :: y(:), gradient(:), field2(:), integrand(:)
+    real(dp), allocatable :: y(:), gradient(:), field2(:)
+    real(dp) :: length
     integer :: j
+    logical :: ok
     found = .false.
     if (width == 0.0_dp) then
       profile%distance = [0.0_dp]
@@ -645,13 +647,78 @@ contains
     field2 = cumulative_trapezoid(2.0_dp*y*gradient, y)
     if (gradient(1) <= 0.0_dp .or. any(field2(2:) <= 0.0_dp)) return
     profile%field = sqrt(field2)
-    allocate (integrand(points))
-    integrand(1) = 2.0_dp/sqrt(gradient(1))
-    integrand(2:) = 2.0_dp*y(2:)/profile%field(2:)
-    profile%distance = cumulative_trapezoid(integrand, y)
+    allocate (profile%distance(points))
+    profile%distance(1) = 0.0_dp
+    do j = 2, points
+      call cell_length(y(j)*y(j) - y(j - 1)*y(j - 1), field2(j - 1), field2(j), gradient(j - 1), gradient(j), &
+          length, ok)
+      if (.not. ok) return
+      profile%distance(j) = profile%distance(j - 1) + length
+    end do
     profile%phi = y*y - depth
     found = .true.
   end subroutine segment
+
+  !> Length [m] of a cell of potential width [V], with the squared field quadratic in the potential across it: the
+  !! node values first and last [V^2/m^2] and the change of its slope, the net charge, from slope_first to slope_last
+  !! [V/m^2]. A field that vanishes at a node where the charge does not is then an integrable end point of finite
+  !! length, and the length grows without bound only where the field and the charge vanish together.
+  subroutine cell_length(width, first, last, slope_first, slope_last, length, found)
+    real(dp), intent(in) :: width, first, last, slope_first, slope_last
+    real(dp), intent(out) :: length
+    logical, intent(out) :: found
+    real(dp) :: a, slope, root_a, top, bottom, spread
+    found = .false.
+    length = 0.0_dp
+    a = (slope_last - slope_first)/(2.0_dp*width)
+    slope = (last - first)/width - a*width
+    if (abs(a)*width*width <= 1e-9_dp*max(first, last, abs(slope)*width)) then
+      length = 2.0_dp*width/(sqrt(first) + sqrt(last))
+    else if (a > 0.0_dp) then
+      if (slope < 0.0_dp .and. slope*slope >= 4.0_dp*a*first .and. -slope < 2.0_dp*a*width) return
+      root_a = sqrt(a)
+      top = 2.0_dp*root_a*sqrt(last) + 2.0_dp*a*width + slope
+      bottom = 2.0_dp*root_a*sqrt(first) + slope
+      if (bottom == 0.0_dp) return
+      if (top/bottom <= 0.0_dp) return
+      length = log(top/bottom)/root_a
+    else
+      spread = sqrt(max(slope*slope - 4.0_dp*a*first, 0.0_dp))
+      if (spread <= 0.0_dp) return
+      length = (asin(min(max((-2.0_dp*a*width - slope)/spread, -1.0_dp), 1.0_dp)) &
+          - asin(min(max(-slope/spread, -1.0_dp), 1.0_dp)))/sqrt(-a)
+    end if
+    found = ieee_is_finite(length) .and. length > 0.0_dp
+  end subroutine cell_length
+
+  !> Side (1 wall side, 2 upstream side) and interior node of a turning orbit where the field and the charge vanish
+  !! together, the weakest field of the two sides; side is 0 without one. A field that only vanishes at the top
+  !! leaves the charge finite there and gives no such level.
+  subroutine neutral_level(inner, outer, side, node)
+    type(turning_segment), intent(in) :: inner, outer
+    integer, intent(out) :: side, node
+    real(dp) :: weakest
+    side = 0
+    node = 0
+    weakest = huge(1.0_dp)
+    call search(inner%field, 1)
+    call search(outer%field, 2)
+  contains
+    subroutine search(field, which)
+      real(dp), intent(in) :: field(:)
+      integer, intent(in) :: which
+      real(dp) :: limit
+      integer :: j
+      limit = 1e-3_dp*maxval(field)**2
+      do j = 2, size(field) - 1
+        if (field(j) > field(j - 1) .or. field(j) > field(j + 1)) cycle
+        if (field(j)**2 > limit .or. field(j) >= weakest) cycle
+        weakest = field(j)
+        side = which
+        node = j
+      end do
+    end subroutine search
+  end subroutine neutral_level
 
   !> Valley depths in [lo, upper] whose turning orbit spans height_m, on a scan dense near lo. A cell from a valid to
   !! a failed orbit is sampled toward the coarse validity boundary, where the span can turn sharply. The scan brackets
@@ -754,7 +821,69 @@ contains
         if (good) call add_root(value)
         if (first_only .and. size(depths) > 0) return
       end do
+      if (oks(40)) then
+        if (fs(40) < 0.0_dp) call limit_root(xs(40), invalid, next)
+      end if
     end subroutine boundary_cell
+
+    !> Full-resolution root next to a failed orbit when the span at the valid depth a is still short; the orbit fails
+    !! at b with the coarse points and next is the grid point beyond. The length diverges logarithmically toward a
+    !! neutral field-free level, so heights beyond the reach of double precision in the depth take the last valid
+    !! depth; turning_result extends the level there.
+    subroutine limit_root(a, b, next)
+      real(dp), intent(in) :: a, b, next
+      type(turning_segment) :: inner, outer
+      real(dp) :: l, r, m, value, escaping, wall
+      integer :: k, side, node
+      logical :: bad, good, adjacent
+      l = a
+      r = b
+      value = span(l, points, bad)
+      if (bad) return
+      if (value >= 0.0_dp) return
+      ! The full-resolution boundary can lie past the coarse one.
+      value = span(r, points, bad)
+      if (.not. bad .and. value < 0.0_dp .and. next /= b) then
+        l = r
+        r = next
+        value = span(r, points, bad)
+      end if
+      if (.not. bad) then
+        if (value >= 0.0_dp) call bracketed(l, r)
+        return
+      end if
+      adjacent = .false.
+      do k = 1, 80
+        m = 0.5_dp*(l + r)
+        adjacent = m == l .or. m == r
+        if (adjacent) exit
+        value = span(m, points, bad)
+        if (bad) then
+          r = m
+        else if (value >= 0.0_dp) then
+          call bracketed(l, m)
+          return
+        else
+          l = m
+        end if
+      end do
+      if (.not. adjacent) return
+      call turning_orbit(model, l, points, prescribed, wall_in, escaping, wall, inner, outer, good)
+      if (.not. good) return
+      call neutral_level(inner, outer, side, node)
+      if (side /= 0) call add_root(l)
+    end subroutine limit_root
+
+    !> Add the full-resolution root between a short span at a and a long one at b.
+    subroutine bracketed(a, b)
+      real(dp), intent(in) :: a, b
+      real(dp) :: root
+      logical :: good
+      resolution = points
+      call brent_root(span_value, a, b, 2e-14_dp, root, good)
+      resolution = min(points, 129)
+      if (good) call add_root(root)
+    end subroutine bracketed
 
     !> Near-tangent pair (prescribed walls only): when the middle of three valid coarse samples of one sign is closest
     !! to the height, minimize the distance to the height with the full-resolution span (golden section) and, if the
@@ -942,18 +1071,25 @@ contains
   end subroutine turning_depths
 
   !> Branch A profile of the turning orbit with its valley at depth.
-  subroutine turning_result(model, depth, points, prescribed, wall_in, monotone_limit, result, found)
+  subroutine turning_result(model, depth, height_m, points, prescribed, wall_in, monotone_limit, result, found)
     type(fixed_orbits), intent(in) :: model
-    real(dp), intent(in) :: depth, wall_in, monotone_limit
+    real(dp), intent(in) :: depth, height_m, wall_in, monotone_limit
     integer, intent(in) :: points
     logical, intent(in) :: prescribed
     type(finite_column_result), intent(out) :: result
     logical, intent(out) :: found
     type(turning_segment) :: inner, outer
-    real(dp) :: escaping, wall, z_min
-    integer :: n_inner, n_outer
+    real(dp) :: escaping, wall, z_min, missing
+    integer :: n_inner, n_outer, side, node
     call turning_orbit(model, depth, points, prescribed, wall_in, escaping, wall, inner, outer, found)
     if (.not. found) return
+    ! The depth resolves the height only up to its last digit next to the neutral level; the level takes the rest.
+    call neutral_level(inner, outer, side, node)
+    missing = height_m - inner%distance(size(inner%distance)) - outer%distance(size(outer%distance))
+    if (missing > 1e-9_dp*height_m) then
+      if (side == 1) call extend(inner, node, missing)
+      if (side == 2) call extend(outer, node, missing)
+    end if
     n_inner = size(inner%distance)
     n_outer = size(outer%distance)
     z_min = inner%distance(n_inner)
@@ -966,6 +1102,16 @@ contains
     result%field_v_m(:n_inner) = inner%field(n_inner:1:-1)
     result%field_v_m(n_inner + 1:) = -outer%field(2:)
     call finish_column(model, 'A', escaping, z_min, monotone_limit, -depth, result)
+  contains
+    !> Repeat the node and move the part beyond it away from the valley by length [m].
+    subroutine extend(part, at, length)
+      type(turning_segment), intent(inout) :: part
+      integer, intent(in) :: at
+      real(dp), intent(in) :: length
+      part%distance = [part%distance(:at), part%distance(at:) + length]
+      part%phi = [part%phi(:at), part%phi(at:)]
+      part%field = [part%field(:at), part%field(at:)]
+    end subroutine extend
   end subroutine turning_result
 
   !> Mark a filled profile valid and store the plane quantities and the wall current of the escaping flux

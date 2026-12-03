@@ -112,6 +112,35 @@ def _monotone(excess, phi_min, phi_max, height, factor, points):
     return (z, phi, field), limit
 
 
+def _cell_lengths(offset, field2, gradient):
+    """Length of each cell, with the squared field quadratic in the potential across it.
+
+    The quadratic takes the node values of the squared field and the change of its slope, the net charge.
+    A field that vanishes at a node where the charge does not is then an integrable end point of finite
+    length, and the length grows without bound only where the field and the charge vanish together.
+    """
+    width = np.diff(offset)
+    start, end = field2[:-1], field2[1:]
+    half = np.diff(gradient)/(2*width)
+    slope = (end-start)/width - half*width
+    size = np.maximum(np.maximum(start, end), np.abs(slope)*width)
+    curved = np.abs(half)*width*width > 1e-9*size
+    a = np.where(curved, half, 1.0)
+    if np.any(curved & (a > 0) & (slope < 0) & (slope*slope >= 4*a*start) & (-slope < 2*a*width)):
+        raise ArithmeticError("no real field along the turning orbit")
+    root_start, root_end = np.sqrt(start), np.sqrt(end)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        convex = np.log((2*np.sqrt(np.abs(a))*root_end + 2*a*width + slope)
+                        / (2*np.sqrt(np.abs(a))*root_start + slope))/np.sqrt(np.abs(a))
+        spread = np.sqrt(np.maximum(slope*slope - 4*a*start, 0.0))
+        concave = (np.arcsin(np.clip(-slope/spread, -1, 1))
+                   - np.arcsin(np.clip((-2*a*width-slope)/spread, -1, 1)))/np.sqrt(np.abs(a))
+    length = np.where(curved, np.where(a > 0, convex, -concave), 2*width/(root_start+root_end))
+    if not np.all(np.isfinite(length)) or np.any(length <= 0):
+        raise ArithmeticError("no real field along the turning orbit")
+    return length
+
+
 def _turning_column(model, height_m, points, lo, upper, monotone_limit):
     """Match a two-sided turning orbit to the specified height."""
     factor = 2*QE*model.density/EPS0
@@ -126,7 +155,7 @@ def _turning_column(model, height_m, points, lo, upper, monotone_limit):
         if gradient[0] <= 0 or np.any(field2[1:] <= 0):
             raise ArithmeticError("no real field along the turning orbit")
         field = np.sqrt(field2)
-        distance = cumulative_trapezoid(np.r_[2/math.sqrt(gradient[0]), 2*y[1:]/field[1:]], y, initial=0)
+        distance = np.r_[0.0, np.cumsum(_cell_lengths(y*y, field2, gradient))]
         return distance, y*y-depth, field
 
     def orbit(depth):
@@ -145,15 +174,29 @@ def _turning_column(model, height_m, points, lo, upper, monotone_limit):
         inner, outer, _ = orbit(depth)
         return inner[0][-1] + outer[0][-1] - height_m
 
+    def plateau(sides):
+        # Side and interior node where the field and the charge vanish together, the weakest field of the two sides.
+        # A field that only vanishes at the top leaves the charge finite there and gives no such level.
+        found = None
+        for side, (_, _, field) in enumerate(sides):
+            inside = field[1:-1]
+            dips = np.flatnonzero((inside <= field[:-2]) & (inside <= field[2:])) + 1
+            if len(dips):
+                k = int(dips[np.argmin(field[dips])])
+                if field[k]**2 <= 1e-3*np.max(field)**2 and (found is None or field[k] < found[2]):
+                    found = side, k, field[k]
+        return found
+
     previous = None
     bracket = None
+    stretched = None
     for depth in lo + (upper-lo)*np.r_[0, np.geomspace(1e-7, 0.999999, 130)]:
         try:
             difference = span(depth)
         except ArithmeticError:
             if previous is not None and previous[1] < 0:
                 left, right = previous[0], depth
-                for _ in range(50):
+                for _ in range(80):
                     mid = (left + right)/2
                     if mid == left or mid == right:
                         break
@@ -166,17 +209,32 @@ def _turning_column(model, height_m, points, lo, upper, monotone_limit):
                         bracket = left, mid
                         break
                     left = mid
+                else:
+                    left = None
+                # The length diverges logarithmically toward a neutral field-free level, so heights beyond the
+                # reach of double precision in the depth take the limiting orbit with that level extended.
+                if bracket is None and left is not None and plateau(orbit(left)[:2]) is not None:
+                    stretched = left
             previous = None
         else:
             if previous is not None and np.signbit(difference) != np.signbit(previous[1]):
                 bracket = previous[0], depth
             previous = depth, difference
-        if bracket is not None:
+        if bracket is not None or stretched is not None:
             break
-    if bracket is None:
+    if bracket is None and stretched is None:
         raise ArithmeticError("no real turning orbit was bracketed at the requested height")
-    depth = brentq(span, *bracket, xtol=2e-14)
+    depth = stretched if bracket is None else brentq(span, *bracket, xtol=2e-14)
     inner, outer, flux = orbit(depth)
+    # The depth resolves the height only up to its last digit next to the neutral level; the level takes the rest.
+    level = plateau((inner, outer))
+    missing = height_m - inner[0][-1] - outer[0][-1]
+    if level is not None and missing > 1e-9*height_m:
+        sides = [inner, outer]
+        k = level[1]
+        sides[level[0]] = tuple(np.r_[values[:k+1], values[k:] + shift]
+                                for values, shift in zip(sides[level[0]], (missing, 0.0, 0.0)))
+        inner, outer = sides
     z_min = inner[0][-1]
     z = np.r_[z_min-inner[0][::-1], z_min+outer[0][1:]]
     phi = np.r_[inner[1][::-1], outer[1][1:]]
