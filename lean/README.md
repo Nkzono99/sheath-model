@@ -2,7 +2,7 @@
 
 [物理モデル §2.4・§3.1](../docs/model.md) の半 Maxwell 放出と、固定入射モデルにおける谷底の局所判定を実数上で検証します。壁から放出されて谷を越える電子の流束を求め、谷底で放出電子と背景電子の数密度や速度ゼロでの位相空間密度を比べます。
 
-各節の図は、定理の関係を規格化した軸や例の値で示した模式図です。証明は衝突のない軌道に沿うエネルギーと位相空間密度の保存を前提とし、分岐に関する結論は指定した候補谷底での局所量に限ります。
+各節の図は、規格化した軸や例の値で定理の関係を示した模式図です。モデルの定理は、衝突のない軌道に沿うエネルギーと位相空間密度の保存を前提とします。分岐に関する結論は、指定した候補谷底での局所量に限ります。[数値実装で使う式変形](#数値実装で使う式変形)では、理論式から Fortran と Python が評価する式を導きます。
 
 ## 検証の実行
 
@@ -14,13 +14,14 @@ lake exe cache get Mathlib.Analysis.SpecialFunctions.ImproperIntegrals Mathlib.A
 lake build
 ```
 
-各節の Lean コード例は、下の共通設定を使います。証明本体は [Maxwellian.lean](SheathModel/Maxwellian.lean) と [NeutralValley.lean](SheathModel/NeutralValley.lean) にあります。数値実装との対応は [branch.py](../sheath_model/branch.py) で確認できます。
+各節の Lean コード例は、下の共通設定を使います。モデルの証明は [Maxwellian.lean](SheathModel/Maxwellian.lean) と [NeutralValley.lean](SheathModel/NeutralValley.lean)、数値式の証明は [NumericalFormulas.lean](SheathModel/NumericalFormulas.lean) にあります。
 
 <details>
 <summary>Lean の共通設定</summary>
 
 ```lean
 import SheathModel.NeutralValley
+import SheathModel.NumericalFormulas
 
 open SheathModel MeasureTheory Set
 ```
@@ -371,5 +372,174 @@ example (bg : ℝ → ℝ) (ni vStar T out₁ out₂ B₁ B₂ requiredFlux : �
 <summary>数学的な導出</summary>
 
 二つの放出源の谷底分布を、同じ $\Gamma_{\mathrm{req}}$ と $T_{\mathrm{em}}$ をもつ片側 Maxwell 分布に置き換えます。分布全体が一致するので、積分した通過密度も速度ゼロの評価値も一致します。総放出流束は障壁の式と、各候補深さで必要な流束を供給できるかの判定に現れます。
+
+</details>
+
+## 数値実装で使う式変形
+
+式の等価性と変数変換の定義域を実数上で検証します。浮動小数点での丸め誤差、Gauss 求積の精度、分割数の選び方は、[数値解法と検証](../docs/numerics.md) が扱います。
+
+### 放出密度を求める平方根差の有理化
+
+放出電子の数密度を bin ごとに足し合わせるとき、各 bin の寄与は、評価点に到達できる速度区間の幅に比例します。通過・折り返し軌道ごとに切り出した壁での法線エネルギー範囲を $[l,u]$、壁と評価点の電位差を $s=\phi_{\mathrm{wall}}-\phi$ とすると、到達可能な下端は $a=\max(l,s)$ です。狭い bin では二つの端点速度が近いため、Fortran の `root_interval` はエネルギー区間幅 $u-a$ を使って同じ速度差を評価します。 [sheath_model_emission.f90](../src/sheath_model_emission.f90)
+
+$u\le a$ なら寄与はゼロです。$u>a$ のときは次の等式が成り立ちます。
+
+$$
+\sqrt{u-s}-\sqrt{a-s}=\frac{u-a}{\sqrt{u-s}+\sqrt{a-s}}.
+$$
+
+![壁のエネルギー区間のうち、評価点に届く部分の両端を換算速度に写した図](figures/13-bin-root-interval.svg)
+
+<details>
+<summary>Lean コード</summary>
+
+```lean
+example (lo hi shift : ℝ) :
+    let a := max lo shift
+    (if hi ≤ a then 0 else Real.sqrt (hi - shift) - Real.sqrt (a - shift)) =
+      if hi ≤ a then 0 else
+        (hi - a) / (Real.sqrt (max 0 (hi - shift)) + Real.sqrt (max 0 (a - shift))) :=
+  bin_root_interval_eq lo hi shift
+```
+
+</details>
+
+<details>
+<summary>数学的な導出</summary>
+
+到達可能な区間では $a-s\ge0$ かつ $u-s>a-s$ なので、二つの平方根の和は正です。平方根の差にその和を掛けると $(u-s)-(a-s)=u-a$ になります。Lean の定理には、Fortran の空区間の分岐と、平方根の引数をゼロ以上に制限する `max` の両方を含めています。
+
+</details>
+
+### 電場積分に現れる $3/2$ 乗差を区間幅で表す
+
+放出密度の平方根の項を電位で積分すると、端点での $x^{3/2}$ の差が現れます。Fortran の `power_difference` は、電位区間が短いときにも区間幅 $h$ を式に直接残します。 [sheath_model_emission.f90](../src/sheath_model_emission.f90)
+
+$x\ge0$、$h>0$ とし、$a=\sqrt x$、$b=\sqrt{x+h}$ とおくと、
+
+$$
+(x+h)^{3/2}-x^{3/2}=h\,\frac{a^2+ab+b^2}{a+b}.
+$$
+
+$h=0$ なら差はゼロです。
+
+![平方根を積分して現れる3/2乗の端点差を、横軸の区間幅hで表す図](figures/14-bin-power-difference.svg)
+
+<details>
+<summary>Lean コード</summary>
+
+```lean
+example (x h : ℝ) (hx : 0 ≤ x) (hh : 0 ≤ h) :
+    let a := Real.sqrt x
+    let b := Real.sqrt (x + h)
+    b ^ 3 - a ^ 3 = if 0 < h then h * (a * a + a * b + b * b) / (a + b) else 0 :=
+  bin_power_difference_eq hx hh
+```
+
+</details>
+
+<details>
+<summary>数学的な導出</summary>
+
+$b^3-a^3=(b-a)(a^2+ab+b^2)$ と因数分解します。さらに $b^2-a^2=h$ から $b-a=h/(b+a)$ と書けます。$h>0$ なら $b>0$ のため分母は正です。
+
+</details>
+
+### bin の両端で評価する $3/2$ 乗差
+
+評価する電位区間を通して bin の両端が到達可能なとき、Poisson 一次積分への寄与には、bin の上端と下端で求めた二つの $3/2$ 乗の増分の差が入ります。Fortran の `mixed_power_difference` は、bin 幅 $w$ と電位区間幅 $h$ がそれぞれ小さいときに備え、両方の幅を陽に含む式でこの差を評価します。この節の $w$ は bin のエネルギー幅です。 [sheath_model_emission.f90](../src/sheath_model_emission.f90)
+
+$x\ge0$、$w>0$、$h>0$ のもとで、$a=\sqrt x$、$b=\sqrt{x+w}$、$c=\sqrt{x+h}$、$d=\sqrt{x+w+h}$ とします。$p=w/(b+a)$、$q=w/(d+c)$ とおくと、
+
+$$
+(d^3-b^3)-(c^3-a^3)
+=h\left(q+p-\frac{c^2p+a^2q+(c+a)qp}{(d+b)(c+a)}\right).
+$$
+
+![bin の下端と上端をそれぞれ電位区間幅hだけ移し、二つの増分を比較する図](figures/15-bin-mixed-power-difference.svg)
+
+<details>
+<summary>Lean コード</summary>
+
+```lean
+example (x w h : ℝ) (hx : 0 ≤ x) (hw : 0 < w) (hh : 0 < h) :
+    let a := Real.sqrt x
+    let b := Real.sqrt (x + w)
+    let c := Real.sqrt (x + h)
+    let d := Real.sqrt (x + w + h)
+    let db := w / (b + a)
+    let dd := w / (d + c)
+    d ^ 3 - b ^ 3 - (c ^ 3 - a ^ 3) =
+      h * (dd + db - (c * c * db + a * a * dd + (c + a) * dd * db) / ((d + b) * (c + a))) :=
+  bin_mixed_power_difference_eq hx hw hh
+```
+
+</details>
+
+<details>
+<summary>数学的な導出</summary>
+
+$d^3-b^3=h(d+b-d\,b/(d+b))$、$c^3-a^3=h(c+a-c\,a/(c+a))$ と書きます。二つの式の差を取り、$p=b-a$ と $q=d-c$ を代入します。分母のある項を通分すると、分子は $c^2p+a^2q+(c+a)qp$ になります。$p$ と $q$ は平方根差の有理化からそれぞれ $w/(b+a)$ と $w/(d+c)$ です。
+
+</details>
+
+### 電場差の積分に使う変数変換
+
+谷底から電位を同じだけ上げた壁側と遠方側で、折り返す電子の寄与を比べます。$\Delta$ を電位差、$t$ をエネルギー不足量、$D(t)$ をその $t$ における放出側と背景側の換算位相空間密度の差とします。Python の `turning_field_difference` は $x=\sqrt{\Delta-t}$ を求積変数に使い、端で平方根になる重みを $2x^2$ に変えます。 [branch.py](../sheath_model/branch.py)
+
+$\Delta\ge0$ のもとで、対象の分布が積分可能なら、共通の物理定数を掛ける前の積分は次のように書けます。
+
+$$
+\int_0^\Delta \sqrt{\Delta-t}\,D(t)\,dt
+=\int_0^{\sqrt{\Delta}} 2x^2\,D\!\bigl(\max(0,\Delta-x^2)\bigr)\,dx.
+$$
+
+![エネルギー不足量と求積変数の対応、および重みが平方根から二次式に変わることを示す図](figures/16-turning-field-substitution.svg)
+
+<details>
+<summary>Lean コード</summary>
+
+```lean
+example (D : ℝ → ℝ) (offset : ℝ) (hOffset : 0 ≤ offset) :
+    (∫ t in 0..offset, Real.sqrt (offset - t) * D t) =
+      ∫ x in 0..Real.sqrt offset, 2 * x * x * D (max 0 (offset - x * x)) :=
+  turning_field_integral_substitution D hOffset
+```
+
+</details>
+
+<details>
+<summary>数学的な導出</summary>
+
+$t=\Delta-x^2$ とおくと $dt=-2x\,dx$ です。$t$ が $0$ から $\Delta$ に増えるとき、$x$ は $\sqrt{\Delta}$ から $0$ に減るので、積分端を入れ替えて符号を戻します。区間内では $x\ge0$ なので $\sqrt{\Delta-t}=x$、$x^2\le\Delta$ なので実装の $\max(0,\Delta-x^2)$ は厳密には $\Delta-x^2$ です。Lean では単調減少な写像の変数変換を使います。 [Mathlib の積分変数変換](https://leanprover-community.github.io/mathlib4_docs/Mathlib/MeasureTheory/Integral/IntervalIntegral/IntegrationByParts.html#intervalIntegral.integral_comp_mul_deriv_of_deriv_nonpos)
+
+</details>
+
+### 放出スペクトルの bin 境界を求積区間へ移す
+
+bin 源では、壁でのエネルギー $K$ が bin 境界を横切る点で求積区間を分割します。Python は、壁から谷底までの障壁 $B$ と電位差 $\Delta$ から、その境界に対応する求積座標を求めます。この点で分割すると、一つの求積区間がスペクトルの区間境界をまたぐことを避けられます。 [branch.py](../sheath_model/branch.py)
+
+$B-\Delta\le K_{\mathrm{edge}}\le B$ のとき、$x_{\mathrm{edge}}=\sqrt{K_{\mathrm{edge}}-(B-\Delta)}$ は $[0,\sqrt{\Delta}]$ に入り、そこで評価する壁のエネルギーは $K_{\mathrm{edge}}$ に一致します。実装は区間の内部にある境界だけを分割点として追加します。
+
+![壁のエネルギーの bin 境界を、二次式の対応を通じて求積区間上の分割点に移す図](figures/17-turning-field-bin-edge.svg)
+
+<details>
+<summary>Lean コード</summary>
+
+```lean
+example (offset barrier edge : ℝ) (hOffset : 0 ≤ offset)
+    (hLo : barrier - offset ≤ edge) (hHi : edge ≤ barrier) :
+    let x := Real.sqrt (edge - (barrier - offset))
+    x ∈ Icc 0 (Real.sqrt offset) ∧ barrier - max 0 (offset - x * x) = edge :=
+  turning_field_bin_edge hOffset hLo hHi
+```
+
+</details>
+
+<details>
+<summary>数学的な導出</summary>
+
+$K_{\mathrm{edge}}-(B-\Delta)$ は $0$ 以上 $\Delta$ 以下です。平方根を取ると $0\le x_{\mathrm{edge}}\le\sqrt{\Delta}$ が得られます。変数変換後の壁のエネルギーは $K=B-\Delta+x^2$ なので、$x_{\mathrm{edge}}^2=K_{\mathrm{edge}}-(B-\Delta)$ を代入すると境界のエネルギーに戻ります。
 
 </details>
