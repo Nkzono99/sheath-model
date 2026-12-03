@@ -1,0 +1,1229 @@
+
+<!doctype html>
+<html lang="ja" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="電子を放出する平面境界の上にできる一次元・定常プラズマシースを解く Fortran ライブラリと Python パッケージ">
+      
+      
+      
+        <link rel="canonical" href="https://nkzono99.github.io/sheath-model/getting-started/">
+      
+      
+        <link rel="prev" href="..">
+      
+      
+        <link rel="next" href="../model/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>導入と最初の計算 - sheath-model</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../stylesheets/sheath.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="blue-grey" data-md-color-accent="blue">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#導入と最初の計算" class="md-skip">
+          コンテンツにスキップ
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="ヘッダー">
+    <a href=".." title="sheath-model" class="md-header__button md-logo" aria-label="sheath-model" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            sheath-model
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              導入と最初の計算
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="blue-grey" data-md-color-accent="blue"  aria-label="ダークモードへ"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="ダークモードへ" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="blue-grey" data-md-color-accent="light-blue"  aria-label="ライトモードへ"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="ライトモードへ" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="検索" placeholder="検索" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="検索">
+        
+        <button type="reset" class="md-search__icon md-icon" title="クリア" aria-label="クリア" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            検索を初期化
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/Nkzono99/sheath-model" title="リポジトリへ" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    Nkzono99/sheath-model
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="ナビゲーション" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="sheath-model" class="md-nav__button md-logo" aria-label="sheath-model" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    sheath-model
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/Nkzono99/sheath-model" title="リポジトリへ" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    Nkzono99/sheath-model
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ホーム
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    導入と最初の計算
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    導入と最初の計算
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="目次">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      目次
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#fortran-で始める" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fortran で始める
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Fortran で始める">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#必要環境" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        必要環境
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#最初の計算を実行する" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        最初の計算を実行する
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#自分の-fortran-プロジェクトに追加する" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        自分の Fortran プロジェクトに追加する
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="自分の Fortran プロジェクトに追加する">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fpm-プロジェクトの場合" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        fpm プロジェクトの場合
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#make--cmake-からリンクする場合" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Make / CMake からリンクする場合
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#python-で始める" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Python で始める
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Python で始める">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#必要環境とインストール" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        必要環境とインストール
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#最小限のコード例" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        最小限のコード例
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#最初に知っておくべき注意点" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        最初に知っておくべき注意点
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#テストを実行する" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        テストを実行する
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#次に読むドキュメント" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        次に読むドキュメント
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    物理モデル
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../interpretation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    仮定と解釈
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../conventions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    共通の規約
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../coupling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    粒子シミュレータとの結合
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../numerics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    数値解法と検証
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    図と計算例
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    リファレンス
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    リファレンス
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fortran-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fortran API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../python-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="目次">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      目次
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#fortran-で始める" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fortran で始める
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Fortran で始める">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#必要環境" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        必要環境
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#最初の計算を実行する" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        最初の計算を実行する
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#自分の-fortran-プロジェクトに追加する" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        自分の Fortran プロジェクトに追加する
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="自分の Fortran プロジェクトに追加する">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fpm-プロジェクトの場合" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        fpm プロジェクトの場合
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#make--cmake-からリンクする場合" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Make / CMake からリンクする場合
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#python-で始める" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Python で始める
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Python で始める">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#必要環境とインストール" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        必要環境とインストール
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#最小限のコード例" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        最小限のコード例
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#最初に知っておくべき注意点" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        最初に知っておくべき注意点
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#テストを実行する" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        テストを実行する
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#次に読むドキュメント" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        次に読むドキュメント
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="導入と最初の計算">導入と最初の計算<a class="headerlink" href="#導入と最初の計算" title="Permanent link">&para;</a></h1>
+<p>このページでは、Fortran ライブラリおよび Python パッケージの導入手順、最初の計算の動かし方、そして使い始めにつまずきやすい注意点を説明します。</p>
+<ul>
+<li>単位・座標・符号・エラー処理の基本は <a href="../conventions/">共通の規約</a> を参照してください。</li>
+<li>全 API の仕様は <a href="../fortran-api/">Fortran API</a> / <a href="../python-api/">Python API</a> にまとめています。</li>
+</ul>
+<hr />
+<h2 id="fortran-で始める">Fortran で始める<a class="headerlink" href="#fortran-で始める" title="Permanent link">&para;</a></h2>
+<h3 id="必要環境">必要環境<a class="headerlink" href="#必要環境" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Fortran 2008（<code>submodule</code> を含む）に対応したコンパイラ（GNU Fortran など）</li>
+<li><a href="https://fpm.fortran-lang.org/">fpm</a>（Fortran Package Manager）</li>
+<li>外部ライブラリへの依存はありません。</li>
+</ul>
+<h3 id="最初の計算を実行する">最初の計算を実行する<a class="headerlink" href="#最初の計算を実行する" title="Permanent link">&para;</a></h3>
+<p>リポジトリ直下で、付属の実行例 <code>fixed_entry</code> を動かします。</p>
+<div class="highlight"><pre><span></span><code>fpm<span class="w"> </span>run<span class="w"> </span>--example<span class="w"> </span>fixed_entry
+</code></pre></div>
+<p>温かいイオン（<span class="arithmatex">\(T_i = 12\)</span> eV、圧力係数 3）と固定した入口速度の条件で、零電流（<span class="arithmatex">\(J_z = 0\)</span>）の Type A を解き、次のような出力を得ます。</p>
+<div class="highlight"><pre><span></span><code>Surface potential [V]:     3.84015185
+Minimum potential [V]:    -0.33170306
+Surface field [V/m]:   1.623755E+00
+Inward ion flux [m^-2 s^-1]:   3.526109E+12
+</code></pre></div>
+<p>ソースコードは <a href="https://github.com/Nkzono99/sheath-model/blob/main/example/fixed_entry.f90">example/fixed_entry.f90</a> にあります。基本的な呼び出しの流れは次の 3 ステップです。</p>
+<ol>
+<li><strong>物理入力を作る</strong>（例：<code>zhao_equilibrium_input</code> または <code>fixed_entry_equilibrium_input</code>）</li>
+<li><strong><code>sheath_solver</code> の求解メソッドを呼ぶ</strong>（例：<code>solver%solve_equilibrium</code>）</li>
+<li><strong><code>status == SHEATH_OK</code> を確認してから結果を読む</strong></li>
+</ol>
+<p>最小限のコード例（太陽高度 60°・無ドリフトの Type A）は次のとおりです。</p>
+<div class="highlight"><pre><span></span><code><span class="k">program </span><span class="n">quickstart</span>
+<span class="w">  </span><span class="k">use </span><span class="n">sheath_model</span>
+<span class="w">  </span><span class="k">implicit none</span>
+<span class="k">  type</span><span class="p">(</span><span class="n">sheath_solver</span><span class="p">)</span><span class="w"> </span><span class="kd">::</span><span class="w"> </span><span class="n">solver</span>
+<span class="w">  </span><span class="k">type</span><span class="p">(</span><span class="n">zhao_equilibrium_input</span><span class="p">)</span><span class="w"> </span><span class="kd">::</span><span class="w"> </span><span class="n">input</span>
+<span class="w">  </span><span class="k">type</span><span class="p">(</span><span class="n">sheath_equilibrium_result</span><span class="p">)</span><span class="w"> </span><span class="kd">::</span><span class="w"> </span><span class="n">res</span>
+<span class="w">  </span><span class="kt">integer</span><span class="p">(</span><span class="n">i32</span><span class="p">)</span><span class="w"> </span><span class="kd">::</span><span class="w"> </span><span class="n">status</span>
+<span class="w">  </span><span class="kt">character</span><span class="p">(</span><span class="nb">len</span><span class="o">=</span><span class="mi">256</span><span class="p">)</span><span class="w"> </span><span class="kd">::</span><span class="w"> </span><span class="n">message</span>
+
+<span class="w">  </span><span class="n">input</span><span class="p">%</span><span class="n">sun_elevation_deg</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">6</span><span class="mf">0.0_dp</span>
+<span class="w">  </span><span class="n">input</span><span class="p">%</span><span class="n">electron_drift_mode</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'zero'</span>
+<span class="w">  </span><span class="n">input</span><span class="p">%</span><span class="n">branch</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'A'</span>
+
+<span class="w">  </span><span class="k">call </span><span class="n">solver</span><span class="p">%</span><span class="n">solve_equilibrium</span><span class="p">(</span><span class="n">input</span><span class="p">,</span><span class="w"> </span><span class="n">res</span><span class="p">,</span><span class="w"> </span><span class="n">status</span><span class="p">,</span><span class="w"> </span><span class="n">message</span><span class="p">)</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">status</span><span class="w"> </span><span class="o">/=</span><span class="w"> </span><span class="n">SHEATH_OK</span><span class="p">)</span><span class="w"> </span><span class="k">then</span>
+<span class="k">    print</span><span class="w"> </span><span class="s1">'(a)'</span><span class="p">,</span><span class="w"> </span><span class="nb">trim</span><span class="p">(</span><span class="n">message</span><span class="p">)</span>
+<span class="w">    </span><span class="k">stop </span><span class="mi">1</span>
+<span class="w">  </span><span class="k">end if</span>
+
+<span class="k">  print</span><span class="w"> </span><span class="s1">'(a,f8.3,a)'</span><span class="p">,</span><span class="w"> </span><span class="s1">'Surface potential: '</span><span class="p">,</span><span class="w"> </span><span class="n">res</span><span class="p">%</span><span class="n">surface_potential_v</span><span class="p">,</span><span class="w"> </span><span class="s1">' V'</span>
+<span class="w">  </span><span class="k">print</span><span class="w"> </span><span class="s1">'(a,f8.3,a)'</span><span class="p">,</span><span class="w"> </span><span class="s1">'Minimum potential: '</span><span class="p">,</span><span class="w"> </span><span class="n">res</span><span class="p">%</span><span class="n">minimum_potential_v</span><span class="p">,</span><span class="w"> </span><span class="s1">' V'</span>
+<span class="k">end program </span><span class="n">quickstart</span>
+</code></pre></div>
+<p>高さ方向の電位・電場・電荷密度プロファイルを CSV 出力する例は <a href="https://github.com/Nkzono99/sheath-model/blob/main/example/equilibrium_profile.f90">example/equilibrium_profile.f90</a>（<code>fpm run --example equilibrium_profile</code>）にあります。</p>
+<h3 id="自分の-fortran-プロジェクトに追加する">自分の Fortran プロジェクトに追加する<a class="headerlink" href="#自分の-fortran-プロジェクトに追加する" title="Permanent link">&para;</a></h3>
+<p>利用側のコードでは <code>use sheath_model</code> を使います。</p>
+<h4 id="fpm-プロジェクトの場合">fpm プロジェクトの場合<a class="headerlink" href="#fpm-プロジェクトの場合" title="Permanent link">&para;</a></h4>
+<p><code>fpm.toml</code> でリリースタグ（<code>tag</code>）またはコミット（<code>rev</code>）を指定します。</p>
+<div class="highlight"><pre><span></span><code><span class="k">[dependencies]</span>
+<span class="n">sheath-model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">git</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"https://github.com/Nkzono99/sheath-model.git"</span><span class="p">,</span><span class="w"> </span><span class="n">tag</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"v0.3.4"</span><span class="w"> </span><span class="p">}</span>
+</code></pre></div>
+<div class="admonition note">
+<p class="admonition-title">注記</p>
+<p>タグ以降に追加された機能（例：<a href="../coupling/#combined-matching">電場と電流を合わせる候補選択</a>）を使う場合は、その機能を含むコミットを <code>rev = "..."</code> で指定するか、新しいリリースタグを使用してください。</p>
+</div>
+<p>ローカルに配置したリポジトリを参照する場合は <code>path</code> を使います。</p>
+<div class="highlight"><pre><span></span><code><span class="k">[dependencies]</span>
+<span class="n">sheath-model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">path</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"../sheath-model"</span><span class="w"> </span><span class="p">}</span>
+</code></pre></div>
+<h4 id="make--cmake-からリンクする場合">Make / CMake からリンクする場合<a class="headerlink" href="#make--cmake-からリンクする場合" title="Permanent link">&para;</a></h4>
+<p>利用側と同じコンパイラ・同じバージョンで、静的ライブラリと <code>.mod</code> ファイルをインストールしてからリンクします（以下は GNU Fortran の例です）。</p>
+<div class="highlight"><pre><span></span><code>fpm<span class="w"> </span>install<span class="w"> </span>--profile<span class="w"> </span>release<span class="w"> </span>--compiler<span class="w"> </span>gfortran<span class="w"> </span>--prefix<span class="w"> </span>/path/to/sheath-model-install
+gfortran<span class="w"> </span>-I/path/to/sheath-model-install/include<span class="w"> </span>-c<span class="w"> </span>host.f90
+gfortran<span class="w"> </span>host.o<span class="w"> </span>/path/to/sheath-model-install/lib/libsheath-model.a<span class="w"> </span>-o<span class="w"> </span>host
+</code></pre></div>
+<hr />
+<h2 id="python-で始める">Python で始める<a class="headerlink" href="#python-で始める" title="Permanent link">&para;</a></h2>
+<h3 id="必要環境とインストール">必要環境とインストール<a class="headerlink" href="#必要環境とインストール" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Python 3.10 以上</li>
+<li>依存パッケージ（NumPy・SciPy）はインストール時に自動で入ります。</li>
+<li>Python パッケージは Fortran 実装とは独立した純 Python（NumPy / SciPy）実装です。</li>
+</ul>
+<p>リポジトリ直下でインストールし、Fortran 版と同じ条件を解く例を実行します（<a href="https://github.com/Nkzono99/sheath-model/blob/main/examples/fixed_entry.py">examples/fixed_entry.py</a>）。</p>
+<div class="highlight"><pre><span></span><code>python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>.
+python<span class="w"> </span>examples/fixed_entry.py
+</code></pre></div>
+<p>出力は Fortran の <code>fixed_entry</code> と一致します（表面電位 <code>3.84015185 V</code>、極小電位 <code>-0.33170306 V</code>）。</p>
+<p>図の描画スクリプト（<code>examples/plot_*.py</code>）を使う場合は、<code>plot</code> オプション付きで Matplotlib も導入します。</p>
+<div class="highlight"><pre><span></span><code>python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span><span class="s1">'.[plot]'</span>
+</code></pre></div>
+<h3 id="最小限のコード例">最小限のコード例<a class="headerlink" href="#最小限のコード例" title="Permanent link">&para;</a></h3>
+<p>太陽高度入力（<code>ZhaoParams</code>）でプロファイルと表面での粒子流束を計算する例です。</p>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">sheath_model</span><span class="w"> </span><span class="kn">import</span> <span class="n">ZhaoParams</span><span class="p">,</span> <span class="n">SheathSolver</span>
+
+<span class="n">params</span> <span class="o">=</span> <span class="n">ZhaoParams</span><span class="p">(</span><span class="n">sun_elevation_deg</span><span class="o">=</span><span class="mf">60.0</span><span class="p">,</span> <span class="n">electron_drift_mode</span><span class="o">=</span><span class="s2">"zero"</span><span class="p">)</span>
+<span class="n">solver</span> <span class="o">=</span> <span class="n">SheathSolver</span><span class="p">()</span>
+<span class="n">profile</span> <span class="o">=</span> <span class="n">solver</span><span class="o">.</span><span class="n">solve_profile</span><span class="p">(</span><span class="n">params</span><span class="p">,</span> <span class="n">branch</span><span class="o">=</span><span class="s2">"A"</span><span class="p">)</span>
+
+<span class="n">eq</span> <span class="o">=</span> <span class="n">profile</span><span class="o">.</span><span class="n">equilibrium</span>
+<span class="n">fluxes</span> <span class="o">=</span> <span class="n">profile</span><span class="o">.</span><span class="n">fluxes</span><span class="p">(</span><span class="mf">0.0</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"phi_H   = </span><span class="si">{</span><span class="n">eq</span><span class="o">.</span><span class="n">surface_potential_v</span><span class="si">:</span><span class="s2">.4f</span><span class="si">}</span><span class="s2"> V"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"phi_min = </span><span class="si">{</span><span class="n">eq</span><span class="o">.</span><span class="n">minimum_potential_v</span><span class="si">:</span><span class="s2">.4f</span><span class="si">}</span><span class="s2"> V (at z = </span><span class="si">{</span><span class="n">profile</span><span class="o">.</span><span class="n">turning_height_m</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> m)"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"E_H     = </span><span class="si">{</span><span class="n">profile</span><span class="o">.</span><span class="n">electric_field_v_m</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="si">:</span><span class="s2">.4f</span><span class="si">}</span><span class="s2"> V/m"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"J_net   = </span><span class="si">{</span><span class="n">fluxes</span><span class="p">[</span><span class="s1">'J_net_Apm2'</span><span class="p">]</span><span class="si">:</span><span class="s2">.3e</span><span class="si">}</span><span class="s2"> A/m^2"</span><span class="p">)</span>
+</code></pre></div>
+<ul>
+<li>入口速度や放出源を直接指定したい場合は <a href="../python-api/#fixedentryparams"><code>FixedEntryParams</code></a> を使います。</li>
+<li>遠方の電子分布を固定したい場合は <a href="../python-api/#fixed-reservoir">固定入射モデルの計算例</a> を参照してください（Fortran 版は <a href="../fortran-api/#fixed-reservoir"><code>fixed_reservoir_solver</code></a>）。</li>
+<li>コマンドラインから手軽に試すこともできます：</li>
+</ul>
+<div class="highlight"><pre><span></span><code>python<span class="w"> </span>-m<span class="w"> </span>sheath_model<span class="w"> </span>--branch<span class="w"> </span>A<span class="w"> </span>--alpha<span class="w"> </span><span class="m">60</span><span class="w"> </span>--electron-drift-mode<span class="w"> </span>zero<span class="w"> </span>--ion-drift-mode<span class="w"> </span>normal
+</code></pre></div>
+<hr />
+<p><a id="最初に知っておくべき注意点"></a></p>
+<h2 id="最初に知っておくべき注意点">最初に知っておくべき注意点<a class="headerlink" href="#最初に知っておくべき注意点" title="Permanent link">&para;</a></h2>
+<div class="admonition info">
+<p class="admonition-title">重要</p>
+<p><strong>背景電子のドリフトと Type A / C の棄却</strong></p>
+<p><code>zhao_equilibrium_input</code>（Fortran）および <code>ZhaoParams</code>（Python）の既定値は <code>electron_drift_mode = 'normal'</code>（正の内向きドリフト <span class="arithmatex">\(u &gt; 0\)</span>）です。</p>
+<p>しかし、厳密な半無限境界（<span class="arithmatex">\(\phi = 0\)</span>、<span class="arithmatex">\(E = 0\)</span>）のもとでは、正ドリフトを持つ背景電子と完全反射を組み合わせた <strong>Type A と Type C は上流近傍で</strong> <span class="arithmatex">\(E^2 &lt; 0\)</span> <strong>となるため、既定設定では物理条件により棄却されます</strong>（<code>branch = 'auto'</code> では Type B が返り、<code>branch = 'A'</code> や <code>'C'</code> を明示するとエラーになります）。</p>
+<p>用途に応じて次のどちらかを選択してください。
+- <strong>無ドリフトの背景電子として解く</strong>（標準的な比較や代表プロファイル）：<code>electron_drift_mode = 'zero'</code>（<code>plasma_input</code> / <code>FixedEntryParams</code> では既定でドリフト 0）を指定します。
+- <strong>正ドリフトを保ったまま A / C を解く</strong>：上流の負 <span class="arithmatex">\(E^2\)</span> 帯の許容条件（<code>upstream_band_tolerance</code> または <code>upstream_field_floor_v_m</code>）を設定します。物理的な意味は <a href="../model/#ドリフトのある-ac-と上流の帯">ドリフトのある A/C と上流の帯</a> を参照してください。</p>
+</div>
+<hr />
+<h2 id="テストを実行する">テストを実行する<a class="headerlink" href="#テストを実行する" title="Permanent link">&para;</a></h2>
+<p>導入後や変更後に、Fortran・Python のテストスイートを実行して動作を確認できます。</p>
+<div class="highlight"><pre><span></span><code>fpm<span class="w"> </span><span class="nb">test</span>
+python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>discover<span class="w"> </span>-s<span class="w"> </span>tests<span class="w"> </span>-v
+</code></pre></div>
+<p>テストで検証している項目とコンパイラ別の確認記録は <a href="../numerics/#検証">数値解法と検証</a> にあります。</p>
+<h2 id="次に読むドキュメント">次に読むドキュメント<a class="headerlink" href="#次に読むドキュメント" title="Permanent link">&para;</a></h2>
+<ul>
+<li>単位・座標・符号・エラー処理を確認する → <a href="../conventions/">共通の規約</a></li>
+<li>物理仮定と方程式を理解する → <a href="../model/">物理モデル</a></li>
+<li>実行可能なサンプルコードを探す → <a href="../examples/#実行例の一覧">実行例の一覧</a></li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  ページトップへ戻る
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="フッター" >
+        
+          
+          <a href=".." class="md-footer__link md-footer__link--prev" aria-label="前: ホーム">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                前
+              </span>
+              <div class="md-ellipsis">
+                ホーム
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../model/" class="md-footer__link md-footer__link--next" aria-label="次: 物理モデル">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                次
+              </span>
+              <div class="md-ellipsis">
+                物理モデル
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.sections", "navigation.top", "navigation.footer", "toc.follow", "content.code.copy"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "\u30b3\u30d4\u30fc\u3057\u307e\u3057\u305f", "clipboard.copy": "\u30af\u30ea\u30c3\u30d7\u30dc\u30fc\u30c9\u3078\u30b3\u30d4\u30fc", "search.result.more.one": "\u3053\u306e\u30da\u30fc\u30b8\u5185\u306b\u3082\u30461\u4ef6\u898b\u3064\u304b\u308a\u307e\u3057\u305f", "search.result.more.other": "\u3053\u306e\u30da\u30fc\u30b8\u5185\u306b\u3042\u3068#\u4ef6\u898b\u3064\u304b\u308a\u307e\u3057\u305f", "search.result.none": "\u4f55\u3082\u898b\u3064\u304b\u308a\u307e\u305b\u3093\u3067\u3057\u305f", "search.result.one": "1\u4ef6\u898b\u3064\u304b\u308a\u307e\u3057\u305f", "search.result.other": "#\u4ef6\u898b\u3064\u304b\u308a\u307e\u3057\u305f", "search.result.placeholder": "\u691c\u7d22\u30ad\u30fc\u30ef\u30fc\u30c9\u3092\u5165\u529b\u3057\u3066\u304f\u3060\u3055\u3044", "search.result.term.missing": "\u691c\u7d22\u306b\u542b\u307e\u308c\u306a\u3044", "select.version": "\u30d0\u30fc\u30b8\u30e7\u30f3\u5207\u308a\u66ff\u3048"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../javascripts/mathjax.js"></script>
+      
+        <script src="https://unpkg.com/mathjax@3/es5/tex-mml-chtml.js"></script>
+      
+        <script src="../javascripts/sheath-widgets.js"></script>
+      
+    
+  </body>
+</html>
