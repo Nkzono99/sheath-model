@@ -1,0 +1,79 @@
+site_name: sheath-model
+site_description: 電子を放出する平面境界の上にできる一次元・定常プラズマシースを解く Fortran ライブラリと Python パッケージ
+site_url: https://nkzono99.github.io/sheath-model/
+repo_url: https://github.com/Nkzono99/sheath-model
+repo_name: Nkzono99/sheath-model
+edit_uri: edit/main/docs/
+strict: true
+
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn
+
+# docs/ is written for GitHub; the hooks render its math, alerts and repository links for the site
+# and build the home page from README.md.
+hooks:
+  - tools/mkdocs_hooks.py
+
+theme:
+  name: material
+  language: ja
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - toc.follow
+    - content.code.copy
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: blue grey
+      accent: blue
+      toggle:
+        icon: material/weather-night
+        name: ダークモードへ
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: blue grey
+      accent: light blue
+      toggle:
+        icon: material/weather-sunny
+        name: ライトモードへ
+
+extra_css:
+  - stylesheets/sheath.css
+
+extra_javascript:
+  - javascripts/mathjax.js
+  - https://unpkg.com/mathjax@3/es5/tex-mml-chtml.js
+  - javascripts/sheath-widgets.js
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - pymdownx.details
+  - pymdownx.highlight
+  - pymdownx.superfences
+  - pymdownx.arithmatex:
+      generic: true
+  - toc:
+      permalink: true
+      slugify: !!python/object/apply:pymdownx.slugs.slugify
+        kwds:
+          case: lower
+
+nav:
+  - ホーム: index.md
+  - 導入と最初の計算: getting-started.md
+  - 物理モデル: model.md
+  - 共通の規約: conventions.md
+  - 粒子シミュレータとの結合: coupling.md
+  - 数値解法と検証: numerics.md
+  - 図と計算例: examples.md
+  - リファレンス:
+      - Fortran API: fortran-api.md
+      - Python API: python-api.md

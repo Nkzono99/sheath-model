@@ -1,0 +1,276 @@
+"""Draw how the outer region of a fixed-reservoir A solution replaces outgoing electrons.
+
+The script solves one ``solve_presheath`` A branch, stores its outer potential and
+inputs in ``docs/figures/data/presheath_replacement.json`` and draws the normal
+velocity distribution at several optical distances from the quasi-neutral edge.
+Pass ``--reuse`` to redraw from the stored JSON without solving again.
+"""
+
+import argparse
+import json
+import math
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from matplotlib import font_manager
+from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
+import numpy as np
+
+from sheath_model import FixedReservoir, MaxwellianElectrons, MaxwellianEmission, solve_presheath
+
+QE = 1.602176634e-19
+ME = 9.1093837015e-31
+ROOT = Path(__file__).resolve().parents[1]
+
+INK = "#202F3C"
+MUTED = "#6B7A88"
+GRID = "#D5DCE2"
+BLUE = "#2F80D8"
+GREEN = "#14B396"
+YELLOW = "#F0A50A"
+ORANGE = "#F26A30"
+JAPANESE_FONTS = ("BIZ UDPGothic", "Noto Sans JP", "Yu Gothic", "Hiragino Sans", "IPAexGothic")
+SAMPLE_TAU = (0.0, 0.5, 2.0, 6.0, 30.0)
+MARKS = "①②③④⑤"
+
+
+def inputs():
+    """Solar elevation 60 deg, 468 km/s wind, 64 cm^-3 photoelectron reference and a 1000 km/s electron drift."""
+    elevation = math.radians(60.0)
+    emission_density = 64e6 * math.sin(elevation)
+    return {
+        "sun_elevation_deg": 60.0,
+        "density_m3": 8.7e6,
+        "electron_temperature_ev": 12.0,
+        "electron_drift_mps": 1.0e6,
+        "ion_speed_mps": 468e3 * math.sin(elevation),
+        "ion_temperature_ev": 12.0,
+        "ion_pressure_factor": 3.0,
+        "emission_temperature_ev": 2.2,
+        "emission_flux_m2_s": emission_density * math.sqrt(2 * QE * 2.2 / ME) / (2 * math.sqrt(math.pi)),
+    }
+
+
+def reservoir_of(values):
+    return FixedReservoir(
+        (MaxwellianElectrons(values["density_m3"], values["electron_temperature_ev"], values["electron_drift_mps"]),),
+        values["density_m3"], values["ion_speed_mps"],
+        ion_temperature_ev=values["ion_temperature_ev"], ion_pressure_factor=values["ion_pressure_factor"],
+    )
+
+
+def solve(values, far_tau):
+    reservoir = reservoir_of(values)
+    emission = MaxwellianEmission(values["emission_flux_m2_s"], values["emission_temperature_ev"])
+    solution = solve_presheath(reservoir, emission, "A", far_tau=far_tau)
+    return {
+        "inputs": values,
+        "branch": solution.branch,
+        "wall_potential_v": solution.wall_potential_v,
+        "minimum_potential_v": solution.minimum_potential_v,
+        "edge_potential_v": solution.band_potential_v,
+        "outer_tau": solution.outer_tau.tolist(),
+        "outer_potential_v": solution.outer_potential_v.tolist(),
+    }
+
+
+class Replacement:
+    """Normal velocity distribution in the outer region of an A solution.
+
+    Speeds are in sqrt(eV) (v = w * sqrt(2e/m_e)) and distributions are per sqrt(eV).
+    Outgoing far-wind electrons that turned at tau_turn and emitted electrons that left
+    the edge at tau = 0 relax toward the far outgoing distribution as exp(-(tau - tau_turn)).
+    """
+
+    def __init__(self, data):
+        values = data["inputs"]
+        self.unit = math.sqrt(2 * QE / ME)
+        self.density = values["density_m3"]
+        self.temperature = values["electron_temperature_ev"]
+        self.drift = values["electron_drift_mps"] / self.unit
+        self.emission_temperature = values["emission_temperature_ev"]
+        self.emission_flux = values["emission_flux_m2_s"]
+        self.wall = data["wall_potential_v"]
+        self.depth = -data["minimum_potential_v"]
+        self.tau = np.asarray(data["outer_tau"])
+        self.psi = -np.asarray(data["outer_potential_v"])
+
+    def wind(self, speed):
+        """Far reservoir per sqrt(eV); positive speed moves toward the wall."""
+        return (self.density / math.sqrt(math.pi * self.temperature)
+                * np.exp(-(speed - self.drift) ** 2 / self.temperature))
+
+    def photo(self, wall_energy):
+        """Emitted half Maxwellian at the wall normal energy K [eV], per sqrt(eV)."""
+        t = self.emission_temperature
+        return np.where(wall_energy >= 0, 2 * self.emission_flux / (t * self.unit) * np.exp(-wall_energy / t), 0.0)
+
+    def depth_at(self, tau):
+        return float(np.interp(tau, self.tau, self.psi, right=0.0))
+
+    def parts(self, tau, w):
+        """Components at signed speed w (positive away from the wall)."""
+        psi = self.depth_at(tau)
+        energy = psi + w * w
+        inward = np.where(w < 0, self.wind(np.sqrt(energy)), 0.0)
+        target_out = self.wind(-np.sqrt(energy))
+        out = w >= 0
+        turn = np.interp(energy, self.psi[::-1], self.tau[::-1])
+        reflected = out & (energy < self.depth)
+        emitted = out & (energy >= self.depth)
+        keep_reflected = np.exp(-(tau - turn))
+        keep_emitted = math.exp(-tau)
+        green = np.where(reflected, self.wind(np.sqrt(energy)) * keep_reflected, 0.0)
+        orange = np.where(emitted, self.photo(energy + self.wall) * keep_emitted, 0.0)
+        yellow = np.where(reflected, target_out * (1 - keep_reflected), 0.0)
+        yellow = yellow + np.where(emitted, target_out * (1 - keep_emitted), 0.0)
+        target = np.where(out, target_out, self.wind(np.sqrt(energy)))
+        return {"psi": psi, "blue": inward, "green": green, "yellow": yellow, "orange": orange, "target": target}
+
+
+def check_neutrality(model, data):
+    """The reconstructed outer distribution must carry the ion density of the solver."""
+    reservoir = reservoir_of(data["inputs"])
+    worst = 0.0
+    for tau in (0.0, 0.3, 1.0, 3.0, 8.0):
+        psi = model.depth_at(tau)
+        cut = math.sqrt(model.depth - psi)
+        w = np.r_[-np.geomspace(40, 1e-9, 4000), np.linspace(0, cut, 3000, endpoint=False),
+                  cut + np.geomspace(1e-9, 40, 4000)]
+        parts = model.parts(tau, w)
+        total = np.trapezoid(parts["blue"] + parts["green"] + parts["yellow"] + parts["orange"], w)
+        ions = reservoir.ion_density(-psi)
+        worst = max(worst, abs(total / ions - 1))
+    return worst
+
+
+def draw(data, output):
+    available = {font.name for font in font_manager.fontManager.ttflist}
+    japanese = [name for name in JAPANESE_FONTS if name in available]
+    if not japanese:
+        raise RuntimeError(f"install one of the Japanese fonts {JAPANESE_FONTS}")
+    plt.rcParams["font.family"] = japanese[:1] + ["DejaVu Sans"]
+    plt.rcParams["axes.unicode_minus"] = True
+    model = Replacement(data)
+    values = data["inputs"]
+    scale = model.unit / 1e6  # sqrt(eV) -> 10^3 km/s
+    per = 1e6 / model.unit / values["density_m3"]  # per sqrt(eV) -> n_i per 10^3 km/s
+
+    fig = plt.figure(figsize=(14.4, 7.0))
+    fig.text(0.065, 0.955, "外へ向かう電子だけが、進んだ道のりに応じて太陽風の分布へ入れ替わる",
+             size=17, color=INK)
+    fig.text(0.065, 0.912, (
+        f"固定入射モデル A、太陽高度 {values['sun_elevation_deg']:.0f}°、"
+        f"電子ドリフト {values['electron_drift_mps'] / 1e3:.0f} km/s"
+        f"（{values['density_m3'] / 1e6:.1f} cm⁻³、Tₑ {values['electron_temperature_ev']:.0f} eV、"
+        f"光電子 {values['emission_temperature_ev']:.1f} eV）。"
+        f"壁 {data['wall_potential_v']:.2f} V、谷 {data['minimum_potential_v']:.2f} V、"
+        f"準中性域の端 {data['edge_potential_v']:.2f} V"
+    ).replace("-", "−"), size=10.5, color=MUTED)
+
+    top = fig.add_axes((0.065, 0.62, 0.92, 0.22))
+    tau = np.r_[model.tau, max(SAMPLE_TAU) + 2.5]
+    phi = np.r_[-model.psi, 0.0]
+    top.axhline(0, color=GRID, lw=1)
+    top.plot(tau, phi, color=INK, lw=2)
+    for mark, t in zip(MARKS, SAMPLE_TAU):
+        p = -model.depth_at(t)
+        top.plot(t, p, "o", ms=9, mfc="white", mec=INK, mew=2, zorder=3)
+        top.annotate(mark, (t, p), xytext=(-7 if t < 1 else 0, 11), textcoords="offset points",
+                     ha="center", va="bottom", size=13, color=INK)
+    top.text(0.4, data["edge_potential_v"] - 0.3, "準中性域の端（シース側）", size=10, color=MUTED, va="top")
+    top.text(max(SAMPLE_TAU) + 2, -0.6, "遠方の太陽風 0 V", size=10, color=MUTED, ha="right", va="top")
+    top.set(xlim=(-0.8, max(SAMPLE_TAU) + 2.5), ylim=(data["edge_potential_v"] - 1.6, 2.2))
+    top.set_title("外側の領域の電位", loc="left", size=12, color=INK, pad=6)
+    top.set_ylabel("電位 [V]", color=MUTED)
+    top.set_xlabel("準中性域の端から測った道のり τ（置き換えの長さを 1 とする）", color=MUTED)
+    style(top)
+
+    width, gap, left = 0.168, 0.0215, 0.065
+    peak = 0.0
+    panels = []
+    for k, t in enumerate(SAMPLE_TAU):
+        axis = fig.add_axes((left + k * (width + gap), 0.17, width, 0.30))
+        psi = model.depth_at(t)
+        cut = math.sqrt(model.depth - psi)
+        w = np.unique(np.r_[np.linspace(-5.2 / scale, 0, 500), np.linspace(0, cut, 300),
+                            cut + np.geomspace(1e-6, 5.2 / scale, 500)])
+        parts = model.parts(t, w)
+        v = w * scale
+        stack = [("yellow", YELLOW), ("green", GREEN), ("orange", ORANGE)]
+        axis.fill_between(v, 0, parts["blue"] * per, color=BLUE, lw=0)
+        base = np.zeros_like(w)
+        for key, color in stack:
+            upper = base + parts[key] * per
+            axis.fill_between(v, base, upper, where=w >= 0, color=color, lw=0, interpolate=True)
+            base = upper
+        axis.plot(v, parts["target"] * per, color=INK, lw=1.3, ls=(0, (4, 2.5)))
+        axis.axvline(0, color="#B9C2CA", lw=1)
+        axis.text(-4.9, 0.775, "← 表面へ", size=9.5, color=MUTED, va="top")
+        axis.text(4.9, 0.775, "遠方へ →", size=9.5, color=MUTED, va="top", ha="right")
+        axis.text(4.9, 0.66, f"光電子の\n残り {100 * math.exp(-t):.0f}%", size=10.5, color=INK, va="top",
+                  ha="right", linespacing=1.6)
+        axis.set_title(f"{MARKS[k]}  τ = {t:g}   電位 {potential_label(-psi)} V".replace("-", "−"), loc="left", size=11.5,
+                       color=INK, pad=6)
+        axis.set(xlim=(-5.2, 5.2), ylim=(0, 0.82), xticks=(-5, 0, 5))
+        if k:
+            axis.set_yticklabels([])
+        else:
+            axis.set_ylabel("速度分布 f [nᵢ/(10³ km/s)]", color=MUTED)
+        style(axis)
+        peak = max(peak, float(np.max(base + parts["blue"])) * per)
+        panels.append(axis)
+    fig.text(0.53, 0.095, "法線方向の速度 $v_z$ [10³ km/s]", ha="center", color=MUTED, size=11)
+    # Legend columns fill top to bottom.
+    handles = [
+        Patch(color=BLUE, label="入ってくる太陽風電子（変わらない）"),
+        Patch(color=YELLOW, label="置き換わって入った太陽風電子"),
+        Patch(color=GREEN, label="坂で跳ね返った太陽風電子（残り）"),
+        Patch(color=ORANGE, label="光電子（残り）"),
+        Line2D([], [], color=INK, lw=1.3, ls=(0, (4, 2.5)), label="置き換え先（遠方の太陽風をこの電位へ運んだ分布）"),
+    ]
+    fig.legend(handles=handles, loc="lower center", ncols=3, frameon=False, bbox_to_anchor=(0.53, -0.005),
+               fontsize=10.5, handlelength=1.8, columnspacing=2.2)
+    if peak > 0.82:
+        raise ValueError(f"distribution peak {peak:.3f} exceeds the fixed axis")
+    fig.savefig(output / "presheath_replacement.png", dpi=150, facecolor="white")
+    plt.close(fig)
+
+
+def potential_label(value):
+    return f"{0.0 if abs(value) < 0.005 else value:.2f}".replace("-", "−")
+
+
+def style(axis):
+    axis.spines[["top", "right"]].set_visible(False)
+    axis.spines[["left", "bottom"]].set_color("#B9C2CA")
+    axis.tick_params(colors=MUTED, labelsize=10)
+    axis.grid(axis="y", color="#EEF1F4", lw=0.8)
+    axis.set_axisbelow(True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--output", type=Path, default=ROOT / "docs/figures")
+    parser.add_argument("--data", type=Path, default=ROOT / "docs/figures/data/presheath_replacement.json")
+    parser.add_argument("--reuse", action="store_true", help="draw from the stored JSON without solving")
+    parser.add_argument("--far-tau", type=float, default=32.0)
+    args = parser.parse_args()
+    if args.reuse:
+        data = json.loads(args.data.read_text(encoding="utf-8"))
+    else:
+        data = solve(inputs(), args.far_tau)
+        args.data.parent.mkdir(parents=True, exist_ok=True)
+        args.data.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    error = check_neutrality(Replacement(data), data)
+    print(f"outer neutrality of the reconstructed distribution: max relative error {error:.2e}")
+    args.output.mkdir(parents=True, exist_ok=True)
+    draw(data, args.output)
+
+
+if __name__ == "__main__":
+    main()

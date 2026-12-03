@@ -67,6 +67,8 @@ Zhao モデルは次の 3 つの粒子集団から構成されます。
 
 ---
 
+<a id="背景電子"></a>
+
 ### 2.2 背景電子
 
 温度を eV、上流電位を 0 V とし、電子熱速度 $`v_{\mathrm{th}} = \sqrt{2eT_e/m_e}`$、無次元ドリフト $`u = v_d / v_{\mathrm{th}}`$、無次元電位 $`\psi = \phi / T_e`$ を用います。
@@ -170,6 +172,8 @@ n_{\mathrm{free}}(\phi) = \frac{2 g}{v_*}\left[\sqrt{k_b - q} - \sqrt{\max(k_a, 
 - $`E_H = 0`$ は平坦プロファイル（$`\phi \equiv 0`$）だけを意味しません。非平坦な Type B / C の根でも $`E_H = 0`$ を取り得ます。
 - 正の規格化密度 $`N_e > 0`$ を持つ平坦状態は、$`E_H`$ 指定探索の候補の一つに含まれます。
 - Type A の極小が境界へ近づく極限（$`\phi_m \to \phi_H < 0`$）は、Type C の $`E_H = 0`$ 端点として表現されます。
+
+<div class="sm-widget" data-widget="zhao-populations"></div>
 
 ---
 
@@ -314,6 +318,77 @@ R = \frac{g_{\mathrm{em}}(v_z = 0)}{g_{\mathrm{bg}}(v_z = 0)}
    - $`R > 1`$：谷が壁と準中性域の間（無衝突シース内）に現れる **Type A** 側
    - $`R < 1`$：壁〜準中性域が単調になり、谷は外側へ出る **Type B** 側
 
+#### 位相空間密度比の一般形と流束で書いた形
+
+谷底で法線速度 0 になる電子は、谷底を通る各集団のうち最も遅い電子です。位相空間密度は軌道に沿って保存されるため、分子は壁で障壁 $`B`$ をちょうど越える放出電子、分母は遠方で深さ $`d`$ をちょうど越える背景電子の位相空間密度に等しくなります：
+
+```math
+g_{\mathrm{em}}(0) = \frac{m_e}{e}\,g(B), \qquad g_{\mathrm{bg}}(0) = \frac{m_e}{e}\,h(d)
+```
+
+ここで $`g(K)`$ は [2.4 節](#放出電子) の外向き微分数流束、$`h(E)`$ は遠方で境界向きに進む背景電子の法線エネルギーあたりの微分数流束です（どちらも [m⁻² s⁻¹ eV⁻¹]。遠方の背景電子の法線速度分布 $`f_\infty`$ とは $`h(E) = (e/m_e)\,f_\infty(\sqrt{2eE/m_e})`$ の関係）。
+
+しきい値より上の流束をしきい値での微分数流束で割った量を、それぞれの集団の**実効温度** [eV] とします：
+
+```math
+T_{\mathrm{em,eff}} = \frac{\Gamma_{\mathrm{esc}}(d)}{g(B)}, \qquad T_{\mathrm{bg,eff}} = \frac{\Gamma_{e,\mathrm{in}}(d)}{h(d)}
+```
+
+すると分布の形によらず、$`R`$ は零電流で決まる流束比と実効温度の比の積で書けます：
+
+```math
+R = \frac{\Gamma_{\mathrm{esc}}}{\Gamma_{e,\mathrm{in}}}\cdot\frac{T_{\mathrm{bg,eff}}}{T_{\mathrm{em,eff}}}
+  = \left(1 - \frac{\Gamma_i}{\Gamma_{e,\mathrm{in}}(d)}\right)\frac{T_{\mathrm{bg,eff}}}{T_{\mathrm{em,eff}}}
+```
+
+- 第 1 因子は、谷を越えて壁へ届く背景電子流束のうち、放出電子の脱出で打ち消す割合です。第 2 因子は、しきい値付近で分布がどれだけ急に減るかの比です。
+- `classify_branch` は $`T_{\mathrm{em,eff}}`$ を `effective_emission_temperature_ev` として返します。放出が半 Maxwell 源なら $`T_{\mathrm{em,eff}} = T_{\mathrm{em}}`$ です。
+- 放出が半 Maxwell 源なら、谷底を通る放出電子の分布は $`\Gamma_{\mathrm{esc}}`$ と $`T_{\mathrm{em}}`$ だけで決まります。このため放出の総流束 $`\Gamma_{\mathrm{out}}`$ は障壁 $`B = T_{\mathrm{em}} \ln(\Gamma_{\mathrm{out}}/\Gamma_{\mathrm{esc}})`$ だけを変え、$`\Gamma_{\mathrm{out}} \ge \Gamma_{\mathrm{esc}}(d)`$ である限り、背景電子の分布によらず $`d`$ と $`R`$ には入りません。
+- $`\kappa`$ 分布の背景電子や bin 源では、この一般形で評価します。
+
+以下では背景電子を単一の Maxwell 分布（温度 $`T_e`$、遠方の全密度 $`n_{e\infty}`$、壁向きを正とするドリフト $`v_d`$）、放出を半 Maxwell 源（温度 $`T_{\mathrm{em}}`$）とし、$`v_{\mathrm{th}} = \sqrt{2eT_e/m_e}`$、$`u = v_d/v_{\mathrm{th}}`$、$`b = \sqrt{d/T_e}`$ とおきます。
+
+#### ドリフトのない Maxwell 分布の場合
+
+$`u = 0`$ では $`T_{\mathrm{bg,eff}} = T_e`$、$`\Gamma_{e,\mathrm{in}}(d) = n_{e\infty}\sqrt{eT_e/(2\pi m_e)}\,e^{-d/T_e}`$ なので、
+
+```math
+R = \frac{T_e}{T_{\mathrm{em}}}\left(1 - \frac{\Gamma_i}{\Gamma_{e,\mathrm{in}}(d)}\right)
+```
+
+です。このとき谷底を通る二つの集団は、どちらも法線速度 0 で最大となる片側の Maxwell 分布です（背景電子は壁向き、放出電子は遠方向き）。片側 Maxwell 分布の速度 0 での位相空間密度は密度 $`n`$ と温度 $`T`$ から $`n\sqrt{2m_e/(\pi e T)}`$ と決まるので、同じ $`R`$ を谷底の密度で書くこともできます：
+
+```math
+R = \frac{n_{\mathrm{em},m}}{n_{\mathrm{bg},m}}\left(\frac{T_e}{T_{\mathrm{em}}}\right)^{1/2},
+\qquad
+n_{\mathrm{bg},m} = \frac{n_{e\infty}}{2}\,e^{-d/T_e},
+\qquad
+n_{\mathrm{em},m} = \Gamma_{\mathrm{esc}}(d)\sqrt{\frac{\pi m_e}{2 e T_{\mathrm{em}}}}
+```
+
+$`n_{\mathrm{bg},m}`$、$`n_{\mathrm{em},m}`$ は谷底を通る背景電子と放出電子の密度で、手順 2 の中性条件 $`n_{\mathrm{bg},m} + n_{\mathrm{em},m} = n_i(-d)`$ を満たします。位相空間密度は速度 0 近くの密度を速度の広がりで割った量なので、谷底での二つの密度が同程度なら温度の低い集団の方が大きくなります。背景電子が放出電子より熱いほど $`R`$ は大きく、Type A 側になりやすくなります。
+
+#### ドリフトのある Maxwell 分布の場合
+
+$`\Gamma_{e,\mathrm{in}}(d)`$ は [2.2 節](#背景電子) の式で $`N_e`$ を $`n_{e\infty}`$ に置き換えたもので、背景電子の実効温度は
+
+```math
+T_{\mathrm{bg,eff}} = T_e\left[1 + \sqrt{\pi}\,u\,e^{(b-u)^2}\,\mathrm{erfc}(b-u)\right]
+```
+
+です。したがって
+
+```math
+R = \frac{T_e}{T_{\mathrm{em}}}\left[1 + \sqrt{\pi}\,u\,e^{(b-u)^2}\,\mathrm{erfc}(b-u) - \frac{2\sqrt{\pi}\,\Gamma_i}{n_{e\infty} v_{\mathrm{th}}}\,e^{(b-u)^2}\right]
+```
+
+となり、$`u = 0`$ でドリフトのない場合の式に戻ります。
+
+- 壁向きのドリフト（$`u > 0`$）では、流束に比べてしきい値ちょうどの遅い電子が少なくなるため $`T_{\mathrm{bg,eff}} > T_e`$ となり、$`R`$ が大きく Type A 側に寄ります。たとえば $`n_{e\infty} = 5`$ cm⁻³、$`T_e = 10`$ eV、イオン法線速度 100〜200 km/s の中性谷底では、$`v_d = 400`$ km/s で $`T_{\mathrm{bg,eff}} \approx 12`$ eV、1000 km/s で 14.5〜15 eV です。
+- 谷底の背景電子は片側 Maxwell 分布にならず、通過密度 $`\int_0^\infty f_\infty\!\left(\sqrt{v^2 + 2ed/m_e}\right) dv`$ は初等関数で書けません。このため密度で書いた形はなく、谷の深さ $`d`$ は中性条件を数値で解いて求めます。ドリフトの有無によらず、$`R`$ が閉じた式になるのは $`d`$ を与えたときです。
+
+<div class="sm-widget" data-widget="branch-ratio"></div>
+
 さらに有限の電位オフセット $`\Delta\phi > 0`$ に対して、谷底より $`\Delta\phi`$ だけ高い両側の点で折り返す電子分布から $`E_{\mathrm{wall}}^2 - E_{\mathrm{up}}^2`$ を直接積分評価する関数 `turning_field_difference` も提供しています。
 
 <a id="fixed-binned-emission"></a>
@@ -346,6 +421,12 @@ R = \frac{g_{\mathrm{em}}(v_z = 0)}{g_{\mathrm{bg}}(v_z = 0)}
 - 外側領域の座標は、準中性域の接合点から測った光学距離 $`\tau = \int dz / \ell(z)`$ です（$`\ell(z)`$ はシース厚さに比べ十分長い電子置換長）。
 - 軌道に沿った光学距離差 $`\Delta\tau`$ に対し、電子分布と置換先分布の差は $`\exp(-\Delta\tau)`$ で緩和します。
 - 外側で反射して壁側へ戻る電子は往復の両方で置換されます。置換先には遠方の同方向の電子分布をエネルギー保存で運んだもの（遠方に存在しない負の法線エネルギーには遠方の速度 0 の値）を使います。外側の谷（深さ $`d`$）の手前で反射する軌道（エネルギー $`0 \le \varepsilon \le d`$）では、置換先に残る内外分布差に一次混合因子 $`\varepsilon / d`$ を掛けます。
+
+![固定入射モデル A の外側領域で、準中性域の端からの道のり τ ごとに法線速度分布を描いた図。表面へ向かう太陽風電子は変わらず、遠方へ向かう跳ね返った太陽風電子と光電子だけが τ とともに遠方の太陽風の分布へ置き換わる。](figures/presheath_replacement.png)
+
+> 太陽高度 60°・電子ドリフト 1000 km/s の `A` 解です（条件と再生成は [図と計算例](examples.md#模式図)）。上段は外側領域の電位、下段は ①〜⑤ の位置での法線速度分布です。表面へ向かう電子（$`v_z < 0`$）は遠方から入ってくる分布のままです。遠方へ向かう電子のうち、坂で跳ね返った太陽風電子は折り返した位置から（シース内で折り返したものは準中性域の端から）、光電子は準中性域の端から測った道のり $`\Delta\tau`$ に応じて $`e^{-\Delta\tau}`$ で減り、その分が置換先（破線）の分布で埋まります。$`\tau = 30`$ では遠方の太陽風の分布に一致します。
+
+<div class="sm-widget" data-widget="outer-replacement"></div>
 
 | 枝（`branch`） | 電位プロファイルの形 |
 | :---: | --- |

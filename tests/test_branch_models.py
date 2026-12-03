@@ -5,6 +5,7 @@ import unittest
 import numpy as np
 from scipy.integrate import quad
 from scipy.optimize import brentq
+from scipy.special import erfcx
 
 from sheath_model import (
     BinnedEmission,
@@ -19,7 +20,7 @@ from sheath_model import (
     solve_presheath,
     turning_field_difference,
 )
-from sheath_model._constants import EPS0, QE
+from sheath_model._constants import EPS0, ME, QE
 
 
 def wind(temperature):
@@ -51,6 +52,27 @@ class BranchModelsTest(unittest.TestCase):
         # The local boundary cancels the emission amplitude for a Maxwellian.
         reduced = classify_branch(reservoir, MaxwellianEmission(4.5e-6/QE, 2.2))
         self.assertAlmostEqual(reduced.ratio, marginal.ratio, places=12)
+
+    def test_maxwellian_ratio_closed_forms(self):
+        # docs/model.md 3.1: R = (T_e/T_em)[1 + sqrt(pi) u erfcx(b - u) - 2 sqrt(pi) Gamma_i e^{(b-u)^2}/(n v_th)],
+        # and without drift R = (n_em,m/n_bg,m)(T_e/T_em)^{1/2} with the densities crossing the valley.
+        for te, drift, ion_speed, tem, outcome in ((10.0, 0.0, 100e3, 2.2, "A"), (10.0, 400e3, 200e3, 1.0, "A"),
+                                                   (20.0, -200e3, 100e3, 5.0, "A"), (5.0, 500e3, 30e3, 8.0, "B")):
+            with self.subTest(te=te, drift=drift):
+                reservoir = FixedReservoir((MaxwellianElectrons(5e6, te, drift),), 5e6, ion_speed)
+                criterion = classify_branch(reservoir, MaxwellianEmission(4.5e-6/QE, tem))
+                self.assertEqual(criterion.outcome, outcome)
+                thermal = np.sqrt(2*QE*te/ME)
+                u = drift/thermal
+                b = np.sqrt(criterion.neutral_depth_v/te)
+                closed = te/tem*(1 + np.sqrt(np.pi)*u*erfcx(b - u)
+                                 - 2*np.sqrt(np.pi)*reservoir.ion_flux_m2_s/(5e6*thermal)*np.exp((b - u)**2))
+                self.assertAlmostEqual(criterion.ratio/closed, 1.0, places=10)
+                if drift == 0:
+                    escape = reservoir.inward_flux(criterion.neutral_depth_v) - reservoir.ion_flux_m2_s
+                    emitted = escape*np.sqrt(np.pi*ME/(2*QE*tem))
+                    wind_density = 2.5e6*np.exp(-criterion.neutral_depth_v/te)
+                    self.assertAlmostEqual(criterion.ratio/(emitted/wind_density*np.sqrt(te/tem)), 1.0, places=10)
 
     def test_non_maxwellian_inputs_and_field_identity(self):
         population = KappaElectrons(20e6, 8.0, 3.0)

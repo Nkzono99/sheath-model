@@ -39,3 +39,5 @@
 - 文書中のコード例は、実行例（`example/`）として置くか、ビルドして動作を確かめたものにする。
 - 作業メモをそのまま転記しない。候補論文一覧、未採用案、実装の進捗、試行錯誤、作業ログは公開文書へ含めない。
 - 公開前に、入力・出力・単位・既定値・制約・利用例が採用した実装と一致し、参照リンクが有効であることを確認する。
+- GitHub Pages のサイトは `README.md`（ホーム）と `docs/` から `mkdocs.yml` で作る。Markdown は GitHub での表示を正とし、数式・GitHub の注記・`docs/` 外へのリンクは `tools/mkdocs_hooks.py` がサイト用に変換する。文書を変えたら `python -m mkdocs build --strict` が通ることを確かめる（`main` への push で `.github/workflows/docs.yml` が `gh-pages` へ公開する）。
+- 対話図は `docs/javascripts/sheath-widgets.js` が `<div class="sm-widget" data-widget="...">` に描く（GitHub では表示されない）。図の物理を変えたら、Python 実装の値と照合してから公開する。
