@@ -70,6 +70,7 @@ nav:
   - ホーム: index.md
   - 導入と最初の計算: getting-started.md
   - 物理モデル: model.md
+  - 仮定と解釈: interpretation.md
   - 共通の規約: conventions.md
   - 粒子シミュレータとの結合: coupling.md
   - 数値解法と検証: numerics.md

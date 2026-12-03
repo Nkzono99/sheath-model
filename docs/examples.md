@@ -16,11 +16,21 @@
 | [外側領域での電子の置き換え](figures/presheath_replacement.png) | 固定入射モデル `A` の外側領域で、道のり $`\tau`$ ごとの法線速度分布と置換先の分布 → [有限箱と外側領域](model.md#有限箱と外側領域) |
 | [計算領域と外部シースの結合](figures/matching_plane_coupling.png) | matching plane を境にした領域分担と観測窓ごとの弱連成ループ → [シミュレータとの結合](coupling.md#構成) |
 | [接合面の候補選択](figures/matching_selection_schematic.png) | 電場・電流残差による目標決定と、緩和・上限付きでの同 Type 候補選択 → [電場と電流を合わせる候補選択](coupling.md#combined-matching) |
+| [二つのモデルの未知数](figures/interpretation_model_families.png) | Type A の電位で、背景電子の規格化と準中性域の電位のどちらを解くかを比較 → [仮定と解釈 第 3 節](interpretation.md#式と未知数) |
+| [谷底の R と分岐](figures/interpretation_branch_ratio.png) | 仮の中性谷底で比べる分布値と、準中性域ができる側 → [仮定と解釈 第 6 節](interpretation.md#分岐の量) |
+| [有限箱の三つの電位プロファイル](figures/interpretation_finite_column.png) | 壁のシース、平らな準中性域、上端付近の非中性層と谷の位置 → [仮定と解釈 第 7 節](interpretation.md#上の閉じ方) |
+| [月の昼側につながった磁束管](figures/interpretation_lunar_connection.png) | 表面由来の電子がいる領域と、電位差を担う層の候補 → [仮定と解釈 第 9 節](interpretation.md#現実との対応) |
 
 粒子集団と領域結合の 2 枚は本文の仕様と照合した概念図です。固定入射モデルと候補選択の 2 枚は、Matplotlib を導入した環境で次を実行すると再生成できます（[examples/plot_schematics.py](../examples/plot_schematics.py)）。
 
 ```bash
 python examples/plot_schematics.py
+```
+
+「仮定と解釈」の四つの模式図は、Matplotlib と日本語フォント（BIZ UDPGothic、Noto Sans JP、Yu Gothic などのいずれか）を使い、次のコマンドで再生成できます（[examples/plot_interpretation.py](../examples/plot_interpretation.py)）。
+
+```bash
+python examples/plot_interpretation.py
 ```
 
 外側領域での電子の置き換えの図は模式図ではなく、`solve_presheath` で解いた `A` 解（太陽高度 60°、$`n = 8.7`$ cm⁻³、$`T_e = 12`$ eV、電子ドリフト 1000 km/s、温かいイオン $`T_i = 12`$ eV・圧力係数 3、光電子 $`n_{\mathrm{pe,ref}}\sin\alpha = 64 \sin 60^\circ`$ cm⁻³・2.2 eV）から描いています。次を実行すると解き直して図と外側領域の電位データ（[presheath_replacement.json](figures/data/presheath_replacement.json)）を書き出します。`--reuse` を付けると保存済みの JSON から図だけを描き直します。図の文字には日本語フォント（BIZ UDPGothic、Noto Sans JP、Yu Gothic などのいずれか）が必要です。
@@ -218,5 +228,6 @@ python examples/branch_explorer_data.py --workers 8
 | [solution_atlas.py](../examples/solution_atlas.py) | `EquilibriumAtlas` の構築・保存・読込と候補探索 | [解マップ](python-api.md#解マップ) |
 | [plot_readme_figures.py](../examples/plot_readme_figures.py) | 保存済み CSV からプロファイル図と Type マップを描画 | [図を再生成する](#図を再生成する) |
 | [plot_schematics.py](../examples/plot_schematics.py) | 固定入射モデルと候補選択の模式図（PNG）を生成 | [模式図の一覧](#模式図) |
+| [plot_interpretation.py](../examples/plot_interpretation.py) | 「仮定と解釈」の模式図（PNG）を生成 | [模式図の一覧](#模式図) |
 | [plot_replacement.py](../examples/plot_replacement.py) | `solve_presheath` の `A` を解き、外側領域での電子の置き換えの図（PNG）と電位データ（JSON）を生成 | [模式図の一覧](#模式図) |
 | [branch_explorer_data.py](../examples/branch_explorer_data.py) | 固定入射モデルと Zhao モデルを放出電流と電子温度の格子で解き、型の対話図のデータ（JSON）を生成 | [放出電流と電子温度で型を見る](#type-explorer) |

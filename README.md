@@ -76,6 +76,7 @@ sheath-model = { git = "https://github.com/Nkzono99/sheath-model.git", tag = "v0
 | 環境構築、最初の計算、プロジェクトへの組み込み方 | [導入と最初の計算](docs/getting-started.md) |
 | 単位、座標・符号の規約、エラー処理、解の保証範囲 | [共通の規約](docs/conventions.md) |
 | 物理仮定、基礎方程式、Type A/B/C、固定入射モデル、適用範囲 | [物理モデル](docs/model.md) |
+| 仮定が結果に効く箇所、Zhao モデルと固定入射モデルの関係、上空の閉じ方への依存、現実の環境への読み方 | [仮定と解釈](docs/interpretation.md) |
 | Fortran の全型・手続き・オプション（固定入射モデルを含む）の詳細仕様 | [Fortran API リファレンス](docs/fortran-api.md) |
 | Python の全クラス・関数・固定入射モデル・CLI の詳細仕様 | [Python API リファレンス](docs/python-api.md) |
 | 粒子シミュレータ（matching plane）との結合手順と責務（Zhao モデル・固定入射モデル） | [粒子シミュレータとの結合](docs/coupling.md) |
