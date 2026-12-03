@@ -1,0 +1,35 @@
+name: Lean proofs
+
+on:
+  push:
+    paths: ['lean/**', '.github/workflows/lean.yml']
+  pull_request:
+    paths: ['lean/**', '.github/workflows/lean.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  proofs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
+        with:
+          lake-package-directory: lean
+          auto-config: false
+          use-mathlib-cache: false
+          use-github-cache: false
+      - name: Check proofs
+        working-directory: lean
+        run: |
+          lake exe cache get Mathlib.Analysis.SpecialFunctions.ImproperIntegrals \
+            Mathlib.Analysis.SpecialFunctions.Gaussian.GaussianIntegral
+          lake build
+      - name: Check README examples
+        working-directory: lean
+        run: |
+          awk '/^```lean[[:space:]]*$/ { lean=1; next } /^```[[:space:]]*$/ { lean=0 } lean' \
+            README.md > .lake/readme.lean
+          lake env lean -DwarningAsError=true .lake/readme.lean
