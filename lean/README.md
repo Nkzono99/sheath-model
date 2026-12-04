@@ -1,8 +1,8 @@
 # シースモデルの Lean 検証
 
-[物理モデル §2.4・§3.1](../docs/model.md) の半 Maxwell 放出と、固定入射モデルにおける谷底の局所判定を実数上で検証します。壁から放出されて谷を越える電子の流束を求め、谷底で放出電子と背景電子の数密度や速度ゼロでの位相空間密度を比べます。
+[物理モデル](../docs/model.md) の放出流束、谷底を通る粒子、固定入射モデルの型選択を実数上で検証します。壁から放出された電子が谷を越える条件から、遠方の準中性領域までつながる枝の条件へと進みます。
 
-各節の図は、規格化した軸や例の値で定理の関係を示した模式図です。モデルの定理は、衝突のない軌道に沿うエネルギーと位相空間密度の保存を前提とします。分岐に関する結論は、指定した候補谷底での局所量に限ります。[数値実装で使う式変形](#数値実装で使う式変形)では、理論式から Fortran と Python が評価する式を導きます。
+各節の図は、規格化した軸や例の値で定理の関係を示した模式図です。[固定入射モデルの型の排他性](#固定入射モデルの型の排他性)では一つの谷での局所判定を、[外側領域まで接続した4枝の選択](#外側領域まで接続した4枝の選択)では全ての候補深さと経路に効く排他条件と、どの枝も零電流になれない反例を扱います。[数値実装で使う式変形](#数値実装で使う式変形)では、理論式から Fortran と Python が評価する式を導きます。
 
 ## 検証の実行
 
@@ -14,7 +14,7 @@ lake exe cache get Mathlib.Analysis.SpecialFunctions.ImproperIntegrals Mathlib.A
 lake build
 ```
 
-各節の Lean コード例は、下の共通設定を使います。モデルの証明は [Maxwellian.lean](SheathModel/Maxwellian.lean) と [NeutralValley.lean](SheathModel/NeutralValley.lean)、数値式の証明は [NumericalFormulas.lean](SheathModel/NumericalFormulas.lean) にあります。
+各節の Lean コード例は、下の共通設定を使います。放出と谷底分布は [Maxwellian.lean](SheathModel/Maxwellian.lean) と [NeutralValley.lean](SheathModel/NeutralValley.lean)、局所判定と電流収支は [BranchExclusion.lean](SheathModel/BranchExclusion.lean)、4枝の接続条件と排他性は [Presheath.lean](SheathModel/Presheath.lean) と [PresheathMaxwell.lean](SheathModel/PresheathMaxwell.lean)、数値式は [NumericalFormulas.lean](SheathModel/NumericalFormulas.lean) にあります。
 
 <details>
 <summary>Lean の共通設定</summary>
@@ -22,6 +22,8 @@ lake build
 ```lean
 import SheathModel.NeutralValley
 import SheathModel.NumericalFormulas
+import SheathModel.BranchExclusion
+import SheathModel.PresheathMaxwell
 
 open SheathModel MeasureTheory Set
 ```
@@ -372,6 +374,275 @@ example (bg : ℝ → ℝ) (ni vStar T out₁ out₂ B₁ B₂ requiredFlux : �
 <summary>数学的な導出</summary>
 
 二つの放出源の谷底分布を、同じ $\Gamma_{\mathrm{req}}$ と $T_{\mathrm{em}}$ をもつ片側 Maxwell 分布に置き換えます。分布全体が一致するので、積分した通過密度も速度ゼロの評価値も一致します。総放出流束は障壁の式と、各候補深さで必要な流束を供給できるかの判定に現れます。
+
+</details>
+
+## 固定入射モデルの型の排他性
+
+遠方の入射分布・イオン流束・壁の放出源を固定し、壁で零電流を課します。準中性の外側領域を持つモデルには、シース内に谷がある `A`、外側領域に谷がある `B_out`、正の壁から遠方へ単調に電位が下がる `B_nw`、負の壁が最低電位となる `C` があります。[物理モデル §3](../docs/model.md#fixed-reservoir)
+
+| 比べる対象 | Lean で示すこと |
+| --- | --- |
+| 一つの候補谷底での `A` 側・`B` 側 | $R$ が除外帯の外なら、十分小さい同一電位差で壁側と遠方側の電場の強弱が一意に決まる |
+| 同じ谷の有限区間 | 単一の無ドリフト Maxwell 背景と半 Maxwell 放出では、両端で多い集団が同じなら、区間の途中でも電場の強弱が保たれる |
+| 同じ入力での `C` と `B_nw` | `C` が零電流なら、どの `B_nw` 候補でも壁の電流残差が正になり、同時に解になることはない |
+
+これらの局所判定や2枝の比較から、全入力での4枝の選択は決まりません。外側領域の接続条件まで課すと、同じ入力で**4枝すべてに解がない**場合があります。証明と成立範囲は[次節](#外側領域まで接続した4枝の選択)にまとめました。壁電位を指定して電流を出力にする問題では、同じ壁電位に複数の枝が共存する場合があります。[壁電位を指定した解](../docs/model.md#fixed-reservoir-at-wall)
+
+### 谷のすぐ上ではどちら側の電場が強いか
+
+谷底から壁側と遠方側へ進み、どちらも谷底より $\Delta$ [V] だけ高い点で比べます。谷をあと少しで越えられずに折り返す電子が多い側ほど、谷底のすぐ上で電場が強くなります。$R>1+\tau$ なら壁側が強い `A` 側、$R<1-\tau$ なら遠方側が強い `B` 側です。
+
+`B` 側とは `classify_branch` が返す局所判定で、境界から連続につながる谷のある枝では `B_out` に対応します。たとえば `A` 側では、この範囲で壁側の電場はゼロになれないため、無電場の接合点を持てるのは谷の遠方側だけです。そこで実際に中性と無電場が同時に成り立つかは、外側領域との接続条件で決まります。[枝の解釈](../docs/interpretation.md#分岐の量)
+
+$d>0$ を遠方からの谷の深さ、$B>0$ を壁からの障壁とし、両側で比べられる範囲に $0<L\le\min(d,B)$ を取ります。電子のエネルギーを eV で表すとき、$t$ は谷を越えるのに足りない法線エネルギーです。$p(t)$ は壁でのエネルギー $B-t$ に対応する放出電子の換算位相空間密度、$q(t)$ は遠方でのエネルギー $d-t$ に対応する背景電子の同じ量です。$R=p(0)/q(0)$ とし、$q(0)>0$、$p-q$ が $[0,L]$ で連続と仮定します。
+
+$$
+F(\Delta)=\int_0^\Delta \sqrt{\Delta-t}\,[p(t)-q(t)]\,dt,\qquad
+E_{\rm wall}^2-E_{\rm up}^2=\frac{4e}{\varepsilon_0}F(\Delta).
+$$
+
+許容幅 $\tau\ge0$ に対して $|R-1|>\tau$ なら、ある $0<r\le L$ が存在し、**すべての** $0<\Delta\le r$ で $F(\Delta)$ は $R-1$ と同符号です。図の2点は `classify_branch` の回帰テストと同じ入力で、右図は `turning_field_difference` で評価しました。左図の灰色は $\tau=0.025$ とした場合の除外帯です。[局所判定と電場差の実装](../sheath_model/branch.py)・[計算条件](../tests/test_branch_models.py)
+
+![左は背景電子温度4 eVでRが0.885、5 eVで1.069となる例。右は谷の両側の電場二乗差で、前者は負、後者は正になる。](figures/18-local-branch-exclusion.svg)
+
+<details>
+<summary>Lean コード</summary>
+
+```lean
+example {p q : ℝ → ℝ} {L τ : ℝ} (hL : 0 < L)
+    (hc : ContinuousOn (fun t => p t - q t) (Icc 0 L))
+    (hq : 0 < q 0) (hτ : 0 ≤ τ) (hAway : τ < |p 0 / q 0 - 1|) :
+    (1 + τ < p 0 / q 0 ∧ ∃ r ∈ Ioc 0 L, ∀ Δ ∈ Ioc 0 r, 0 < turningFieldIntegral p q Δ) ∨
+    (p 0 / q 0 < 1 - τ ∧ ∃ r ∈ Ioc 0 L, ∀ Δ ∈ Ioc 0 r, turningFieldIntegral p q Δ < 0) :=
+  local_branch_exclusion hL hc hq hτ hAway
+```
+
+</details>
+
+<details>
+<summary>数学的な導出</summary>
+
+$D(t)=p(t)-q(t)$ と置くと、$D(0)=q(0)(R-1)$ です。帯の外では $D(0)\ne0$ なので、連続性より $|D(t)-D(0)|<|D(0)|$ を満たす谷底からの区間が取れます。その区間内では $D(t)$ の符号が一定です。重み $\sqrt{\Delta-t}$ は $0<t<\Delta$ で正なので積分も同符号になり、正の係数 $4e/\varepsilon_0$ を掛けても符号は保たれます。$\Delta=0$ では両側とも同じ谷底に戻り、電場差がゼロになります。[実装の積分への変数変換](#電場差の積分に使う変数変換)
+
+</details>
+
+### Maxwell 分布なら区間の両端で判定できる
+
+谷底からどこまで同じ側の電場が強いと言えるでしょうか。背景が単一の無ドリフト Maxwell 分布で、放出が半 Maxwell 分布なら、折り返す電子の位相空間密度を $t=0$ と $t=L$ で比べるだけで十分な場合があります。両端とも放出電子の方が多ければ、すべての $0<\Delta\le L$ で壁側の電場が強くなります。両端とも背景電子の方が多ければ遠方側が強くなります。
+
+図は $T_{\rm em}=2.2$ eV、$T_e=7$ eV の候補谷底です。谷の両側を比べられる電位差は最大 $0.708$ V で、電子の不足エネルギーに換算すると $L\simeq0.708$ eV です。比は $2.15$ から $2.68$ へ増え、全区間で壁側の電場が強いと判定できます。
+
+![左は不足エネルギーに対する放出・背景電子の位相空間密度、右はその比。両端で比が1を超え、途中でも1を横切らない。](figures/19-maxwell-branch-interval.svg)
+
+<details>
+<summary>Lean コード</summary>
+
+```lean
+example {p q Tp Tq L : ℝ} (hp : 0 < p) (hStart : q < p)
+    (hEnd : maxwellTurningPhase q Tq L < maxwellTurningPhase p Tp L) :
+    ∀ Δ ∈ Ioc 0 L,
+      0 < turningFieldIntegral (maxwellTurningPhase p Tp) (maxwellTurningPhase q Tq) Δ :=
+  maxwell_field_order_on_interval hp hStart hEnd
+```
+
+</details>
+
+<details>
+<summary>数学的な導出</summary>
+
+温度 $T>0$ の Maxwell 分布では、障壁を越えるのに必要なエネルギーから $t$ だけ下げると、位相空間密度は谷底での値の $e^{t/T}$ 倍になります。そのため比は
+
+$$
+\frac{p(t)}{q(t)}
+=R\exp\!\left[t\left(\frac{1}{T_{\rm em}}-\frac{1}{T_e}\right)\right].
+$$
+
+指数の傾きは一定なので比は単調です。両端で同じ側が厳密に大きければ区間の途中で逆転せず、正の重みで積分した $F(\Delta)$ も同符号です。Lean コードの第1引数の分布には、両端で大きい方を指定します。両端で大小関係が逆なら、この十分条件だけでは有限区間全体の電場差は決まりません。
+
+</details>
+
+### 同じ流束では負の壁の C と谷のない B_nw は両立しない
+
+`C` の負の壁は、遠方から入る遅い電子を押し返します。放出電子はすべて脱出し、この二つの効果を含めて電流が釣り合います。`B_nw` では遠方からの電子がすべて壁に届き、外側領域から戻る電子も加わります。同じ放出源が壁から出せる電子の総数は変わらないため、`C` で釣り合った入力を使うと `B_nw` では電子が壁に余分に届きます。
+
+遠方の全入射流束を $\Gamma_0$、イオン流束を $\Gamma_i$、総放出流束を $S$ とします。深さ $d_C>0$ の `C` が零電流なら、$S<\Gamma_0-\Gamma_i$ です。`B_nw` の零電流には逆向きの $S\ge\Gamma_0-\Gamma_i$ が必要です。図の例では入射とイオンの差は $0.55$ µA/m² 相当で、全放出の $0.30$ µA/m² を使っても補えません。これは同じ入力を使う任意の候補に効く排他条件です。[2枝の電流収支](../sheath_model/presheath.py)
+
+![左の橙色の面積がCの負の壁に届かない背景電子の流束。右では谷がない場合の入射とイオンの差が総放出を上回る。](figures/20-c-excludes-no-well.svg)
+
+<details>
+<summary>Lean コード</summary>
+
+```lean
+example {h : ℝ → ℝ} {d incident ion source back transmitted : ℝ}
+    (hd : 0 < d) (hc : ContinuousOn h (Icc 0 d)) (hFlux : ∀ E ∈ Ioo 0 d, 0 < h E)
+    (hC : incident - (∫ E in 0..d, h E) - ion = source)
+    (hBack : 0 ≤ back) (hTrans : transmitted ≤ source) :
+    source < incident - ion ∧ 0 < incident + back - transmitted - ion :=
+  c_excludes_no_well hd hc hFlux hC hBack hTrans
+```
+
+</details>
+
+<details>
+<summary>数学的な導出</summary>
+
+入射の微分数流束 $h(E)$ が $[0,d_C]$ で連続、内部で正なら、`C` で押し返される流束 $I=\int_0^{d_C}h(E)\,dE$ は正です。`C` の零電流条件 $\Gamma_0-I-\Gamma_i=S$ より、$\Gamma_0-\Gamma_i-S=I>0$ となります。
+
+`B_nw` の電流残差は、素電荷を掛ける前の数流束で $\Gamma_0+\Gamma_{\rm back}-\Gamma_{\rm trans}-\Gamma_i$ です。$\Gamma_{\rm trans}$ は壁から無衝突シースを抜ける放出流束、$\Gamma_{\rm back}$ は外側領域から戻る流束です。前者は $S$ 以下、後者は非負なので、残差は少なくとも $I>0$ です。$d_C=0$ で失われる流束がゼロとなる境界は、この定理の外です。
+
+上端を 0 V に固定した有限箱でも、単調な正の壁の `B` には同じ議論が使えます。$\Gamma_{\rm back}=0$ とし、$\Gamma_{\rm trans}$ を壁から箱の上端まで通過する放出流束とすれば、同じ入力で零電流の `C` と `B` は両立しません。箱の高さに合う電位プロファイルの存在は長さの条件で決まります。[有限箱の実装](../sheath_model/finite_column.py)
+
+</details>
+
+## 外側領域まで接続した4枝の選択
+
+**「遠方が中性で入射電子流束がイオン流束を上回れば、4枝のうちちょうど1枝が零電流の大域解を持つ」という命題には反例があります。** 以下では、個々の谷の深さを仮定して符号を調べるところから進んで、同じ入力に対するすべての深さと外側経路を対象にします。対象は `solve_presheath` の非退化な `A`・`B_out`・`B_nw`・`C` です。[物理モデル §3.3](../docs/model.md#有限箱と外側領域)・[接続条件の実装](../sheath_model/presheath.py)・[外側の折り返し軌道](../sheath_model/_outer_well.py)
+
+`Matches i k x` は、固定入力 `i` に対し、形 `k` を持つ候補 `x` が電流・Poisson 一次積分・外側領域の接続式を満たすという命題です。候補ごとに壁電位 $W$、接合電位 $b$、最低電位 $-d$、光学距離に沿う経路を自由に取ります。`HasBranch i k` はそのような候補の存在、`UniqueBranch i` は候補を持つ**枝の種類**がちょうど一つであることを表します。同じ枝に属するプロファイルの個数は別の問題です。[4枝の定義](SheathModel/Presheath.lean)・[Maxwell 入力での証明](SheathModel/PresheathMaxwell.lean)
+
+| 枝 | 壁での零電流と、外側への接続で課す条件 |
+| --- | --- |
+| `A` | 谷を越える入射・放出流束で零電流。谷から負の接合電位まで Poisson 一次積分が再びゼロになり、中性の外側経路が遠方へ上がる |
+| `C` | 負の壁が最低電位で放出は全て脱出。負の接合点から壁までは実電場、外側は中性のまま遠方へ上がる |
+| `B_out` | 外側で折り返して戻る流束を壁電流に加える。接合点は中性曲線の折り返しで、谷の向こう側にも遠方まで上がる中性経路が必要 |
+| `B_nw` | 遠方からの入射は全て通過。正の接合電位から遠方 0 V へ単調に下がり、外側で戻る電子も壁電流に入る |
+
+<details>
+<summary>経路と接続方程式</summary>
+
+数流束を法線エネルギー $E$ で、密度を換算速度 $v$ で積分します。外側の光学距離 $\tau$ を長さ $\ell$ だけ進んだとき、分布値は $L(p,q,\ell)=e^{-\ell}p+(1-e^{-\ell})q$ に移ります。$p$ は入ってきた分布、$q$ はその向き・エネルギーでの置換先です。外側で折り返す電子には $L$ を往路と復路に1回ずつ適用します。負のエネルギーでの置換先および `B_out` の向きの混合も定義に含めています。
+
+`B_out` では $s\in[0,1]$ に対し、局所電位を $\phi(s)=-d+(d+b)s^2$、光学距離を未知関数 $\tau(s)$ とします。$s=0$ が谷、$s=1$ が接合点で、$\tau(1)=0$、$\tau'(1)=0$、途中の各点で $n_e=n_i$ です。接合点で戻る電子の遠方エネルギーは $-b<E<d$。`B_nw` では同じ式に $d=0$ を入れ、$s\to0^+$ で $\tau\to\infty$ とします。負電位から遠方へ上がる別の経路では $\phi\to0$ を課します。
+
+シース側では無電場点 $a$ からの $\int_a^\phi(n_e-n_i)\,du$ が内点で正、準中性接合点で電場と電荷がゼロになる条件を課します。この形式化は電位を独立変数とする接続方程式です。以下の非存在証明にはその必要条件だけで矛盾が生じます。接続方程式の根から空間座標 $z$ 上のプロファイルを再構成する存在定理や、数値求積の誤差限界は扱っていません。
+
+</details>
+
+### 異なる深さの A と C を電流から比較する
+
+同じ入力で両方の候補を考えます。`C` では放出電子がすべて逃げ、`A` では一部が壁へ戻ります。`A` が零電流になるには、壁へ届く背景電子もその分だけ減る必要があります。したがって反射される放出流束が正なら **$d_A>d_C$** です。この必要条件は入射や放出のスペクトルの形に依りません。
+
+![入射流束と深さの関係。Aで打ち消すべき流束が小さくなると、電流が釣り合う深さはCより大きくなる。](figures/21-depth-order.svg)
+
+<details>
+<summary>Lean コード</summary>
+
+```lean
+open SheathModel.Presheath
+
+example {i : Input} (hi : Admissible i) {a c : Trial}
+    (ha : Matches i .A a) (hc : Matches i .C c)
+    (reflected : 0 < ∫ E in 0..a.wall+a.depth, i.emission E) : c.depth < a.depth :=
+  inner_valley_deeper_than_c hi ha hc reflected
+```
+
+</details>
+
+<details>
+<summary>数学的な導出</summary>
+
+全入射のうち深さ $d$ を越える流束を $G(d)$、全放出を $S$、`A` で戻る流束を $I>0$ とすると、$G(d_C)=\Gamma_i+S$、$G(d_A)=\Gamma_i+S-I$ です。入射スペクトルが非負なので $G$ は単調非増加です。$d_A\le d_C$ なら $G(d_A)\ge G(d_C)$ となって矛盾します。図の2点は電流の条件を示しており、両方の大域解の存在を仮定した数値例ではありません。
+
+</details>
+
+### 負電位で外側領域が中性になれない条件
+
+ここからは、単一の無ドリフト Maxwell 背景、半 Maxwell 放出、冷たいイオン流体を取ります。遠方からの全入射流束を $G_0$、背景電子温度を $T_e$ [eV] とし、次の無次元量を使います。以降の電位・法線エネルギー・深さは $T_e$ で規格化した値です。
+
+$$
+j=\Gamma_i/G_0,\qquad S=\Gamma_{\rm out}/G_0,\qquad
+\theta=T_{\rm em}/T_e,\qquad K=\frac{m_i u_i^2}{2eT_e}.
+$$
+
+背景の微分流束を $q(E)=e^{-E}$、壁から遠方エネルギー $E$ に出る放出電子の微分流束を $p_W(E)=(S/\theta)e^{-(W+E)/\theta}$ と表せます。$\theta\le1$ で谷のしきい値において $p_W(d)\le q(d)$ なら、谷を越えたすべてのエネルギーで放出側は背景以下です。外側を遠方へ進んで電子が背景に置き換わっても、背景分布を上回る電子は供給されません。
+
+このとき深さ $y=-\phi>0$ での電子密度は $n_\infty e^{-y}$ 以下です。一方、$2K\ge1$ なら冷イオンの密度 $n_\infty/\sqrt{1+y/K}$ はその上限より厳密に大きくなります。**負電位の側から中性の外側領域を接続することはできません。**
+
+![遠方ではどちらも密度1。負電位に入ると電子密度の上限がイオン密度より速く減り、どの正の深さでも中性になれない。](figures/22-global-neutrality.svg)
+
+<details>
+<summary>Lean コード</summary>
+
+```lean
+example {j S θ K τ₀ y : ℝ} {x : Trial} (hθ : 0 < θ) (ht : θ ≤ 1)
+    (hk : 1 ≤ 2*K) (hτ : 0 ≤ τ₀)
+    (he : differentialFlux S θ (x.wall+x.depth) ≤ background x.depth) :
+    ¬ FarMatch (maxwellInput j S θ K) x τ₀ y :=
+  no_far_match_of_edge_bound hθ ht hk hτ he
+```
+
+</details>
+
+<details>
+<summary>数学的な導出</summary>
+
+$E\ge d$ では $p_W(E)=p_W(d)e^{(d-E)/\theta}\le q(d)e^{d-E}=q(E)$ です。反射された背景電子では無ドリフトのため内向き・外向きの分布が等しく、置換しても同じ値です。通過電子では置換後の分布は $p_W(E)$ と $q(E)$ の加重平均なので、いずれも $q(E)$ 以下です。両向きの分布を積分すると $n_e/n_\infty\le e^{-y}$ になります。$2K\ge1$ なら $\sqrt{1+y/K}\le1+y<e^y$ なので、この上限は $n_i/n_\infty$ より小さくなります。
+
+</details>
+
+### 解があれば B_nw だけになる範囲
+
+**$0<j<1$、$1-j<\theta\le1$、$2K\ge1$ なら、零電流の大域解が取り得る型は `B_nw` だけです。** `A`・`C` には負電位の接合点があり、`B_out` には負電位の谷があります。3枝とも、零電流を課すとそこで電子が不足します。`B_out` の接合電位 $b$ が正になる場合にも、谷の向こう側の中性条件を使えば排除できます。
+
+![イオン流束比が1/2の例。温度比が1/2を超えて1以下の領域では解があればB_nwだけ、さらに総放出が1/2未満なら4枝とも解なし。](figures/23-global-branch-region.svg)
+
+緑の点は、次の反例と同じ入射条件で放出だけを増やした **数値例** です。$T_e=1$ eV、$n_\infty=5$ cm⁻³、$j=0.5$、$\theta=0.75$、$K=1836/(16\pi)$、$S=2$ とすると、`solve_presheath` は `B_nw` の壁電位 $0.992341$ V、接合電位 $0.241451$ V を返しました。求積次数 48・遠方光学距離 12 と、次数 96・距離 16 でこの6桁が一致し、壁電流残差の絶対値はどちらも $eG_0$ の $1.2\times10^{-13}$ 未満です。ほかの3枝の排除は Lean の定理、緑の点の存在を支持するのはこの数値計算です。
+
+<details>
+<summary>Lean コード</summary>
+
+```lean
+example {j S θ K : ℝ} (hθ : 0 < θ) (ht : θ ≤ 1) (hj : 1-j < θ)
+    (hk : 1 ≤ 2*K) {k : Branch} (h : HasBranch (maxwellInput j S θ K) k) :
+    k = .B_nw := only_no_well hθ ht hj hk h
+```
+
+</details>
+
+<details>
+<summary>数学的な導出</summary>
+
+任意の候補深さ $d$ を取ります。`A`・`C` の零電流は $\theta p_W(d)=q(d)-j$ です。$q(d)\le1$、$1-j<\theta\le1$ より $(1-\theta)q(d)<j$ なので、$p_W(d)<q(d)$ になります。
+
+`B_out` では外側で折り返して壁へ戻る流束を加える必要があります。仮に $p_W(d)\ge q(d)$ とすると、$E\le d$ では温度比から逆向きに $p_W(E)\ge q(E)$ が成り立ちます。負の $E$ でも置換先 $q(\max(0,E))$ は $q(E)$ 以下です。したがって往路・復路とも置換で分布を増やせず、戻り流束は $\int_{-b}^{d}p_W(E)\,dE$ 以下です。これを零電流式に代入すると $\theta p_W(d)\le q(d)-j$ が必要になり、先ほどと同じ不等式から仮定に矛盾します。この議論は折り返す光学距離の具体値に依存しません。
+
+以上より3枝すべてで $p_W(d)<q(d)$ となり、直前の中性条件に反します。残る `B_nw` の存在は、正電位の外側領域の接続問題です。
+
+</details>
+
+### 正の入射余剰があっても4枝とも存在しない反例
+
+上の温度範囲で **$0<S<1-j$** とします。`B_nw` では、谷がないため遠方からの電子流束 $1$ がすべて壁へ届きます。戻り電子は壁向きの流束を増やし、壁が供給できる放出流束は最大でも $S$ です。零電流に必要な $1\le j+S$ と両立しません。この不等式が厳密に成り立つ領域では、型の境界から離しても4枝とも存在しません。
+
+具体例は $j=1/2,\ S=1/4,\ \theta=3/4,\ K=1836/(16\pi)\simeq36.5$ です。遠方中性でイオン・電子の質量比を 1836 とし、無ドリフト Maxwell 分布の流束に対して $j=1/2$ になるイオン速度を使った値です。`C` の壁を $d_C=\ln(4/3)$ の深さに置くと、$e^{-d_C}=3/4=j+S$ で壁電流はちょうどゼロになります。それでも負電位の接合点で電子密度が足りず、大域解にはなりません。この電流の根、遠方中性、流束の正値性・積分可能性も Lean で検証しています。
+
+![反例での谷なしの壁の流束収支。背景電子1に対しイオンと総放出で0.75しか打ち消せず、少なくとも0.25が残る。](figures/24-global-counterexample.svg)
+
+<details>
+<summary>Lean コード</summary>
+
+```lean
+example {j S θ K : ℝ} (hs : 0 ≤ S) (hw : S < 1-j) (hθ : 0 < θ)
+    (ht : θ ≤ 1) (hj : 1-j < θ) (hk : 1 ≤ 2*K) :
+    ∀ k, ¬ HasBranch (maxwellInput j S θ K) k :=
+  no_branch_of_weak_emission hs hw hθ ht hj hk
+
+example :
+    let i := maxwellInput (1/2) (1/4) (3/4) (1836/(16*Real.pi))
+    Admissible i ∧ i.ionFlux < tail i.inward 0 ∧
+      tail i.inward (Real.log (4/3)) = i.ionFlux + tail i.emission 0 ∧ ¬ UniqueBranch i :=
+  counterexample_to_universal_selection
+```
+
+</details>
+
+<details>
+<summary>数学的な導出と適用範囲</summary>
+
+`B_nw` の壁電流残差は規格化すると $1+\Gamma_{\rm back}-\Gamma_{\rm trans}-j$ です。往復の置換は非負の分布の加重平均であり $\Gamma_{\rm back}\ge0$。$W>b$ より $\Gamma_{\rm trans}\le S$ なので、残差の下限 $1-S-j$ は正です。反例の値では下限は $1/4$。他の3枝は前の定理で排除されます。
+
+ここで否定されたのは「すべての入力でちょうど1枝が存在する」という主張です。証明した温度範囲外やドリフト・複数の背景成分・bin 放出を含む一般の入力で、**解があるときに異なる2枝が共存できるか**は未解決です。動的安定性と有限箱の高さを指定する問題も別に扱います。
 
 </details>
 
