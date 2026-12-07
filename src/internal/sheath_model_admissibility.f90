@@ -21,7 +21,8 @@ contains
   !! With inward electron drift, A/C have E^2<0 in a band next to upstream. They are accepted only when the band
   !! satisfies every enabled criterion: p%search%upstream_band_tolerance>0 bounds its potential width by that fraction
   !! of |phim| (A) or |phi0| (C); p%search%upstream_field_floor_v_m>0 bounds the field deficit sqrt(-min E^2) inside
-  !! it by that external field level. With both 0 these roots are rejected. negative_band returns the band width in
+  !! it by that external field level. With both 0 these roots are rejected. Neither accepts a C band that reaches the
+  !! boundary (E^2<0 there). negative_band returns the band width in
   !! units of p%potential_scale_v and negative_band_field_v_m the deficit in V/m (0 otherwise).
   subroutine validate_zhao_profile( &
       p, branch, phi0, phim, density, &
@@ -151,6 +152,10 @@ contains
     ! Locate the outermost depth below upstream with E^2<0; the log term makes the band touch upstream.
     ! The band is measured by sign, since for C it can be shallower than the acceptance threshold.
     if (lower_minimum < threshold) return
+    ! The band is a tolerance next to upstream. A C root with E^2<0 at the boundary has no real field there (the
+    ! shallow J=0 root near the B/C junction is one), however small the deficit, so the floor must not accept it.
+    message = 'Negative E^2 next to upstream reaches the boundary.'
+    if (branch == 'C' .and. boundary_e2 < 0.0_dp) return
     reference = merge(-phim, -phi0, branch == 'A')
     do j = 1, n_geometric
       phi = -reference*0.5_dp**j
