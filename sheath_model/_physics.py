@@ -162,8 +162,9 @@ class SheathPhysics:
 
         With inward electron drift, A/C have E^2<0 in a band next to upstream and are accepted only when every
         enabled criterion holds: tolerance>0 bounds the band width by tolerance*|phi_m| (A) or tolerance*|phi_0| (C);
-        field_floor_v_m>0 bounds the field deficit sqrt(-min E^2) inside the band by that external field level. The band
-        is returned in units of the emission temperature and the deficit in V/m; both are 0 otherwise.
+        field_floor_v_m>0 bounds the field deficit sqrt(-min E^2) inside the band by that external field level. Neither
+        accepts a C band that reaches the boundary (E^2<0 there). The band is returned in units of the emission
+        temperature and the deficit in V/m; both are 0 otherwise.
         """
         if branch == "B" and phi0 > 0:
             ambient_edge = (
@@ -209,6 +210,10 @@ class SheathPhysics:
             return 0., 0.
         if lower and min(e2 for _, e2 in lower) < threshold:
             raise RuntimeError("algebraic root has no real connecting field profile")
+        # The band is a tolerance next to upstream. A C root with E^2<0 at the boundary has no real field there (the
+        # shallow J=0 root near the B/C junction is one), however small the deficit.
+        if branch == "C" and values[0] < 0:
+            raise RuntimeError("negative E^2 next to upstream reaches the boundary")
         # The log term makes E^2<0 touch upstream; measure the band by sign (it can be below the threshold for C).
         side = "upper" if branch == "A" else "monotonic"
         reference = -phim if branch == "A" else -phi0

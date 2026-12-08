@@ -5,6 +5,7 @@ import math
 import unittest
 
 from sheath_model import FixedEntryParams, ProfileOptions, SearchFailure, SearchOptions, SheathSolver
+from sheath_model._physics import SheathPhysics
 
 QE, ME = 1.602176634e-19, 9.1093837139e-31
 # Regolith test conditions: n=5 cm^-3, Te=10 eV, 400 km/s normal wind, 4.5 uA/m^2 photoelectrons at 2.2 eV.
@@ -71,6 +72,22 @@ class UpstreamBandTests(unittest.TestCase):
         self.assertAlmostEqual(root.surface_potential_v, -7.3403, delta=1e-3)
         self.assertGreater(root.upstream_negative_band_v, 0.0)
         self.assertLess(root.upstream_negative_band_v, 0.005)
+
+    def test_field_floor_rejects_c_band_reaching_the_boundary(self) -> None:
+        # This emission density makes phi0 = -1 mV solve neutrality and J=0 next to the B/C junction. Its negative-E^2
+        # band spans the whole profile, so there is no boundary field, although the deficit is below the floor.
+        p = FixedEntryParams(ion_density_m3=5.0e6, electron_temperature_ev=10.0, electron_drift_mps=4.0e5,
+                             ion_entry_speed_mps=4.0e5, emission_density_m3=4.817562868255486e6)
+        physics = SheathPhysics(p)
+        shallow = -1.0e-3/p.emission_temperature_ev
+        with self.assertRaisesRegex(RuntimeError, "reaches the boundary"):
+            physics._validate_profile_root("C", shallow, shallow, 4.244218506176301e6/physics.p.density_scale_m3,
+                                           field_floor_v_m=2.0e-3)
+        # The search skips it for the C root, whose band stays next to upstream.
+        root = SheathSolver(search=SearchOptions(upstream_field_floor_v_m=2.0e-3)).solve_equilibrium(p, branch="C")
+        self.assertAlmostEqual(root.surface_potential_v, -1.2236, delta=1e-3)
+        self.assertGreater(root.upstream_negative_band_v, 0.0)
+        self.assertLess(root.upstream_negative_band_v, 0.02)
 
     def test_tolerance_does_not_change_zero_drift_roots(self) -> None:
         reference = self.strict.solve_equilibrium(params(0.0), branch="A")
