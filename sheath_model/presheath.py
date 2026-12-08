@@ -70,24 +70,79 @@ class _Presheath(FixedReservoirOrbits):
             step = min(0.05, step * 1.3)
         return np.array(taus), -np.array(depths), max_error
 
-    def inside_well(self, depth_hint, extent):
-        def candidate(depth):
-            if not 0 < self.escape_for_zero_current(depth) <= self.source:
-                return math.nan, math.nan
-            wall = self.barrier(depth) - depth
-            h = depth * np.linspace(0, 1, 750)**2
-            excess = self.upstream_edge_excess(h, depth, wall)
-            indices = np.flatnonzero((excess[:-1] < 0) & (excess[1:] >= 0))
-            if not indices.size:
-                return math.nan, math.nan
-            i = indices[0]
-            edge = brentq(lambda h: self.upstream_edge_excess(np.asarray(h), depth, wall),
-                          h[i], h[i+1], xtol=1e-15)
-            y = math.sqrt(edge)*self.x
-            integral = math.sqrt(edge) * np.dot(2*y*self.w, self.upstream_edge_excess(y*y, depth, wall))
-            return edge, integral / edge
+    def above_positive_edge(self, depth, wall, band, extent):
+        """Follow the outer neutral potential from a positive edge band toward the far reservoir.
 
-        scan = depth_hint * (1 - np.geomspace(0.6, 1e-10, 90))
+        While the outer potential stays positive, no far electron with E >= 0 turns outside the sheath, so
+        the outward electrons only relax from the edge population toward the far wind; the band
+        -phi <= E < 0 stays trapped at the zero-speed far value.
+        """
+        def excess(phi, tau):
+            phi = np.asarray(phi, dtype=float)
+            psi = -phi
+            steady = (self.passing(psi, 0.0, 1) + self.passing(psi, 0.0, -1) + self.trapped_density(phi)
+                      - self.ions(phi))
+            reflected = self.panel(lambda v: self.wind(v*v - phi[..., None], 1) - self.wind(v*v - phi[..., None], -1),
+                                   np.sqrt(phi), np.sqrt(phi + depth))
+            edge = self.photo_density(wall, phi, depth) - self.passing(psi, depth, -1) + reflected
+            return steady + math.exp(-tau)*edge
+
+        taus, phis = [0.0], [band]
+        step, max_error = 0.002, abs(float(excess(band, 0.0)))
+        while taus[-1] < extent:
+            tau = min(taus[-1] + step, extent)
+            phi = _rising_root_near(lambda p: excess(p, tau), phis[-1], 0.0, 0.95*self.ion_limit)
+            if phi is None:
+                raise ArithmeticError(f"the outer potential reaches 0 V at tau={tau:g}, where far electrons "
+                                      "would turn outside the sheath")
+            if abs(phi - phis[-1]) > 0.05*phis[-1] + 1e-12:
+                if step < 1e-7:
+                    raise ArithmeticError(f"the outer neutral branch folds at tau={taus[-1]:g}")
+                step /= 4
+                continue
+            max_error = max(max_error, abs(float(excess(phi, tau))))
+            taus.append(tau)
+            phis.append(phi)
+            step = min(0.05, step * 1.3)
+        return np.array(taus), np.array(phis), max_error
+
+    def edge_above_valley(self, depth):
+        """Neutral edge height above a valley at -depth and the mean charge excess below it.
+
+        The edge is the first rise of the excess to zero. An edge above 0 V is searched only when none lies
+        below it.
+        """
+        if not 0 < self.escape_for_zero_current(depth) <= self.source:
+            return math.nan, math.nan
+        wall = self.barrier(depth) - depth
+
+        def excess(h):
+            return self.upstream_edge_excess(np.asarray(h), depth, wall)
+
+        h = depth * np.linspace(0, 1, 750)**2
+        values = excess(h)
+        indices = np.flatnonzero((values[:-1] < 0) & (values[1:] >= 0))
+        if not indices.size:
+            top = 0.95*self.ion_limit
+            h = depth + np.r_[0.0, np.geomspace(1e-12*top, top, 400)]
+            values = excess(h)
+            indices = np.flatnonzero((values[:-1] < 0) & (values[1:] >= 0))
+        if not indices.size:
+            return math.nan, math.nan
+        i = indices[0]
+        edge = brentq(excess, h[i], h[i+1], xtol=1e-15)
+        if edge <= depth:
+            y = math.sqrt(edge)*self.x
+            integral = math.sqrt(edge) * np.dot(2*y*self.w, excess(y*y))
+        else:
+            # The trapped density has a square-root cusp at 0 V, so integrate each side separately.
+            integral = np.sum(self.panel(excess, np.array([0.0, depth]), np.array([depth, edge])))
+        return edge, integral / edge
+
+    def inside_well(self, depth_hint, extent):
+        candidate = self.edge_above_valley
+        # An edge above 0 V can sit over a valley much shallower than the seed.
+        scan = depth_hint * np.r_[np.geomspace(1e-4, 0.4, 30, endpoint=False), 1 - np.geomspace(0.6, 1e-10, 90)]
         values = np.array([candidate(d)[1] for d in scan])
         def boundary_window(shallow, deep):
             # The edge appears at a depth with a positive mean excess; a scan step can jump past that window.
@@ -144,7 +199,10 @@ class _Presheath(FixedReservoirOrbits):
         band = h - d
         wall = self.barrier(d) - d
         self.check_wall(wall, -d)
-        tau, outer_phi, err = self.upward(d, wall, 0, -band, extent)
+        if band > 0:
+            tau, outer_phi, err = self.above_positive_edge(d, wall, band, extent)
+        else:
+            tau, outer_phi, err = self.upward(d, wall, 0, -band, extent)
 
         left = self.sheath_segment(lambda h: self.surface_excess(h, d, wall), -d, wall, 1)
         right = self.sheath_segment(lambda h: self.upstream_edge_excess(h, d, wall), -d, band, 1,
@@ -337,6 +395,26 @@ def _first_root_below(function, upper, floor, step):
         right, f_right = left, f_left
         step *= 1.5
     return None
+
+
+def _rising_root_near(function, guess, floor, ceiling):
+    """Root next to guess where the function rises through zero, kept inside (floor, ceiling)."""
+    value = function(guess)
+    if value == 0:
+        return guess
+    step = max(abs(guess)*1e-4, 1e-12)
+    near = guess
+    upward = value < 0
+    while True:
+        far = min(near + step, ceiling) if upward else max(near - step, floor)
+        if far == near:
+            return None
+        f_far = function(far)
+        if (f_far >= 0) if upward else (f_far < 0):
+            low, high = (near, far) if upward else (far, near)
+            return brentq(function, low, high, xtol=1e-15)
+        near = far
+        step *= 1.5
 
 
 def _first_rising_root_below(function, upper, floor, step):

@@ -42,6 +42,7 @@ module sheath_model_fixed_orbits
     procedure :: split_panel
     procedure :: photo
     procedure :: photo_density
+    procedure :: trapped_density
     procedure :: upstream_edge_excess
     procedure :: surface_excess
     procedure :: targets => replacement_targets
@@ -273,14 +274,24 @@ contains
     value = self%emission%density(wall, potential, lo, hi)
   end function photo_density
 
-  !> Electron excess on the upstream side of a valley at depth, h above the valley.
+  !> Both directions of the far energies -phi <= E < 0 at a positive potential [V]. These orbits turn on both sides of
+  !! the potential hill, so any replacement fills them with the zero-speed far value.
+  pure real(dp) function trapped_density(self, potential) result(value)
+    class(fixed_orbits), intent(in) :: self
+    real(dp), intent(in) :: potential
+    value = 2.0_dp*wind(self, 0.0_dp, 1)*sqrt(max(potential, 0.0_dp))
+  end function trapped_density
+
+  !> Electron excess on the upstream side of a valley at depth, h above the valley. Far electrons with
+  !! 0 <= E < depth reflect at the valley, and above 0 V the band -phi <= E < 0 is trapped.
   real(dp) function upstream_edge_excess(self, h, depth, wall) result(value)
     class(fixed_orbits), intent(in) :: self
     real(dp), intent(in) :: h, depth, wall
     real(dp) :: psi
     psi = depth - h
-    value = passing(self, psi, 0.0_dp, 1) + panel(self, reflected, 0.0_dp, sqrt(max(h, 0.0_dp))) &
-        + photo_density(self, wall, -psi, depth) - ions(self, -psi)
+    value = passing(self, psi, 0.0_dp, 1) &
+        + panel(self, reflected, sqrt(max(-psi, 0.0_dp)), sqrt(max(h, 0.0_dp))) &
+        + trapped_density(self, -psi) + photo_density(self, wall, -psi, depth) - ions(self, -psi)
   contains
     real(dp) function reflected(v)
       real(dp), intent(in) :: v

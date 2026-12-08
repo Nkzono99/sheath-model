@@ -151,11 +151,21 @@ class FixedReservoirOrbits:
     def photo_density(self, wall, potential, low=-math.inf, high=math.inf):
         return self.emission.density(wall, potential, low, high)
 
+    def trapped_density(self, potential):
+        """Both directions of the far energies -phi <= E < 0 at a positive potential.
+
+        These orbits turn on both sides of the potential hill, so any replacement fills them with the
+        zero-speed far value.
+        """
+        return 2 * self.wind(0.0, 1) * np.sqrt(np.maximum(potential, 0.0))
+
     def upstream_edge_excess(self, h, depth, wall):
         psi = depth - h
-        reflected = self.panel(lambda v: self.wind(psi[..., None] + v*v, 1), 0.0, np.sqrt(np.maximum(h, 0.0)))
-        return (self.passing(psi, 0.0, 1) + reflected + self.photo_density(wall, -psi, depth)
-                - self.ions(-psi))
+        # Far electrons with 0 <= E < depth reflect at the valley; the panel adds their outward half.
+        reflected = self.panel(lambda v: self.wind(psi[..., None] + v*v, 1), np.sqrt(np.maximum(-psi, 0.0)),
+                               np.sqrt(np.maximum(h, 0.0)))
+        return (self.passing(psi, 0.0, 1) + reflected + self.trapped_density(-psi)
+                + self.photo_density(wall, -psi, depth) - self.ions(-psi))
 
     def surface_excess(self, h, depth, wall):
         potential = h - depth

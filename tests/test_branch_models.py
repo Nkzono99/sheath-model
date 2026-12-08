@@ -34,6 +34,14 @@ def grazing(elevation_deg, drift_fraction):
     return reservoir, MaxwellianEmission(4.5e-6*normal/QE, 2.2)
 
 
+def still(elevation_deg):
+    """8.7 cm^-3, 12 eV wind without electron drift and 64 cm^-3, 2.2 eV emission at a solar elevation."""
+    normal = np.sin(np.radians(elevation_deg))
+    flux = 64e6*normal*np.sqrt(2*QE*2.2/ME)/(2*np.sqrt(np.pi))
+    return (FixedReservoir((MaxwellianElectrons(8.7e6, 12.0, 0.0),), 8.7e6, 468e3*normal),
+            MaxwellianEmission(flux, 2.2))
+
+
 class BranchModelsTest(unittest.TestCase):
     def test_neutral_valley_boundary_and_flux(self):
         emission = MaxwellianEmission(36e-6/QE, 2.2)
@@ -145,12 +153,6 @@ class BranchModelsTest(unittest.TestCase):
         self.assertAlmostEqual(np.interp(0.65*56.5, mono.z_m, mono.potential_v), 0.534, delta=0.005)
 
     def test_finite_column_height_is_bounded_without_a_neutral_level(self):
-        def still(elevation_deg):
-            normal = np.sin(np.radians(elevation_deg))
-            flux = 64e6*normal*np.sqrt(2*QE*2.2/ME)/(2*np.sqrt(np.pi))
-            return (FixedReservoir((MaxwellianElectrons(8.7e6, 12.0, 0.0),), 8.7e6, 468e3*normal),
-                    MaxwellianEmission(flux, 2.2))
-
         # At 30 degrees the top field reaches zero while the top still carries charge: the longest turning orbit is
         # 49.6 m and no taller column exists.
         reservoir, emission = still(30.0)
@@ -271,6 +273,53 @@ class BranchModelsTest(unittest.TestCase):
         column = solve_finite_column(reservoir, emission, 300.0, points=513)
         self.assertAlmostEqual(column.potential_v[0], inner.wall_potential_v, places=5)
         self.assertAlmostEqual(np.min(column.potential_v), inner.minimum_potential_v, places=5)
+
+    def test_positive_edge_over_a_negative_valley(self):
+        # Without drift at 30 degrees the neutral edge is positive above a negative valley. Far electrons with
+        # -phi <= E < 0 turn on both sides of the potential hill and hold the zero-speed far value, and the outer
+        # potential falls from the edge to the far 0 V without any far electron turning outside the sheath.
+        reservoir, emission = still(30.0)
+        solution = solve_presheath(reservoir, emission, "A", order=48, far_tau=10)
+        self.assertAlmostEqual(solution.wall_potential_v, 1.5957096, places=6)
+        self.assertAlmostEqual(solution.minimum_potential_v, -0.7895579, places=6)
+        self.assertAlmostEqual(solution.band_potential_v, 0.1652437, places=6)
+        self.assertEqual(solution.outer_potential_v[0], solution.band_potential_v)
+        self.assertTrue(np.all(np.diff(solution.outer_potential_v) < 0))
+        self.assertTrue(np.all(solution.outer_potential_v > 0))
+        self.assertLess(solution.outer_potential_v[-1], 1e-5)
+
+        # Rebuild the outer distribution from the far wind and the emission and integrate it directly.
+        depth, wall = -solution.minimum_potential_v, solution.wall_potential_v
+        temperature, flux = emission.temperature_ev, emission.flux_m2_s
+        speed, density = reservoir.speed_unit, reservoir.ion_density_m3
+
+        def emitted(energy):
+            return 2*flux/(temperature*speed)*np.exp(-(energy+wall)/temperature)
+
+        for k in (0, 5, 20, 60, len(solution.outer_tau)-1):
+            tau, phi = solution.outer_tau[k], solution.outer_potential_v[k]
+            decay = np.exp(-tau)
+
+            def outward(v):
+                energy = v*v - phi
+                if energy < 0:
+                    return reservoir.phase(0.0)
+                far = reservoir.phase(-np.sqrt(energy))
+                edge = reservoir.phase(np.sqrt(energy)) if energy < depth else emitted(energy)
+                return far + decay*(edge - far)
+
+            def inward(v):
+                return reservoir.phase(np.sqrt(max(v*v - phi, 0.0)))
+
+            points = [np.sqrt(phi), np.sqrt(phi + depth)]
+            electrons = (quad(inward, 0, 40, points=points, epsabs=0, epsrel=1e-11, limit=200)[0]
+                         + quad(outward, 0, 40, points=points, epsabs=0, epsrel=1e-11, limit=200)[0])
+            self.assertLess(abs(electrons - reservoir.ion_density(phi))/density, 1e-7)
+
+        # At 39 degrees the escaping emission at 0 V outnumbers the outward far electrons, so the outer potential
+        # reaches 0 V at a finite distance, beyond which far electrons would turn outside the sheath.
+        with self.assertRaisesRegex(ArithmeticError, "reaches 0 V"):
+            solve_presheath(*still(39.0), "A", order=48, far_tau=10)
 
     def test_no_well_outer_matching(self):
         solution = solve_presheath(wind(2.75), MaxwellianEmission(36e-6/QE, 2.2), "B_nw",

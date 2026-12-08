@@ -255,6 +255,112 @@ contains
     end do
   end subroutine rising_root_below
 
+  !> Root of f next to guess where f rises through zero, kept inside (floor, ceiling); found is false otherwise.
+  subroutine rising_root_near(f, guess, floor, ceiling, root, found)
+    procedure(scalar_function) :: f
+    real(dp), intent(in) :: guess, floor, ceiling
+    real(dp), intent(out) :: root
+    logical, intent(out) :: found
+    real(dp) :: near, f_near, far, f_far, step
+    logical :: upward
+    found = .false.
+    root = guess
+    f_near = f(guess)
+    if (f_near == 0.0_dp) then
+      found = .true.
+      return
+    end if
+    if (.not. ieee_is_finite(f_near)) return
+    upward = f_near < 0.0_dp
+    near = guess
+    step = max(abs(guess)*1e-4_dp, 1e-12_dp)
+    do
+      if (upward) then
+        far = min(near + step, ceiling)
+      else
+        far = max(near - step, floor)
+      end if
+      if (far == near) return
+      f_far = f(far)
+      if (.not. ieee_is_finite(f_far)) return
+      if (upward .and. f_far >= 0.0_dp) then
+        call brent_root(f, near, far, 1e-15_dp, root, found, f_near, f_far)
+        return
+      end if
+      if (.not. upward .and. f_far < 0.0_dp) then
+        call brent_root(f, far, near, 1e-15_dp, root, found, f_far, f_near)
+        return
+      end if
+      near = far
+      f_near = f_far
+      step = 1.5_dp*step
+    end do
+  end subroutine rising_root_near
+
+  !> Follow the outer neutral potential from a positive edge band [V] toward the far reservoir. While the outer
+  !! potential stays positive, no far electron with E >= 0 turns outside the sheath, so the outward electrons only
+  !! relax from the edge population toward the far wind; the band -phi <= E < 0 stays trapped at the zero-speed far
+  !! value. Reaching 0 V, or a fold of the neutral branch, ends the march with ok false.
+  subroutine above_positive_edge(model, depth, wall, band, extent, taus, potentials, max_error, ok, message)
+    type(fixed_orbits), intent(in) :: model
+    real(dp), intent(in) :: depth, wall, band, extent
+    real(dp), allocatable, intent(out) :: taus(:), potentials(:)
+    real(dp), intent(out) :: max_error
+    logical, intent(out) :: ok
+    character(len=*), intent(out) :: message
+    real(dp) :: tau, step, phi, at
+    integer :: n
+
+    ok = .false.
+    tau = 0.0_dp
+    max_error = abs(excess(band))
+    taus = [0.0_dp]
+    potentials = [band]
+    step = 0.002_dp
+    n = 1
+    do while (taus(n) < extent)
+      tau = min(taus(n) + step, extent)
+      call rising_root_near(excess, potentials(n), 0.0_dp, 0.95_dp*model%ion_limit, phi, ok)
+      if (.not. ok) then
+        write (message, '(a,es10.3,a)') 'The outer potential reaches 0 V at tau=', tau, &
+            ', where far electrons would turn outside the sheath.'
+        return
+      end if
+      if (abs(phi - potentials(n)) > 0.05_dp*potentials(n) + 1e-12_dp) then
+        ok = .false.
+        if (step < 1e-7_dp) then
+          write (message, '(a,es10.3)') 'The outer neutral branch folds at tau=', taus(n)
+          return
+        end if
+        step = step/4.0_dp
+        cycle
+      end if
+      max_error = max(max_error, abs(excess(phi)))
+      taus = [taus, tau]
+      potentials = [potentials, phi]
+      n = n + 1
+      step = min(0.05_dp, 1.3_dp*step)
+    end do
+    ok = .true.
+    message = ''
+  contains
+    real(dp) function excess(p)
+      real(dp), intent(in) :: p
+      real(dp) :: steady, edge
+      at = p
+      steady = model%passing(-p, 0.0_dp, 1) + model%passing(-p, 0.0_dp, -1) + model%trapped_density(p) &
+          - model%ions(p)
+      edge = model%photo_density(wall, p, depth) - model%passing(-p, depth, -1) &
+          + model%panel(reflected, sqrt(p), sqrt(p + depth))
+      excess = steady + exp(-tau)*edge
+    end function excess
+
+    real(dp) function reflected(v)
+      real(dp), intent(in) :: v
+      reflected = model%wind_difference(v*v - at)
+    end function reflected
+  end subroutine above_positive_edge
+
   !> Branch A: valley inside the collisionless sheath, near the hint from the branch criterion. With fixed_wall the
   !! wall potential is prescribed instead of the zero-current barrier.
   subroutine inside_well(model, depth_hint, extent, result, status, message, fixed_wall)
@@ -268,6 +374,7 @@ contains
     real(dp), allocatable :: taus(:), outer(:)
     real(dp) :: depth_left, depth_right, value_left, value_right, window_depth, window_value
     real(dp) :: d, h, band, wall, err, edge, ratio, candidate_depth, candidate_wall
+    integer, parameter :: shallow_size = 30, scan_size = shallow_size + 90
     integer :: i, nl, nr
     logical :: ok
 
@@ -275,7 +382,7 @@ contains
     message = 'No neutral, field-free edge found above the inner valley.'
     depth_left = trial_depth(1)
     call candidate(depth_left, edge, value_left)
-    do i = 2, 90
+    do i = 2, scan_size
       depth_right = trial_depth(i)
       call candidate(depth_right, edge, value_right)
       if (ieee_is_finite(value_left + value_right) .and. &
@@ -302,7 +409,7 @@ contains
       depth_left = depth_right
       value_left = value_right
     end do
-    if (i > 90) return
+    if (i > scan_size) return
     call brent_root(candidate_ratio, depth_left, depth_right, 1e-15_dp, d, ok, value_left, value_right)
     status = SHEATH_NUMERICAL_FAILURE
     message = 'Inner-valley root search failed.'
@@ -313,7 +420,11 @@ contains
     if (.not. ok) return
     call check_wall(model, wall, -d, status, message)
     if (status /= SHEATH_OK) return
-    call upward(model, d, wall, 0.0_dp, -band, extent, taus, outer, err, ok, message)
+    if (band > 0.0_dp) then
+      call above_positive_edge(model, d, wall, band, extent, taus, outer, err, ok, message)
+    else
+      call upward(model, d, wall, 0.0_dp, -band, extent, taus, outer, err, ok, message)
+    end if
     status = SHEATH_NUMERICAL_FAILURE
     if (.not. ok) return
     call sheath_segment(model, surface, -d, wall, 1, .false., .false., left, status, message)
@@ -345,15 +456,22 @@ contains
       w = w - depth
     end subroutine wall_of
 
+    !> Valley depths from shallow to the hint; an edge above 0 V can sit over a valley much shallower than the hint.
     real(dp) function trial_depth(i)
       integer, intent(in) :: i
-      trial_depth = depth_hint*(1.0_dp - 0.6_dp*(1e-10_dp/0.6_dp)**(real(i - 1, dp)/89.0_dp))
+      if (i <= shallow_size) then
+        trial_depth = depth_hint*1e-4_dp*(0.4_dp/1e-4_dp)**(real(i - 1, dp)/real(shallow_size, dp))
+      else
+        trial_depth = depth_hint*(1.0_dp - 0.6_dp*(1e-10_dp/0.6_dp)**(real(i - shallow_size - 1, dp)/89.0_dp))
+      end if
     end function trial_depth
 
+    !> Neutral edge height above a valley at depth and the mean charge excess below it. The edge is the first rise
+    !! of the excess to zero; an edge above 0 V is searched only when none lies below it.
     subroutine candidate(depth, edge_h, value)
       real(dp), intent(in) :: depth
       real(dp), intent(out) :: edge_h, value
-      real(dp) :: h_left, h_right, ex_left, ex_right, w_trial, y, integral
+      real(dp) :: h_left, h_right, ex_left, ex_right, w_trial, y, integral, top
       integer :: j
       logical :: found
       edge_h = ieee_value(0.0_dp, ieee_quiet_nan)
@@ -369,17 +487,32 @@ contains
         h_left = h_right
         ex_left = ex_right
       end do
-      if (j > 750) return
+      if (j > 750) then
+        top = 0.95_dp*model%ion_limit
+        do j = 1, 400
+          h_right = depth + 1e-12_dp*top*(1e12_dp)**(real(j - 1, dp)/399.0_dp)
+          ex_right = model%upstream_edge_excess(h_right, depth, w_trial)
+          if (ex_left < 0.0_dp .and. ex_right >= 0.0_dp) exit
+          h_left = h_right
+          ex_left = ex_right
+        end do
+        if (j > 400) return
+      end if
       candidate_depth = depth
       candidate_wall = w_trial
       call brent_root(edge_excess, h_left, h_right, 1e-15_dp, edge_h, found, ex_left, ex_right)
       if (.not. found) return
-      integral = 0.0_dp
-      do j = 1, size(model%x)
-        y = sqrt(edge_h)*model%x(j)
-        integral = integral + 2.0_dp*y*model%w(j)*model%upstream_edge_excess(y*y, depth, w_trial)
-      end do
-      value = sqrt(edge_h)*integral/edge_h
+      if (edge_h <= depth) then
+        integral = 0.0_dp
+        do j = 1, size(model%x)
+          y = sqrt(edge_h)*model%x(j)
+          integral = integral + 2.0_dp*y*model%w(j)*model%upstream_edge_excess(y*y, depth, w_trial)
+        end do
+        value = sqrt(edge_h)*integral/edge_h
+      else
+        ! The trapped density has a square-root cusp at 0 V, so integrate each side separately.
+        value = (model%panel(edge_excess, 0.0_dp, depth) + model%panel(edge_excess, depth, edge_h))/edge_h
+      end if
     end subroutine candidate
 
     real(dp) function edge_excess(hh)

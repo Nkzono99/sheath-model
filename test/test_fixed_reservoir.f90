@@ -338,7 +338,31 @@ contains
     call check(all(column%z_m(2:) > column%z_m(:n - 1)), 'extended column heights increase')
     call near(column%wall_potential_v, -0.4142427856479105_dp, 1e-7_dp, 'extended column wall')
     call near(column%minimum_potential_v, -1.7442851579105254_dp, 1e-7_dp, 'extended column valley')
+    call positive_edge()
   end subroutine column_height_limit
+
+  !> At 30 degrees the neutral edge is positive above a negative valley, and the outer potential falls from it to the
+  !! far 0 V; at 39 degrees it reaches 0 V at a finite distance (values from Python solve_presheath).
+  subroutine positive_edge()
+    type(fixed_reservoir_solver) :: still
+    type(presheath_result) :: edge
+    integer :: n
+    still%closure = 'presheath'
+    still%presheath_order = 48
+    still%far_tau = 10.0_dp
+    call still%solve_presheath(still_wind(30.0_dp), 'A', edge, status, message)
+    call ok('presheath A with a positive edge')
+    call near(edge%wall_potential_v, 1.595709550423557_dp, 1e-10_dp, 'positive-edge wall')
+    call near(edge%minimum_potential_v, -0.789557874795763_dp, 1e-10_dp, 'positive-edge valley')
+    call near(edge%band_potential_v, 0.16524374095760486_dp, 1e-10_dp, 'positive edge')
+    n = size(edge%outer_potential_v)
+    call check(all(edge%outer_potential_v > 0.0_dp) .and. &
+        all(edge%outer_potential_v(2:) < edge%outer_potential_v(:n - 1)), 'outer potential falls toward 0 V')
+    call near(edge%outer_potential_v(n), 2.7876554440735336e-06_dp, 1e-6_dp, 'outer potential at the far end')
+    call still%solve_presheath(still_wind(39.0_dp), 'A', edge, status, message)
+    call check(status == SHEATH_NUMERICAL_FAILURE .and. index(message, 'reaches 0 V') > 0, &
+        'outer potential reaching 0 V stops the march')
+  end subroutine positive_edge
 
   type(fixed_reservoir_input) function still_wind(elevation_deg) result(r)
     real(dp), intent(in) :: elevation_deg
