@@ -6,16 +6,22 @@ from typing import Literal
 
 import numpy as np
 from scipy.integrate import cumulative_trapezoid
-from scipy.optimize import brentq
+from scipy.optimize import brentq, root
 from ._constants import EPS0, QE
 from ._fixed_orbits import FixedReservoirOrbits
-from ._outer_well import OuterWellSeed, replacement_targets as replacement_targets, returning, solve_turning_region
+from ._outer_kinetics import LocalReturn, OuterProfile, segment_times, since_turn
+from ._outer_well import OuterWellSeed, replacement_targets as replacement_targets, solve_turning_region
 from .branch import BinnedEmission, FixedReservoir, MaxwellianEmission, classify_branch
 
 
 @dataclass(frozen=True)
 class PresheathSolution:
-    """Thin collisionless sheath in m and outer region in optical distance tau."""
+    """Thin collisionless sheath in m and outer region in optical distance tau.
+
+    replaced_return_* tabulate the emitted electrons that turn in the outer region and return replaced: far energies
+    [eV] and the number flux they bring back to the wall per unit far energy [m^-2 s^-1 eV^-1]. Both are empty when
+    every emitted electron either turns inside the sheath or escapes.
+    """
 
     branch: Literal["A", "B_out", "B_nw", "C"]
     wall_potential_v: float
@@ -28,83 +34,80 @@ class PresheathSolution:
     sheath_field_v_m: np.ndarray
     current_residual_a_m2: float
     outer_neutrality_residual_m3: float
+    replaced_return_energy_ev: np.ndarray
+    replaced_return_flux_m2_s_ev: np.ndarray
     outer_well_seed: OuterWellSeed | None = None
 
 
 class _Presheath(FixedReservoirOrbits):
-    def upward(self, depth, wall, tau_start, psi_start, extent):
-        """March from the band or valley toward the fixed far reservoir."""
-        taus, depths = [tau_start], [psi_start]
-        psi = np.asarray(psi_start)
-        photo = self.photo_density(wall, -psi, depth)
-        replacement = self.passing(psi, depth, -1)
-        reflected = self.panel(lambda v: self.wind(psi+v*v, 1)-self.wind(psi+v*v, -1),
-                               0.0, math.sqrt(depth-psi))
-        incoming = self.passing(psi, 0.0, 1)
-        initial = incoming + self.passing(psi, 0.0, -1) + reflected + np.exp(-tau_start)*(photo-replacement)
-        step, max_error = 0.002, abs(initial-self.ions(-psi))
-        while taus[-1] < extent and depths[-1] > 1e-8:
-            tau = min(taus[-1] + step, extent)
-            old_psi = np.array(depths[::-1])
-            old_tau = np.array(taus[::-1])
+    def march(self, depth, wall, tau, potential, end):
+        """Follow the outer neutral potential from the last point of a known profile to tau = end.
 
-            def excess(psi):
-                history = np.r_[psi, old_psi]
-                times = np.r_[tau, old_tau]
-                cuts = np.unique(np.sqrt(np.maximum(np.r_[history, depth] - psi, 0.0)))
-                speeds = cuts[:-1, None] + np.diff(cuts)[:, None]*self.x
-                energy = psi + speeds**2
-                turn = np.interp(energy, history, times)
-                reflected = (self.wind(energy, 1) - self.wind(energy, -1))*np.exp(turn-tau)
-                excess_reflected = np.sum(reflected * np.diff(cuts)[:, None] * self.w)
-                passing_delta = self.photo_density(wall, -psi, depth) - self.passing(np.asarray(psi), depth, -1)
-                return (self.passing(np.asarray(psi), 0, 1) + self.passing(np.asarray(psi), 0, -1)
-                        + excess_reflected + np.exp(-tau)*passing_delta - self.ions(-psi))
-
-            psi = _first_root_below(excess, depths[-1], 0.0, max(depths[-1]*1e-4, 1e-12))
-            if psi is None:
-                raise ArithmeticError(f"lost the upward neutral branch at tau={tau:g}")
-            max_error = max(max_error, abs(excess(psi)))
-            taus.append(tau)
-            depths.append(psi)
-            step = min(0.05, step * 1.3)
-        return np.array(taus), -np.array(depths), max_error
-
-    def above_positive_edge(self, depth, wall, band, extent):
-        """Follow the outer neutral potential from a positive edge band toward the far reservoir.
-
-        While the outer potential stays positive, no far electron with E >= 0 turns outside the sheath, so
-        the outward electrons only relax from the edge population toward the far wind; the band
-        -phi <= E < 0 stays trapped at the zero-speed far value.
+        Electrons with E >= depth leave the wall and escape, relaxing from the edge. Far electrons with
+        max(0, -phi) <= E < depth turned behind the current point: inside the sheath, where they keep the far inward
+        value, or on the profile. Orbits with E < 0 are closed at the far zero-speed value. Far electrons arriving
+        from ahead are taken unchanged, so with a drifting reservoir the potential must not fall below 0 V.
+        Returns the whole profile and the largest neutrality residual of the new points.
         """
-        def excess(phi, tau):
-            phi = np.asarray(phi, dtype=float)
-            psi = -phi
-            steady = (self.passing(psi, 0.0, 1) + self.passing(psi, 0.0, -1) + self.trapped_density(phi)
-                      - self.ions(phi))
-            reflected = self.panel(lambda v: self.wind(v*v - phi[..., None], 1) - self.wind(v*v - phi[..., None], -1),
-                                   np.sqrt(phi), np.sqrt(phi + depth))
-            edge = self.photo_density(wall, phi, depth) - self.passing(psi, depth, -1) + reflected
-            return steady + math.exp(-tau)*edge
+        taus, phis = [float(t) for t in tau], [float(p) for p in potential]
+        energy = depth + self.q**2
+        ends = np.asarray(phis)
+        low, high = np.minimum(ends[:-1], ends[1:]), np.maximum(ends[:-1], ends[1:])
+        widths = np.diff(taus)
+        theta = np.sum(segment_times(energy[:, None], low, high, widths, self.clock)[0], axis=-1)
+        change = self.weights*self.q*(self.photo(energy, wall) - self.wind(energy, -1))
+        scale = max(abs(p) for p in phis) + 1e-12
+        step, error = 0.002, 0.0
+        while taus[-1] < end*(1 - 1e-14):
+            dtau = min(step, end - taus[-1])
+            last = phis[-1]
 
-        taus, phis = [0.0], [band]
-        step, max_error = 0.002, abs(float(excess(band, 0.0)))
-        while taus[-1] < extent:
-            tau = min(taus[-1] + step, extent)
-            phi = _rising_root_near(lambda p: excess(p, tau), phis[-1], 0.0, 0.95*self.ion_limit)
-            if phi is None:
-                raise ArithmeticError(f"the outer potential reaches 0 V at tau={tau:g}, where far electrons "
-                                      "would turn outside the sheath")
-            if abs(phi - phis[-1]) > 0.05*phis[-1] + 1e-12:
-                if step < 1e-7:
-                    raise ArithmeticError(f"the outer neutral branch folds at tau={taus[-1]:g}")
-                step /= 4
+            def excess(phi):
+                now = theta + segment_times(energy, min(last, phi), max(last, phi), dtau, self.clock)[0]
+                psi = np.asarray(-phi)
+                value = (self.passing(psi, 0.0, 1) + self.passing(psi, 0.0, -1) + self.trapped_density(phi)
+                         + np.sum(change*np.exp(-now)/np.sqrt(energy + phi)) - self.ions(phi))
+                if not self.symmetric and depth > max(-phi, 0.0):
+                    value += self.turned_back(phi, depth, np.r_[low, min(last, phi)], np.r_[high, max(last, phi)],
+                                              np.r_[widths, dtau], last)
+                return float(value)
+
+            # Bracket around the linear extrapolation of the last two points.
+            slope = (phis[-1] - phis[-2])/(taus[-1] - taus[-2]) if len(taus) > 1 and taus[-1] > taus[-2] else 0.0
+            # Far electrons of a drifting reservoir would turn ahead below min(0, last): no root is taken there.
+            floor = -depth if self.symmetric else max(-depth, min(0.0, last))
+            guess = min(max(last + slope*dtau, floor), 0.95*self.ion_limit)
+            phi = _root_near(excess, guess, floor, 0.95*self.ion_limit, 0.2*abs(slope*dtau))
+            if phi is None and floor > -depth and _root_near(excess, guess, -depth, floor, 0.0) is not None:
+                raise ArithmeticError(f"the outer potential falls below 0 V at tau={taus[-1] + dtau:g}, where far "
+                                      "electrons of the drifting reservoir would turn ahead")
+            if phi is None or abs(phi - last) > 0.05*scale:
+                if dtau < 1e-7:
+                    raise ArithmeticError(f"the outer neutral root vanishes at tau={taus[-1]:g} (phi={last:.3g} V): "
+                                          "no potential nearby balances the replaced electrons, as near a sonic "
+                                          "ion flow")
+                step = dtau/4
                 continue
-            max_error = max(max_error, abs(float(excess(phi, tau))))
-            taus.append(tau)
+            error = max(error, abs(excess(phi)))
+            theta = theta + segment_times(energy, min(last, phi), max(last, phi), dtau, self.clock)[0]
+            low, high, widths = np.r_[low, min(last, phi)], np.r_[high, max(last, phi)], np.r_[widths, dtau]
+            taus.append(taus[-1] + dtau)
             phis.append(phi)
-            step = min(0.05, step * 1.3)
-        return np.array(taus), np.array(phis), max_error
+            scale = max(scale, abs(phi))
+            step = min(0.05, dtau*1.3)
+        return np.array(taus), np.array(phis), error
+
+    def turned_back(self, phi, depth, low, high, widths, last):
+        """Excess of the far outward-moving electrons below depth that turned behind, over the far outward value."""
+        bottom = max(0.0, -phi)
+        speeds = np.sqrt(np.clip(np.r_[bottom, -last, depth] + phi, bottom + phi, depth + phi))
+        speeds = np.unique(speeds)
+        angle = np.pi*self.x/2
+        speed = speeds[:-1, None] + np.diff(speeds)[:, None]*np.sin(angle)**2
+        weight = np.diff(speeds)[:, None]*np.pi*np.sin(angle)*np.cos(angle)*self.w
+        energy = speed*speed - phi
+        theta = since_turn(energy, low, high, widths, self.clock)
+        return np.sum(weight*(self.wind(energy, 1) - self.wind(energy, -1))*np.exp(-theta))
 
     def edge_above_valley(self, depth):
         """Neutral edge height above a valley at -depth and the mean charge excess below it.
@@ -199,10 +202,7 @@ class _Presheath(FixedReservoirOrbits):
         band = h - d
         wall = self.barrier(d) - d
         self.check_wall(wall, -d)
-        if band > 0:
-            tau, outer_phi, err = self.above_positive_edge(d, wall, band, extent)
-        else:
-            tau, outer_phi, err = self.upward(d, wall, 0, -band, extent)
+        tau, outer_phi, err = self.march(d, wall, [0.0], [band], extent)
 
         left = self.sheath_segment(lambda h: self.surface_excess(h, d, wall), -d, wall, 1)
         right = self.sheath_segment(lambda h: self.upstream_edge_excess(h, d, wall), -d, band, 1,
@@ -213,100 +213,161 @@ class _Presheath(FixedReservoirOrbits):
         return self.result("A", wall, band, -d, tau, outer_phi, (z, phi, field), 0, err)
 
     def outer_well(self, seed, nodes, extent):
+        """B_out whose edge is the fold of the outer neutral curve."""
         region = solve_turning_region(self, seed, nodes)
         depth = region.seed.minimum_depth_v
         wall = region.wall
         band = region.seed.band_above_minimum_v - depth
         self.check_wall(wall, band)
-        tau_min = region.seed.minimum_tau
-        far_tau, far_phi, err = self.upward(depth, wall, tau_min, depth, tau_min+extent)
-        inner = self.monotone_wall(band, wall, depth, lambda energy: region.returning_phase(self, energy))
-        return self.result("B_out", wall, band, -depth, np.r_[region.tau[::-1], far_tau[1:]],
-                           np.r_[region.potential_v[::-1], far_phi[1:]], inner, region.current,
-                           max(err, region.neutrality_error), region.seed)
+        tau, phi, err = self.march(depth, wall, region.tau, region.potential_v, region.tau[-1] + extent)
+        inner = self.flip(self.sheath_segment(self.wall_side(band, wall, region.profile), band, wall, 1,
+                                              asymptotic_start=True))
+        return self.result("B_out", wall, band, -depth, tau, phi, inner, region.current,
+                           max(err, region.neutrality_error), region.profile, region.seed)
 
-    def no_well(self, extent):
-        # Without a valley every far electron reaches the wall and returning electrons only add to them, so the
-        # wall current is at least escape(0) - source: it cannot vanish when every emitted electron escapes at 0 V.
-        if self.escape_for_zero_current(0) > self.source:
-            raise ArithmeticError("every emitted electron escapes at 0 V, so no monotone outer solution carries "
-                                  "zero current")
-        g0 = self.wind(0.0, 1)
-        far_outward = self.passing(np.asarray(0.0), 0, -1)
+    def coupled(self, branch, nodes, extent):
+        """A with a positive valley, B_nw, or B_out with a regular edge: sheath and outer profile solved together.
 
-        def march(wall):
-            taus, depths = [extent + 6, extent], [0.0, 0.0]
-            err = 0.0
-            while taus[-1] > 0:
-                tau = max(0.0, taus[-1] - (0.1 if taus[-1] > 1.0 else 0.02))
-                past_psi = np.array(depths[::-1])
-                past_tau = np.array(taus[::-1])
+        The unknowns are the outer potentials at tau = extent * (k / (nodes - 1))**3, the wall potential and for A
+        the valley potential; the equations are neutrality at every node, zero wall current and for A a field-free
+        edge (zero Sagdeev area above the valley). Seeds come from the local closure with eta = 1, 0.5 and 0.
+        """
+        if branch == "B_nw" and self.escape_for_zero_current(0) > self.source:
+            # Every far electron reaches the wall and returning electrons only add to them.
+            raise ArithmeticError("every emitted electron escapes at 0 V, so no outer solution without a valley "
+                                  "carries zero current")
+        valley = branch == "A"
+        tau = extent*np.linspace(0.0, 1.0, nodes)**3
+        tail = max(1.0, 0.25*extent)
+        count = nodes
+        x, w = self.x, self.w
 
-                def back(energy, psi):
-                    turn = np.interp(energy, np.r_[psi, past_psi], np.r_[tau, past_tau])
-                    return returning(self.photo(energy, wall), g0, g0, turn, tau)
+        def unpack(state):
+            p = state[:count]
+            return p, state[count], state[count + 1] if valley else p[0]
 
-                def excess(psi):
-                    cuts = np.sqrt(np.maximum(np.r_[psi, past_psi] - psi, 0))
-                    below = np.sum(self.split_panel(lambda v: back(psi+v*v, psi), cuts[:-1], cuts[1:], -psi, wall))
-                    wind = self.passing(np.asarray(psi), 0, 1) + (1-np.exp(-tau))*(
-                        self.passing(np.asarray(psi), 0, -1) + g0*math.sqrt(-psi))
-                    return (wind + np.exp(-tau)*self.photo_density(wall, -psi)
-                            + below - self.ions(-psi))
+        def residual(state):
+            p, wall, floor = unpack(state)
+            if (not np.all(np.isfinite(state)) or not 0 < floor <= p[0] < wall < self.ion_limit
+                    or np.max(p) >= self.ion_limit or (valley and floor >= p[0])):
+                return np.full(state.shape, 1e2)
+            profile = OuterProfile(self, tau, p, tail, wall, floor)
+            density = np.array([profile.node_density(k) for k in range(count)])
+            current = profile.wall_flux() - self.emission.flux_above(wall - floor) - self.ion_flux
+            values = np.r_[density - self.ions(p), current]
+            if valley:
+                span = p[0] - floor
+                values = np.r_[values, np.dot(2*x*w, self.upstream_side(floor, wall, profile)(span*x*x))]
+            return values
 
-                floor = max(depths[-1] - 4, -0.999999*self.ion_limit)
-                psi = _first_root_below(excess, depths[-1], floor, max(1e-14, abs(depths[-1])*1e-3))
-                if psi is None:
-                    return None
-                err = max(err, abs(excess(psi)))
-                taus.append(tau)
-                depths.append(psi)
-            psi = depths[-1]
-            cuts = np.sqrt(np.maximum(np.asarray(depths[::-1])-psi, 0))
-            flux = np.sum(self.split_panel(lambda v: v*back(psi+v*v, psi), cuts[:-1], cuts[1:], -psi, wall))
-            current = self.influx(0) + flux - self.emission.flux_above(wall + psi) - self.ion_flux
-            return current, np.array(taus[::-1]), np.array(depths[::-1]), err
+        seeds = []
+        for eta in (1.0, 0.5, 0.0):
+            try:
+                seeds.append(self.local_valley(eta) if valley else self.local_edge(eta))
+            except ArithmeticError:
+                pass
+        if not seeds:
+            raise ArithmeticError(f"the local closure gives no seed for {branch}")
+        failure = "the coupled outer collocation did not converge"
+        for wall0, band0, floor0 in seeds:
+            for bump in (0.0, 1.0):
+                start = band0*np.exp(-tau) + bump*min(0.2*self.clock**2, max(0.3, wall0/2))*(
+                    -np.expm1(-tau/0.2))*np.exp(-tau)
+                state = np.r_[start, wall0, floor0] if valley else np.r_[start, wall0]
+                fit = root(residual, state, method="hybr", options={"xtol": 1e-12})
+                if not np.max(np.abs(residual(fit.x))) < 1e-9:
+                    continue
+                try:
+                    return self.accept_coupled(branch, fit.x, tau, tail, unpack, residual)
+                except ArithmeticError as error:
+                    failure = str(error)
+        raise ArithmeticError(failure)
 
-        def current(wall):
-            profile = march(wall)
-            return profile[0] if profile is not None else math.nan
-
-        def wall_at(fraction):
-            # Escaping emission at 0 V as a fraction of the outward far-wind density.
-            def gap(wall):
-                return self.photo_density(wall, 0.0, 0.0) - fraction*far_outward
-
-            if gap(0.0) <= 0:
-                return math.nan
-            top = 1.0
-            while gap(top) > 0 and top < 1e6:
-                top *= 2
-            return brentq(gap, 0.0, top, xtol=1e-14)
-
-        grid = np.r_[np.linspace(0.02, 0.98, 18), np.arange(0.981, 0.996, 0.001)]
-        previous = None
-        for fraction in reversed(grid):
-            wall = wall_at(fraction)
-            value = current(wall) if math.isfinite(wall) else math.nan
-            if math.isfinite(value):
-                if previous is not None and (value == 0 or np.signbit(value) != np.signbit(previous[1])):
-                    wall = brentq(current, previous[0], wall, xtol=1e-12)
-                    break
-                previous = wall, value
-            else:
-                previous = None
+    def accept_coupled(self, branch, state, tau, tail, unpack, residual):
+        p, wall, floor = unpack(state)
+        dip = float(np.min(p))
+        if branch != "A" and p[1] > p[0]:
+            # The sheath falls to the edge, so a rising outer potential would make the edge a valley.
+            raise ArithmeticError(f"the outer potential rises from the {branch} edge")
+        if branch == "B_nw" and dip < -1e-6:
+            raise ArithmeticError("the outer potential dips below 0 V: an outer valley (B_out)")
+        if branch == "B_out" and dip >= -1e-6:
+            raise ArithmeticError("the outer potential has no valley below 0 V (B_nw)")
+        # A finite jump at the edge satisfies neutrality at every node; check a point the solver never saw.
+        probe = OuterProfile(self, np.insert(tau, 1, tau[1]/2), np.insert(p, 1, (p[0] + p[1])/2), tail, wall, floor)
+        mismatch = abs(probe.node_density(1) - self.ions((p[0] + p[1])/2))
+        if mismatch > 1e-3:
+            raise ArithmeticError(f"the outer neutral potential jumps at the {branch} edge (midpoint residual "
+                                  f"{mismatch:.2g})")
+        profile = OuterProfile(self, tau, p, tail, wall, floor)
+        values = residual(state)
+        self.check_wall(wall, floor)
+        if branch == "A":
+            left = self.sheath_segment(self.wall_side(floor, wall, profile), floor, wall, 1)
+            right = self.sheath_segment(self.upstream_side(floor, wall, profile), floor, p[0], 1, asymptotic=True)
+            z = np.r_[left[0][-1] - left[0][::-1], left[0][-1] + right[0][1:]]
+            inner = z, np.r_[left[1][::-1], right[1][1:]], np.r_[left[2][::-1], -right[2][1:]]
+            minimum = floor
         else:
-            raise ArithmeticError("no current-balanced monotone outer solution found")
-        residual, tau, psi, err = march(wall)
-        band = -psi[0]
-        self.check_wall(wall, band)
+            inner = self.flip(self.sheath_segment(self.wall_side(floor, wall, profile), floor, wall, 1,
+                                                  asymptotic_start=True))
+            minimum = dip if branch == "B_out" else None
+        return self.result(branch, wall, p[0], minimum, tau, p, inner, values[len(p)],
+                           np.max(np.abs(values[:len(p)])), profile)
 
-        def back(energy):
-            turn = np.interp(energy, psi, tau)
-            return returning(self.photo(energy, wall), g0, g0, turn, 0)
+    def local_wall(self, floor, eta):
+        """Zero-current wall potential of the local closure with a positive lowest sheath potential."""
+        need = self.influx(0.0) + 0.5*eta*self.wind(0.0, 1)*floor - self.ion_flux
 
-        inner = self.monotone_wall(band, wall, 0, back)
-        return self.result("B_nw", wall, band, None, tau[:-1], -psi[:-1], inner, residual, err)
+        def gap(wall):
+            return eta*self.emission.flux_above(wall - floor) + (1 - eta)*self.emission.flux_above(wall) - need
+
+        if need <= 0 or gap(floor) < 0:
+            return math.nan
+        top = floor + 1.0
+        while gap(top) > 0 and top < 1e6:
+            top *= 2
+        return brentq(gap, floor, top, xtol=1e-14) if gap(top) <= 0 else math.nan
+
+    def local_edge(self, eta):
+        """Wall, edge and edge potentials of the local closure without a valley."""
+        def edge(band):
+            wall = self.local_wall(band, eta)
+            if not band < wall < self.ion_limit:
+                return math.nan
+            return float(self.wall_side(band, wall, LocalReturn(self, wall, band, eta))(np.zeros(1))[0])
+
+        bracket = _sign_change(edge, min(0.8*self.ion_limit, 4*self.clock**2)*np.geomspace(1e-6, 1.0, 120))
+        if bracket is None:
+            raise ArithmeticError("the local closure has no neutral edge without a valley")
+        band = brentq(edge, *bracket, xtol=1e-14)
+        return self.local_wall(band, eta), band, band
+
+    def local_valley(self, eta):
+        """Wall, edge and valley potentials of the local closure with a positive valley."""
+        def candidate(valley):
+            wall = self.local_wall(valley, eta)
+            if not valley < wall < self.ion_limit:
+                return math.nan, math.nan
+            excess = self.upstream_side(valley, wall, LocalReturn(self, wall, valley, eta))
+            span = min(0.95*self.ion_limit, valley + 3*self.clock**2) - valley
+            h = span*np.unique(np.r_[np.geomspace(1e-13, 1e-3, 30), np.linspace(0.0, 1.0, 300)**2])
+            values = excess(h)
+            if not values[0] > 0:
+                return math.nan, math.nan
+            rising = np.flatnonzero((values[:-1] < 0) & (values[1:] >= 0))
+            if not rising.size:
+                return math.nan, math.nan
+            i = rising[0]
+            edge = brentq(lambda v: float(excess(np.array([v]))[0]), h[i], h[i + 1], xtol=1e-15)
+            return edge, np.dot(2*self.x*self.w, excess(edge*self.x**2))
+
+        valleys = min(0.5*self.ion_limit, 4*self.clock**2)*np.geomspace(1e-4, 0.98, 120)
+        bracket = _sign_change(lambda v: candidate(v)[1], valleys)
+        if bracket is None:
+            raise ArithmeticError("the local closure has no positive valley")
+        valley = brentq(lambda v: candidate(v)[1], *bracket, xtol=1e-14)
+        return self.local_wall(valley, eta), valley + candidate(valley)[0], valley
 
     def weak_emission(self, extent):
         def balance(depth):
@@ -324,7 +385,7 @@ class _Presheath(FixedReservoirOrbits):
                                         d, 0.0, max(d*1e-5, 1e-12))
         if edge is None or edge >= d:
             raise ArithmeticError("no negative-potential neutral edge found above the wall")
-        tau, outer_phi, err = self.upward(d, -d, 0, edge, extent)
+        tau, outer_phi, err = self.march(d, -d, [0.0], [-edge], extent)
         inner = self.sheath_segment(
             lambda x: -self.upstream_edge_excess(d-edge-x, d, -d), -edge, -d, -1,
             asymptotic_start=True
@@ -337,19 +398,32 @@ class _Presheath(FixedReservoirOrbits):
         if not lower < wall < self.ion_limit:
             raise ArithmeticError("wall is outside the unblocked positive-drop ion fluid branch")
 
-    def monotone_wall(self, band, wall, depth, back):
-        def excess(delta):
-            phi = band + delta
-            zero = np.sqrt(np.maximum(phi, delta))
-            low, top = np.sqrt(delta), np.sqrt(phi + depth)
-            middle = np.clip(zero, low, top)
-            returning = self.split_panel(lambda v: back(v*v-phi[:, None]), low, middle, phi, wall)
-            returning += self.split_panel(lambda v: back(v*v-phi[:, None]), middle, top, phi, wall)
-            photo = self.photo_density(wall, phi) + self.photo_density(wall, phi, high=-band)
-            return self.passing(-phi, depth, 1) + photo + returning - self.ions(phi)
+    def wall_side(self, floor, wall, returns):
+        """Charge excess between the lowest sheath potential floor and the wall, as a function of h = phi - floor.
 
-        z, phi, field = self.sheath_segment(excess, band, wall, 1, asymptotic_start=True)
-        return z[-1]-z[::-1], phi[::-1], field[::-1]
+        Emission below -floor turns inside the sheath and returns unchanged; above it the edge return comes back.
+        """
+        def excess(h):
+            phi = floor + np.asarray(h, dtype=float)
+            return (2*self.photo_density(wall, phi, high=-floor) + self.photo_density(wall, phi, low=-floor)
+                    + returns.returning_density(phi, -floor, -math.inf) - self.ions(phi))
+        return excess
+
+    def upstream_side(self, valley, wall, returns):
+        """Charge excess between a positive valley and the edge, as a function of h = phi - valley.
+
+        Orbits below -valley are closed between the valley and the outer region, so both legs carry the edge return.
+        """
+        def excess(h):
+            phi = valley + np.asarray(h, dtype=float)
+            return (self.photo_density(wall, phi, low=-valley) + returns.returning_density(phi, -math.inf, -valley)
+                    - self.ions(phi))
+        return excess
+
+    @staticmethod
+    def flip(segment):
+        z, phi, field = segment
+        return z[-1] - z[::-1], phi[::-1], field[::-1]
 
     def sheath_segment(self, excess, start, end, direction, *, asymptotic=False, asymptotic_start=False):
         span = abs(end-start)
@@ -367,6 +441,10 @@ class _Presheath(FixedReservoirOrbits):
             raise ArithmeticError("Poisson first integral is negative on the collisionless segment")
         stop = -4 if asymptotic else None
         begin = 8 if asymptotic_start else 0
+        if asymptotic_start:
+            # Next to a neutral edge the field vanishes to rounding; start past the last zero within 1e-3 of the span.
+            near = np.flatnonzero((field_squared <= 0) & (h < 1e-3*span))
+            begin = max(begin, near[-1] + 1 if near.size else 0)
         e = np.sqrt(np.maximum(field_squared[begin:stop], 0))
         y = y[begin:stop]
         if np.any(e[1:] <= 0) or (asymptotic_start and e[0] <= 0):
@@ -378,43 +456,67 @@ class _Presheath(FixedReservoirOrbits):
         z = cumulative_trapezoid(integrand, y, initial=0)
         return z, start + direction*y*y, e
 
-    def result(self, branch, wall, band, minimum, taus, outer, inner, current, error, seed=None):
-        return PresheathSolution(branch, wall, band, minimum, taus, outer, *inner,
-                                 current*QE*self.speed*self.density, error*self.density, seed)
+    def result(self, branch, wall, band, minimum, taus, outer, inner, current, error, returns=None, seed=None):
+        end = float(outer[-1])
+        if abs(end) > 0.01*self.clock**2:
+            # The far reservoir can have another neutral potential, which the outer region then settles at.
+            raise ArithmeticError(f"the outer potential settles at {end:.3g} V by tau={taus[-1]:g} instead of "
+                                  "returning to the far 0 V")
+        energy, phase = returns.return_table() if returns is not None else (np.empty(0), np.empty(0))
+        return PresheathSolution(branch, wall, band, minimum, np.asarray(taus), np.asarray(outer), *inner,
+                                 current*QE*self.speed*self.density, error*self.density, energy,
+                                 0.5*phase*self.speed*self.density, seed)
 
 
-def _first_root_below(function, upper, floor, step):
-    right, f_right = upper, function(upper)
-    while right > floor:
-        left = max(right - step, floor)
-        if left == right:
-            return None
-        f_left = function(left)
-        if f_left == 0 or np.signbit(f_left) != np.signbit(f_right):
-            return brentq(function, left, right, xtol=1e-15)
-        right, f_right = left, f_left
-        step *= 1.5
+def _sign_change(function, grid):
+    """First bracket of a sign change of function on grid; where it is undefined (nan) next to a defined value, the
+    cell is bisected toward the undefined side, since a narrow defined window can hold the change."""
+    values = [function(x) for x in grid]
+    for i in range(len(grid) - 1):
+        a, b, fa, fb = grid[i], grid[i + 1], values[i], values[i + 1]
+        if math.isfinite(fa) and math.isfinite(fb):
+            if fa == 0 or np.signbit(fa) != np.signbit(fb):
+                return a, b
+            continue
+        if math.isfinite(fa) == math.isfinite(fb):
+            continue
+        defined, undefined, reference = (a, b, fa) if math.isfinite(fa) else (b, a, fb)
+        for _ in range(50):
+            middle = (defined + undefined)/2
+            value = function(middle)
+            if not math.isfinite(value):
+                undefined = middle
+            elif value == 0 or np.signbit(value) != np.signbit(reference):
+                return min(defined, middle), max(defined, middle)
+            else:
+                defined = middle
     return None
 
 
-def _rising_root_near(function, guess, floor, ceiling):
-    """Root next to guess where the function rises through zero, kept inside (floor, ceiling)."""
+def _root_near(function, guess, floor, ceiling, width=0.0):
+    """Neutral root nearest to guess inside (floor, ceiling), from a bracket widened on both sides."""
     value = function(guess)
     if value == 0:
         return guess
-    step = max(abs(guess)*1e-4, 1e-12)
-    near = guess
-    upward = value < 0
-    while True:
-        far = min(near + step, ceiling) if upward else max(near - step, floor)
-        if far == near:
+    width = max(width, abs(guess)*1e-4, 1e-9)
+    left = right = guess
+    f_left = f_right = value
+    for _ in range(80):
+        lo, hi = max(floor, guess - width), min(ceiling, guess + width)
+        if lo < left:
+            f_lo = function(lo)
+            if f_lo == 0 or np.signbit(f_lo) != np.signbit(f_left):
+                return brentq(function, lo, left, xtol=1e-15)
+            left, f_left = lo, f_lo
+        if hi > right:
+            f_hi = function(hi)
+            if f_hi == 0 or np.signbit(f_hi) != np.signbit(f_right):
+                return brentq(function, right, hi, xtol=1e-15)
+            right, f_right = hi, f_hi
+        if lo <= floor and hi >= ceiling:
             return None
-        f_far = function(far)
-        if (f_far >= 0) if upward else (f_far < 0):
-            low, high = (near, far) if upward else (far, near)
-            return brentq(function, low, high, xtol=1e-15)
-        near = far
-        step *= 1.5
+        width *= 1.8
+    return None
 
 
 def _first_rising_root_below(function, upper, floor, step):
@@ -434,7 +536,7 @@ def _first_rising_root_below(function, upper, floor, step):
 
 def solve_presheath(reservoir: FixedReservoir, emission: MaxwellianEmission | BinnedEmission,
                     branch: Literal["A", "B_out", "B_nw", "C"], *,
-                    seed: OuterWellSeed | None = None, nodes: int = 65, order: int = 96,
+                    seed: OuterWellSeed | None = None, nodes: int = 33, order: int = 96,
                     far_tau: float = 16.0) -> PresheathSolution:
     """Solve one branch of the collisionless sheath plus quasi-neutral outer region.
 
@@ -444,6 +546,11 @@ def solve_presheath(reservoir: FixedReservoir, emission: MaxwellianEmission | Bi
     stops short of its asymptotic neutral edge.
     A numerical failure raises ArithmeticError. Pass a nearby B_out solution's
     outer_well_seed for continuation, especially for shallow outer minima.
+    nodes counts the outer collocation nodes: of the B_out turning region between the valley and a fold edge, or of
+    the whole outer profile for A with a positive valley, B_nw and B_out with a regular edge.
+    The outer region replaces electrons at a fixed rate in time: along an orbit the deviation from the
+    replacement target decays as exp(-int sqrt(T_ref) dtau / sqrt(E + phi)), with T_ref the largest far electron
+    (core) temperature.
     """
     if not isinstance(emission, (MaxwellianEmission, BinnedEmission)) or not emission.flux_above(0.0) > 0:
         raise ValueError("the presheath solver requires positive Maxwellian or binned emission")
@@ -453,33 +560,57 @@ def solve_presheath(reservoir: FixedReservoir, emission: MaxwellianEmission | Bi
         raise ValueError("use an odd node count >= 9, quadrature order >= 24 and far_tau in [1, 50]")
     if seed is not None and branch != "B_out":
         raise ValueError("only B_out uses an outer-well seed")
+    if branch not in ("A", "B_out", "B_nw", "C"):
+        raise ValueError("branch must be A, B_out, B_nw or C")
+    if seed is not None:
+        if not all(math.isfinite(v) and v > 0 for v in (
+            seed.minimum_depth_v, seed.band_above_minimum_v, seed.minimum_tau, seed.escaping_flux_m2_s
+        )):
+            raise ValueError("all outer-well seed parameters must be positive and finite")
+        if seed.turning_path:
+            path = np.asarray(seed.turning_path)
+            if (path.ndim != 2 or path.shape[1] != 2 or not np.all(np.isfinite(path))
+                    or path[0, 0] != 0 or path[-1, 0] != 1 or np.any(np.diff(path[:, 0]) <= 0)):
+                raise ValueError("the outer-well seed path must have increasing coordinates from 0 to 1")
     model = _Presheath(reservoir, emission, order)
-    if branch == "B_nw":
-        return model.no_well(far_tau)
     if branch == "C":
         return model.weak_emission(far_tau)
-    if branch not in ("A", "B_out"):
-        raise ValueError("branch must be A, B_out, B_nw or C")
-    if seed is None:
-        marginal = classify_branch(reservoir, emission)
-        if marginal.neutral_depth_v is None:
-            raise ArithmeticError("could not seed the branch from the hypothetical neutral minimum")
-        depth = marginal.neutral_depth_v
-        if branch == "A":
-            return model.inside_well(depth, far_tau)
-        flux = reservoir.inward_flux(depth)-reservoir.ion_flux_m2_s
-        seed = OuterWellSeed(depth, 0.035*depth, 0.04, flux)
+    if branch == "B_nw":
+        return model.coupled("B_nw", nodes, far_tau)
+    if seed is not None:
+        return model.outer_well(seed, nodes, far_tau)
+    failures = []
+    criterion = classify_branch(reservoir, emission)
+    depth = criterion.neutral_depth_v
+    if branch == "A":
+        # A valley at or below 0 V decouples the sheath from the outer region; a positive one does not.
+        if depth is not None:
+            try:
+                return model.inside_well(depth, far_tau)
+            except ArithmeticError as error:
+                failures.append(f"valley at or below 0 V: {error}")
         try:
-            return model.outer_well(seed, nodes, far_tau)
-        except ArithmeticError:
-            seed = OuterWellSeed(0.4*depth, 0.9*depth, 0.8, flux)
-    if not all(math.isfinite(v) and v > 0 for v in (
-        seed.minimum_depth_v, seed.band_above_minimum_v, seed.minimum_tau, seed.escaping_flux_m2_s
-    )):
-        raise ValueError("all outer-well seed parameters must be positive and finite")
-    if seed.turning_path:
-        path = np.asarray(seed.turning_path)
-        if (path.ndim != 2 or path.shape[1] != 2 or not np.all(np.isfinite(path))
-                or path[0, 0] != 0 or path[-1, 0] != 1 or np.any(np.diff(path[:, 0]) <= 0)):
-            raise ValueError("the outer-well seed path must have increasing coordinates from 0 to 1")
-    return model.outer_well(seed, nodes, far_tau)
+            return model.coupled("A", nodes, far_tau)
+        except ArithmeticError as error:
+            failures.append(f"positive valley: {error}")
+        raise ArithmeticError("; ".join(failures))
+    if depth is not None:
+        flux = reservoir.inward_flux(depth) - reservoir.ion_flux_m2_s
+        # The valley lies near the neutral depth, with an edge r * depth above it at tau of about 0.06 r. The turning
+        # region closes as the ratio of the emission to the far phase density at the valley rises to 1, about as
+        # r = 1.5 (1 - ratio)^2.
+        widths = [0.035, 0.15, 0.5, 2.0]
+        if criterion.ratio is not None and criterion.ratio < 1:
+            widths.insert(0, 1.5*(1 - criterion.ratio)**2)
+        for width in widths:
+            start = OuterWellSeed(depth, width*depth, min(0.2, max(1e-12, 0.06*width)), flux)
+            try:
+                return model.outer_well(start, nodes, far_tau)
+            except ArithmeticError as error:
+                failure = error
+        failures.append(f"fold edge: {failure}")
+    try:
+        return model.coupled("B_out", nodes, far_tau)
+    except ArithmeticError as error:
+        failures.append(f"regular edge: {error}")
+    raise ArithmeticError("; ".join(failures))

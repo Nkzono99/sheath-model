@@ -83,7 +83,9 @@ class Replacement:
 
     Speeds are in sqrt(eV) (v = w * sqrt(2e/m_e)) and distributions are per sqrt(eV).
     Outgoing far-wind electrons that turned at tau_turn and emitted electrons that left
-    the edge at tau = 0 relax toward the far outgoing distribution as exp(-(tau - tau_turn)).
+    the edge at tau = 0 relax toward the far outgoing distribution as exp(-theta), with
+    theta = int sqrt(T_e) dtau / w the time spent on the way: slow electrons are replaced first.
+    Orbits below the far 0 V are closed and hold the far zero-speed value.
     """
 
     def __init__(self, data):
@@ -98,6 +100,7 @@ class Replacement:
         self.depth = -data["minimum_potential_v"]
         self.tau = np.asarray(data["outer_tau"])
         self.psi = -np.asarray(data["outer_potential_v"])
+        self.clock = math.sqrt(self.temperature)
 
     def wind(self, speed):
         """Far reservoir per sqrt(eV); positive speed moves toward the wall."""
@@ -112,35 +115,52 @@ class Replacement:
     def depth_at(self, tau):
         return float(np.interp(tau, self.tau, self.psi, right=0.0))
 
+    def residence(self, energy, start, end):
+        """Replacement exponent between optical distances start and end at far energies E.
+
+        The potential is linear between nodes, where the time over a piece is its length over the mean speed.
+        """
+        energy = np.asarray(energy, dtype=float)[..., None]
+        start = np.asarray(start, dtype=float)[..., None]
+        knots = np.r_[self.tau[self.tau < end], end]
+        low, high = np.clip(knots[:-1], start, end), np.clip(knots[1:], start, end)
+        speed_low = np.sqrt(np.maximum(energy - np.interp(low, self.tau, self.psi, right=0.0), 0.0))
+        speed_high = np.sqrt(np.maximum(energy - np.interp(high, self.tau, self.psi, right=0.0), 0.0))
+        return np.sum(2*self.clock*(high - low)/np.maximum(speed_low + speed_high, 1e-150), axis=-1)
+
     def parts(self, tau, w):
         """Components at signed speed w (positive away from the wall)."""
         psi = self.depth_at(tau)
         energy = psi + w * w
-        inward = np.where(w < 0, self.wind(np.sqrt(energy)), 0.0)
-        target_out = self.wind(-np.sqrt(energy))
+        far = np.sqrt(np.maximum(energy, 0.0))
+        closed = energy < 0
+        inward = np.where(w < 0, self.wind(far), 0.0)
+        target_out = self.wind(-far)
         out = w >= 0
         turn = np.interp(energy, self.psi[::-1], self.tau[::-1])
-        reflected = out & (energy < self.depth)
+        reflected = out & ~closed & (energy < self.depth)
         emitted = out & (energy >= self.depth)
-        keep_reflected = np.exp(-(tau - turn))
-        keep_emitted = math.exp(-tau)
-        green = np.where(reflected, self.wind(np.sqrt(energy)) * keep_reflected, 0.0)
+        keep_reflected = np.exp(-self.residence(energy, np.minimum(turn, tau), tau))
+        keep_emitted = np.exp(-self.residence(energy, 0.0, tau))
+        green = np.where(reflected, self.wind(far) * keep_reflected, 0.0)
         orange = np.where(emitted, self.photo(energy + self.wall) * keep_emitted, 0.0)
         yellow = np.where(reflected, target_out * (1 - keep_reflected), 0.0)
         yellow = yellow + np.where(emitted, target_out * (1 - keep_emitted), 0.0)
-        target = np.where(out, target_out, self.wind(np.sqrt(energy)))
+        yellow = yellow + np.where(out & closed, target_out, 0.0)
+        target = np.where(out, target_out, self.wind(far))
         return {"psi": psi, "blue": inward, "green": green, "yellow": yellow, "orange": orange, "target": target}
 
 
 def check_neutrality(model, data):
-    """The reconstructed outer distribution must carry the ion density of the solver."""
+    """The reconstructed outer distribution must carry the ion density of the solver at its nodes."""
     reservoir = reservoir_of(data["inputs"])
     worst = 0.0
-    for tau in (0.0, 0.3, 1.0, 3.0, 8.0):
+    for sample in (0.0, 0.3, 1.0, 3.0, 8.0):
+        tau = model.tau[np.argmin(abs(model.tau - sample))]
         psi = model.depth_at(tau)
         cut = math.sqrt(model.depth - psi)
-        w = np.r_[-np.geomspace(40, 1e-9, 4000), np.linspace(0, cut, 3000, endpoint=False),
-                  cut + np.geomspace(1e-9, 40, 4000)]
+        w = np.r_[-np.geomspace(40, 1e-9, 16000), np.linspace(0, cut, 12000, endpoint=False),
+                  cut + np.geomspace(1e-9, 40, 16000)]
         parts = model.parts(tau, w)
         total = np.trapezoid(parts["blue"] + parts["green"] + parts["yellow"] + parts["orange"], w)
         ions = reservoir.ion_density(-psi)
@@ -161,7 +181,7 @@ def draw(data, output):
     per = 1e6 / model.unit / values["density_m3"]  # per sqrt(eV) -> n_i per 10^3 km/s
 
     fig = plt.figure(figsize=(14.4, 7.0))
-    fig.text(0.065, 0.955, "外へ向かう電子だけが、進んだ道のりに応じて太陽風の分布へ入れ替わる",
+    fig.text(0.065, 0.955, "外へ向かう電子だけが、とどまった時間に応じて太陽風の分布へ入れ替わる（遅い電子ほど早い）",
              size=17, color=INK)
     fig.text(0.065, 0.912, (
         f"固定入射モデル A、太陽高度 {values['sun_elevation_deg']:.0f}°、"
