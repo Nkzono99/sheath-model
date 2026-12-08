@@ -19,8 +19,9 @@ class PresheathSolution:
     """Thin collisionless sheath in m and outer region in optical distance tau.
 
     replaced_return_* tabulate the emitted electrons that turn in the outer region and return replaced: far energies
-    [eV] and the number flux they bring back to the wall per unit far energy [m^-2 s^-1 eV^-1]. Both are empty when
-    every emitted electron either turns inside the sheath or escapes.
+    [eV], the number flux they bring back to the wall per unit far energy [m^-2 s^-1 eV^-1] and the number flux
+    [m^-2 s^-1] between consecutive energies. All are empty when every emitted electron either turns inside the
+    sheath or escapes.
     """
 
     branch: Literal["A", "B_out", "B_nw", "C"]
@@ -36,6 +37,7 @@ class PresheathSolution:
     outer_neutrality_residual_m3: float
     replaced_return_energy_ev: np.ndarray
     replaced_return_flux_m2_s_ev: np.ndarray
+    replaced_return_bin_flux_m2_s: np.ndarray
     outer_well_seed: OuterWellSeed | None = None
 
 
@@ -462,10 +464,10 @@ class _Presheath(FixedReservoirOrbits):
             # The far reservoir can have another neutral potential, which the outer region then settles at.
             raise ArithmeticError(f"the outer potential settles at {end:.3g} V by tau={taus[-1]:g} instead of "
                                   "returning to the far 0 V")
-        energy, phase = returns.return_table() if returns is not None else (np.empty(0), np.empty(0))
+        energy, phase, bins = returns.return_table() if returns is not None else (np.empty(0),)*3
+        unit = self.speed*self.density
         return PresheathSolution(branch, wall, band, minimum, np.asarray(taus), np.asarray(outer), *inner,
-                                 current*QE*self.speed*self.density, error*self.density, energy,
-                                 0.5*phase*self.speed*self.density, seed)
+                                 current*QE*unit, error*self.density, energy, 0.5*phase*unit, bins*unit, seed)
 
 
 def _sign_change(function, grid):

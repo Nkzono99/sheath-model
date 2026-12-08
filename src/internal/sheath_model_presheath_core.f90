@@ -1,19 +1,24 @@
 ! SPDX-License-Identifier: MIT
 !> Fixed far reservoir matched to an electron-replacement outer region (port of presheath.py).
 !! The far reservoir is at 0 V and neutral. The outer coordinate is the optical distance from the neutral edge;
-!! the sheath profile starts at the wall and stops short of its asymptotic neutral edge.
+!! the sheath profile starts at the wall and stops short of its asymptotic neutral edge. The outer region replaces
+!! electrons at a fixed rate in time: along an orbit the deviation from the replacement target decays as
+!! exp(-int sqrt(T_ref) dtau / sqrt(E + phi)), with T_ref the largest far electron (core) temperature.
 module sheath_model_presheath_core
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite, ieee_value, ieee_quiet_nan
-  use sheath_model_constants, only: dp, i32, eps0, qe
+  use sheath_model_constants, only: dp, i32, eps0, qe, pi
   use sheath_model_status, only: SHEATH_OK, SHEATH_NO_PHYSICAL_SOLUTION, SHEATH_NUMERICAL_FAILURE
-  use sheath_model_fixed_orbits, only: fixed_orbits, returning
+  use sheath_model_search, only: sheath_search_options
+  use sheath_model_numerics, only: solve_guarded_system
+  use sheath_model_fixed_orbits, only: fixed_orbits, huge_energy
   use sheath_model_fixed_results, only: presheath_result, outer_well_seed, fixed_branch_criterion
   use sheath_model_fixed_branch, only: classify_fixed_branch
+  use sheath_model_outer_kinetics, only: outer_returns, profile_returns, local_returns, segment_time
   use sheath_model_outer_well, only: turning_region, solve_turning_region
-  use sheath_model_quadrature, only: scalar_function, brent_root, cumulative_trapezoid
+  use sheath_model_quadrature, only: scalar_function, brent_root, cumulative_trapezoid, sort_unique
   implicit none
   private
-  public :: presheath_solve, interpolate_table
+  public :: presheath_solve
 
   !> Sheath segment from the wall: heights [m], potentials [V] and fields [V/m].
   type :: sheath_profile
@@ -22,11 +27,14 @@ module sheath_model_presheath_core
 
 contains
 
-  !> Solve one branch (A, B_out, B_nw, C). B_out may start from a seed; without one, A and B_out start from the
-  !! hypothetical neutral valley of the branch criterion. With fixed_wall [V] the wall potential is prescribed and the
-  !! wall current is left free; A and B_out then start from the neutral valley below that wall.
+  !> Solve one branch (A, B_out, B_nw, C). A valley at or below 0 V (A) decouples the sheath from the outer region and
+  !! starts from the hypothetical neutral valley of the branch criterion; a positive valley (A), no valley (B_nw) and
+  !! an outer valley below a regular edge (B_out) solve the sheath and the outer profile together, and an outer valley
+  !! whose edge is the fold of the outer neutral curve (B_out) starts from seed or from widths around the neutral
+  !! valley. With fixed_wall [V] the wall potential is prescribed and the wall current is left free; A and B_out then
+  !! start from the neutral valley below that wall.
   subroutine presheath_solve(model, branch, nodes, far_tau, ratio_tolerance, scan_points, result, status, message, seed, &
-      wall_guess, fixed_wall)
+      fixed_wall)
     type(fixed_orbits), intent(in) :: model
     character(len=*), intent(in) :: branch
     integer, intent(in) :: nodes, scan_points
@@ -35,18 +43,22 @@ contains
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
     type(outer_well_seed), intent(in), optional :: seed
-    real(dp), intent(in), optional :: wall_guess, fixed_wall
+    real(dp), intent(in), optional :: fixed_wall
     type(fixed_branch_criterion) :: criterion
     type(outer_well_seed) :: start
+    character(len=len(message)) :: failures
+    real(dp), allocatable :: widths(:)
     real(dp) :: depth, flux
+    integer(i32) :: worst
+    integer :: i
     logical :: found
 
     select case (trim(branch))
-    case ('B_nw')
-      call no_well(model, far_tau, result, status, message, wall_guess, fixed_wall)
-      return
     case ('C')
       call weak_emission(model, far_tau, result, status, message, fixed_wall)
+      return
+    case ('B_nw')
+      call coupled(model, 'B_nw', nodes, far_tau, result, status, message, fixed_wall)
       return
     end select
     if (present(fixed_wall) .and. trim(branch) == 'B_out') then
@@ -58,36 +70,63 @@ contains
       call outer_well(model, seed, nodes, far_tau, result, status, message, fixed_wall)
       return
     end if
-    status = SHEATH_NO_PHYSICAL_SOLUTION
+    allocate (widths(0))
     if (present(fixed_wall)) then
-      message = 'No electron-rich valley below the prescribed wall potential.'
       call neutral_depth_at_wall(model, fixed_wall, depth, found)
-      if (.not. found) return
     else
       call classify_fixed_branch(model, ratio_tolerance, scan_points, criterion)
-      message = 'Could not seed the branch from the hypothetical neutral minimum.'
-      if (criterion%neutral_depth_v <= 0.0_dp) return
       depth = criterion%neutral_depth_v
+      found = depth > 0.0_dp
+      ! The valley lies near the neutral depth, with an edge r * depth above it at tau of about 0.06 r. The turning
+      ! region closes as the ratio of the emission to the far phase density at the valley rises to 1, about as
+      ! r = 1.5 (1 - ratio)^2.
+      if (found .and. criterion%ratio < 1.0_dp) widths = [1.5_dp*(1.0_dp - criterion%ratio)**2]
     end if
+    widths = [widths, 0.035_dp, 0.15_dp, 0.5_dp, 2.0_dp]
+    failures = ''
+    worst = SHEATH_NO_PHYSICAL_SOLUTION
     if (trim(branch) == 'A') then
-      call inside_well(model, depth, far_tau, result, status, message, fixed_wall)
-      return
-    end if
-    if (present(fixed_wall)) then
-      flux = model%emission%flux_above(fixed_wall + depth)*model%speed*model%density
+      if (found) then
+        call inside_well(model, depth, far_tau, result, status, message, fixed_wall)
+        if (status == SHEATH_OK) return
+        call note('Valley at or below 0 V: ')
+      end if
+      call coupled(model, 'A', nodes, far_tau, result, status, message, fixed_wall)
+      if (status == SHEATH_OK) return
+      call note('Positive valley: ')
     else
-      flux = model%escape(depth)*model%speed*model%density
+      if (found) then
+        if (present(fixed_wall)) then
+          flux = model%emission%flux_above(fixed_wall + depth)*model%speed*model%density
+        else
+          flux = model%escape(depth)*model%speed*model%density
+        end if
+        do i = 1, size(widths)
+          start%minimum_depth_v = depth
+          start%band_above_minimum_v = widths(i)*depth
+          start%minimum_tau = min(0.2_dp, max(1e-12_dp, 0.06_dp*widths(i)))
+          start%escaping_flux_m2_s = flux
+          call outer_well(model, start, nodes, far_tau, result, status, message, fixed_wall)
+          if (status == SHEATH_OK) return
+        end do
+        call note('Fold edge: ')
+      end if
+      call coupled(model, 'B_out', nodes, far_tau, result, status, message, fixed_wall)
+      if (status == SHEATH_OK) return
+      call note('Regular edge: ')
     end if
-    start%minimum_depth_v = depth
-    start%band_above_minimum_v = 0.035_dp*depth
-    start%minimum_tau = 0.04_dp
-    start%escaping_flux_m2_s = flux
-    call outer_well(model, start, nodes, far_tau, result, status, message, fixed_wall)
-    if (status == SHEATH_OK) return
-    start%minimum_depth_v = 0.4_dp*depth
-    start%band_above_minimum_v = 0.9_dp*depth
-    start%minimum_tau = 0.8_dp
-    call outer_well(model, start, nodes, far_tau, result, status, message, fixed_wall)
+    status = worst
+    message = failures
+  contains
+    subroutine note(label)
+      character(len=*), intent(in) :: label
+      if (status == SHEATH_NUMERICAL_FAILURE) worst = SHEATH_NUMERICAL_FAILURE
+      if (len_trim(failures) > 0) then
+        failures = trim(failures)//' '//label//trim(message)
+      else
+        failures = label//trim(message)
+      end if
+    end subroutine note
   end subroutine presheath_solve
 
   !> Deep end of the first depth interval below wall [V] where the valley, with every emitted electron above the
@@ -111,120 +150,54 @@ contains
     current = model%influx(depth) - escaping - model%ion_flux
   end function valley_current
 
-  !> First root of f below upper, stepping down by a growing step toward floor; found is false otherwise.
-  subroutine first_root_below(f, upper, floor, step0, root, found)
+  !> Root of f nearest to guess inside (floor, ceiling), from a bracket widened on both sides; found is false otherwise.
+  subroutine root_near(f, guess, floor, ceiling, width0, root, found)
     procedure(scalar_function) :: f
-    real(dp), intent(in) :: upper, floor, step0
+    real(dp), intent(in) :: guess, floor, ceiling, width0
     real(dp), intent(out) :: root
     logical, intent(out) :: found
-    real(dp) :: right, f_right, left, f_left, step
+    real(dp) :: value, width, left, right, f_left, f_right, lo, hi, f_lo, f_hi
+    integer :: iteration
     found = .false.
-    root = upper
-    right = upper
-    f_right = f(upper)
-    step = step0
-    do while (right > floor)
-      left = max(right - step, floor)
-      if (left == right) return
-      f_left = f(left)
-      if (f_left == 0.0_dp .or. (ieee_is_finite(f_left) .and. ieee_is_finite(f_right) .and. &
-          sign(1.0_dp, f_left) /= sign(1.0_dp, f_right))) then
-        call brent_root(f, left, right, 1e-15_dp, root, found, f_left, f_right)
-        return
-      end if
-      right = left
-      f_right = f_left
-      step = 1.5_dp*step
-    end do
-  end subroutine first_root_below
-
-  !> March the outer region from the band or valley toward the far reservoir. Depths psi are positive below 0 V.
-  subroutine upward(model, depth, wall, tau_start, psi_start, extent, taus, potentials, max_error, ok, message)
-    type(fixed_orbits), intent(in) :: model
-    real(dp), intent(in) :: depth, wall, tau_start, psi_start, extent
-    real(dp), allocatable, intent(out) :: taus(:), potentials(:)
-    real(dp), intent(out) :: max_error
-    logical, intent(out) :: ok
-    character(len=*), intent(out) :: message
-    real(dp), allocatable :: tau_hist(:), psi_hist(:), history(:), times(:)
-    real(dp) :: psi, photo, replacement, reflected, incoming, initial, step, tau, root
-    integer :: n
-
-    ok = .false.
-    psi = psi_start
-    photo = model%photo_density(wall, -psi, depth)
-    replacement = model%passing(psi, depth, -1)
-    reflected = model%panel(reflected_start, 0.0_dp, sqrt(max(depth - psi, 0.0_dp)))
-    incoming = model%passing(psi, 0.0_dp, 1)
-    initial = incoming + model%passing(psi, 0.0_dp, -1) + reflected + exp(-tau_start)*(photo - replacement)
-    step = 0.002_dp
-    max_error = abs(initial - model%ions(-psi))
-    tau_hist = [tau_start]
-    psi_hist = [psi_start]
-    n = 1
-    do while (tau_hist(n) < extent .and. psi_hist(n) > 1e-8_dp)
-      tau = min(tau_hist(n) + step, extent)
-      history = [psi_hist(n), psi_hist(n:1:-1)]
-      times = [tau, tau_hist(n:1:-1)]
-      call first_root_below(excess, psi_hist(n), 0.0_dp, max(psi_hist(n)*1e-4_dp, 1e-12_dp), root, ok)
-      if (.not. ok) then
-        write (message, '(a,es10.3)') 'Lost the upward neutral branch at tau=', tau
-        return
-      end if
-      max_error = max(max_error, abs(excess(root)))
-      tau_hist = [tau_hist, tau]
-      psi_hist = [psi_hist, root]
-      n = n + 1
-      step = min(0.05_dp, 1.3_dp*step)
-    end do
-    taus = tau_hist
-    potentials = -psi_hist
-    ok = .true.
-    message = ''
-  contains
-    real(dp) function reflected_start(v)
-      real(dp), intent(in) :: v
-      reflected_start = model%wind_difference(psi + v*v)
-    end function reflected_start
-
-    real(dp) function excess(p)
-      real(dp), intent(in) :: p
-      real(dp) :: speed, energy, turn, total, passing_delta, left, right, width
-      integer :: k, j
-      history(1) = p
-      total = 0.0_dp
-      left = 0.0_dp
-      ! Each panel ends at the next depth in the history or at the valley depth.
-      do k = 1, n + 1
-        if (k <= n) then
-          right = sqrt(max(history(k + 1) - p, 0.0_dp))
-        else
-          right = sqrt(max(depth - p, 0.0_dp))
+    root = guess
+    value = f(guess)
+    if (value == 0.0_dp) then
+      found = .true.
+      return
+    end if
+    width = max(width0, abs(guess)*1e-4_dp, 1e-9_dp)
+    left = guess
+    right = guess
+    f_left = value
+    f_right = value
+    do iteration = 1, 80
+      lo = max(floor, guess - width)
+      hi = min(ceiling, guess + width)
+      if (lo < left) then
+        f_lo = f(lo)
+        if (f_lo == 0.0_dp .or. sign(1.0_dp, f_lo) /= sign(1.0_dp, f_left)) then
+          call brent_root(f, lo, left, 1e-15_dp, root, found, f_lo, f_left)
+          return
         end if
-        width = right - left
-        if (width == 0.0_dp) cycle
-        do j = 1, size(model%x)
-          speed = left + width*model%x(j)
-          energy = p + speed*speed
-          if (k <= n) then
-            turn = panel_interpolation(history, times, energy, k)
-          else if (energy >= history(n + 1)) then
-            turn = times(n + 1)
-          else
-            turn = interpolate_table(history, times, energy)
-          end if
-          total = total + model%wind_difference(energy)*exp(turn - tau)*width*model%w(j)
-        end do
-        left = right
-      end do
-      passing_delta = model%photo_density(wall, -p, depth) - model%passing(p, depth, -1)
-      excess = model%passing(p, 0.0_dp, 1) + model%passing(p, 0.0_dp, -1) + total + exp(-tau)*passing_delta &
-          - model%ions(-p)
-    end function excess
-  end subroutine upward
+        left = lo
+        f_left = f_lo
+      end if
+      if (hi > right) then
+        f_hi = f(hi)
+        if (f_hi == 0.0_dp .or. sign(1.0_dp, f_hi) /= sign(1.0_dp, f_right)) then
+          call brent_root(f, right, hi, 1e-15_dp, root, found, f_right, f_hi)
+          return
+        end if
+        right = hi
+        f_right = f_hi
+      end if
+      if (lo <= floor .and. hi >= ceiling) return
+      width = 1.8_dp*width
+    end do
+  end subroutine root_near
 
-  !> First root of f below upper where f changes from negative (above the root) to nonnegative (below it), stepping
-  !! down by a growing step toward floor; roots where f falls through zero are passed over. found is false otherwise.
+  !> First root below upper where f turns from negative above it to nonnegative below it, stepping down by a growing
+  !! step toward floor; found is false otherwise.
   subroutine rising_root_below(f, upper, floor, step0, root, found)
     procedure(scalar_function) :: f
     real(dp), intent(in) :: upper, floor, step0
@@ -255,114 +228,202 @@ contains
     end do
   end subroutine rising_root_below
 
-  !> Root of f next to guess where f rises through zero, kept inside (floor, ceiling); found is false otherwise.
-  subroutine rising_root_near(f, guess, floor, ceiling, root, found)
+  !> First bracket [a, b] of a sign change of f on grid. Where f is undefined (NaN) next to a defined value, the cell
+  !! is bisected toward the undefined side, since a narrow defined window can hold the change.
+  subroutine sign_change(f, grid, a, b, found)
     procedure(scalar_function) :: f
-    real(dp), intent(in) :: guess, floor, ceiling
-    real(dp), intent(out) :: root
+    real(dp), intent(in) :: grid(:)
+    real(dp), intent(out) :: a, b
     logical, intent(out) :: found
-    real(dp) :: near, f_near, far, f_far, step
-    logical :: upward
+    real(dp) :: values(size(grid)), defined, undefined, reference, middle, value
+    integer :: i, iteration
     found = .false.
-    root = guess
-    f_near = f(guess)
-    if (f_near == 0.0_dp) then
-      found = .true.
-      return
-    end if
-    if (.not. ieee_is_finite(f_near)) return
-    upward = f_near < 0.0_dp
-    near = guess
-    step = max(abs(guess)*1e-4_dp, 1e-12_dp)
-    do
-      if (upward) then
-        far = min(near + step, ceiling)
-      else
-        far = max(near - step, floor)
-      end if
-      if (far == near) return
-      f_far = f(far)
-      if (.not. ieee_is_finite(f_far)) return
-      if (upward .and. f_far >= 0.0_dp) then
-        call brent_root(f, near, far, 1e-15_dp, root, found, f_near, f_far)
-        return
-      end if
-      if (.not. upward .and. f_far < 0.0_dp) then
-        call brent_root(f, far, near, 1e-15_dp, root, found, f_far, f_near)
-        return
-      end if
-      near = far
-      f_near = f_far
-      step = 1.5_dp*step
+    a = 0.0_dp
+    b = 0.0_dp
+    do i = 1, size(grid)
+      values(i) = f(grid(i))
     end do
-  end subroutine rising_root_near
-
-  !> Follow the outer neutral potential from a positive edge band [V] toward the far reservoir. While the outer
-  !! potential stays positive, no far electron with E >= 0 turns outside the sheath, so the outward electrons only
-  !! relax from the edge population toward the far wind; the band -phi <= E < 0 stays trapped at the zero-speed far
-  !! value. Reaching 0 V, or a fold of the neutral branch, ends the march with ok false.
-  subroutine above_positive_edge(model, depth, wall, band, extent, taus, potentials, max_error, ok, message)
-    type(fixed_orbits), intent(in) :: model
-    real(dp), intent(in) :: depth, wall, band, extent
-    real(dp), allocatable, intent(out) :: taus(:), potentials(:)
-    real(dp), intent(out) :: max_error
-    logical, intent(out) :: ok
-    character(len=*), intent(out) :: message
-    real(dp) :: tau, step, phi, at
-    integer :: n
-
-    ok = .false.
-    tau = 0.0_dp
-    max_error = abs(excess(band))
-    taus = [0.0_dp]
-    potentials = [band]
-    step = 0.002_dp
-    n = 1
-    do while (taus(n) < extent)
-      tau = min(taus(n) + step, extent)
-      call rising_root_near(excess, potentials(n), 0.0_dp, 0.95_dp*model%ion_limit, phi, ok)
-      if (.not. ok) then
-        write (message, '(a,es10.3,a)') 'The outer potential reaches 0 V at tau=', tau, &
-            ', where far electrons would turn outside the sheath.'
-        return
-      end if
-      if (abs(phi - potentials(n)) > 0.05_dp*potentials(n) + 1e-12_dp) then
-        ok = .false.
-        if (step < 1e-7_dp) then
-          write (message, '(a,es10.3)') 'The outer neutral branch folds at tau=', taus(n)
+    do i = 1, size(grid) - 1
+      if (ieee_is_finite(values(i)) .and. ieee_is_finite(values(i + 1))) then
+        if (values(i) == 0.0_dp .or. sign(1.0_dp, values(i)) /= sign(1.0_dp, values(i + 1))) then
+          a = grid(i)
+          b = grid(i + 1)
+          found = .true.
           return
         end if
-        step = step/4.0_dp
+        cycle
+      end if
+      if (ieee_is_finite(values(i)) .eqv. ieee_is_finite(values(i + 1))) cycle
+      if (ieee_is_finite(values(i))) then
+        defined = grid(i)
+        undefined = grid(i + 1)
+        reference = values(i)
+      else
+        defined = grid(i + 1)
+        undefined = grid(i)
+        reference = values(i + 1)
+      end if
+      do iteration = 1, 50
+        middle = 0.5_dp*(defined + undefined)
+        value = f(middle)
+        if (.not. ieee_is_finite(value)) then
+          undefined = middle
+        else if (value == 0.0_dp .or. sign(1.0_dp, value) /= sign(1.0_dp, reference)) then
+          a = min(defined, middle)
+          b = max(defined, middle)
+          found = .true.
+          return
+        else
+          defined = middle
+        end if
+      end do
+    end do
+  end subroutine sign_change
+
+  !> n points from a to b in geometric progression.
+  pure function geometric(a, b, n) result(points)
+    real(dp), intent(in) :: a, b
+    integer, intent(in) :: n
+    real(dp) :: points(n)
+    integer :: i
+    do i = 1, n
+      points(i) = a*(b/a)**(real(i - 1, dp)/real(n - 1, dp))
+    end do
+  end function geometric
+
+  !> Follow the outer neutral potential from the last point of a known profile (taus, potentials) to tau = end.
+  !! Electrons with E >= depth leave the wall and escape, relaxing from the edge. Far electrons with
+  !! max(0, -phi) <= E < depth turned behind the current point: inside the sheath, where they keep the far inward
+  !! value, or on the profile. Orbits with E < 0 are closed at the far zero-speed value. Far electrons arriving from
+  !! ahead are taken unchanged, so with a drifting reservoir the potential must not fall below 0 V. The profile is
+  !! extended in place; max_error is the largest neutrality residual of the new points.
+  subroutine march(model, depth, wall, end, taus, potentials, max_error, status, message)
+    type(fixed_orbits), intent(in) :: model
+    real(dp), intent(in) :: depth, wall, end
+    real(dp), allocatable, intent(inout) :: taus(:), potentials(:)
+    real(dp), intent(out) :: max_error
+    integer(i32), intent(out) :: status
+    character(len=*), intent(out) :: message
+    real(dp), allocatable :: energy(:), theta(:), change(:), low(:), high(:), widths(:)
+    real(dp) :: scale, step, dtau, last, slope, floor, guess, phi, other, ceiling
+    integer :: n, j, k
+    logical :: found, below
+
+    n = size(taus)
+    energy = depth + model%q**2
+    low = min(potentials(:n - 1), potentials(2:))
+    high = max(potentials(:n - 1), potentials(2:))
+    widths = taus(2:) - taus(:n - 1)
+    allocate (theta(size(energy)), change(size(energy)))
+    do j = 1, size(energy)
+      theta(j) = 0.0_dp
+      do k = 1, n - 1
+        theta(j) = theta(j) + segment_time(energy(j), low(k), high(k), widths(k), model%clock)
+      end do
+      change(j) = model%qw(j)*model%q(j)*(model%photo(energy(j), wall) - model%wind(energy(j), -1))
+    end do
+    scale = maxval(abs(potentials)) + 1e-12_dp
+    ceiling = 0.95_dp*model%ion_limit
+    step = 0.002_dp
+    max_error = 0.0_dp
+    do while (taus(n) < end*(1.0_dp - 1e-14_dp))
+      dtau = min(step, end - taus(n))
+      last = potentials(n)
+      ! Bracket around the linear extrapolation of the last two points.
+      slope = 0.0_dp
+      if (n > 1) then
+        if (taus(n) > taus(n - 1)) slope = (potentials(n) - potentials(n - 1))/(taus(n) - taus(n - 1))
+      end if
+      ! Far electrons of a drifting reservoir would turn ahead below min(0, last): no root is taken there.
+      if (model%symmetric) then
+        floor = -depth
+      else
+        floor = max(-depth, min(0.0_dp, last))
+      end if
+      guess = min(max(last + slope*dtau, floor), ceiling)
+      call root_near(excess, guess, floor, ceiling, 0.2_dp*abs(slope*dtau), phi, found)
+      if (.not. found .and. floor > -depth) then
+        call root_near(excess, guess, -depth, floor, 0.0_dp, other, below)
+        if (below) then
+          status = SHEATH_NO_PHYSICAL_SOLUTION
+          write (message, '(a,es10.3,a)') 'The outer potential falls below 0 V at tau=', taus(n) + dtau, &
+              ', where far electrons of the drifting reservoir would turn ahead.'
+          return
+        end if
+      end if
+      if (.not. found .or. abs(phi - last) > 0.05_dp*scale) then
+        if (dtau < 1e-7_dp) then
+          status = SHEATH_NO_PHYSICAL_SOLUTION
+          write (message, '(a,es10.3,a,es10.3,a)') 'The outer neutral root vanishes at tau=', taus(n), ' (phi=', last, &
+              ' V): no potential nearby balances the replaced electrons, as near a sonic ion flow.'
+          return
+        end if
+        step = dtau/4.0_dp
         cycle
       end if
       max_error = max(max_error, abs(excess(phi)))
-      taus = [taus, tau]
+      do j = 1, size(energy)
+        theta(j) = theta(j) + segment_time(energy(j), min(last, phi), max(last, phi), dtau, model%clock)
+      end do
+      low = [low, min(last, phi)]
+      high = [high, max(last, phi)]
+      widths = [widths, dtau]
+      taus = [taus, taus(n) + dtau]
       potentials = [potentials, phi]
       n = n + 1
-      step = min(0.05_dp, 1.3_dp*step)
+      scale = max(scale, abs(phi))
+      step = min(0.05_dp, 1.3_dp*dtau)
     end do
-    ok = .true.
+    status = SHEATH_OK
     message = ''
   contains
     real(dp) function excess(p)
       real(dp), intent(in) :: p
-      real(dp) :: steady, edge
-      at = p
-      steady = model%passing(-p, 0.0_dp, 1) + model%passing(-p, 0.0_dp, -1) + model%trapped_density(p) &
+      real(dp) :: escaping, now
+      integer :: i
+      escaping = 0.0_dp
+      do i = 1, size(energy)
+        now = theta(i) + segment_time(energy(i), min(last, p), max(last, p), dtau, model%clock)
+        escaping = escaping + change(i)*exp(-now)/sqrt(energy(i) + p)
+      end do
+      excess = model%passing(-p, 0.0_dp, 1) + model%passing(-p, 0.0_dp, -1) + model%trapped_density(p) + escaping &
           - model%ions(p)
-      edge = model%photo_density(wall, p, depth) - model%passing(-p, depth, -1) &
-          + model%panel(reflected, sqrt(p), sqrt(p + depth))
-      excess = steady + exp(-tau)*edge
+      if (.not. model%symmetric .and. depth > max(-p, 0.0_dp)) excess = excess + turned_back(p)
     end function excess
 
-    real(dp) function reflected(v)
-      real(dp), intent(in) :: v
-      reflected = model%wind_difference(v*v - at)
-    end function reflected
-  end subroutine above_positive_edge
+    !> Excess of the far outward-moving electrons below depth that turned behind, over the far outward value.
+    real(dp) function turned_back(p)
+      real(dp), intent(in) :: p
+      real(dp), allocatable :: speeds(:)
+      real(dp) :: bottom, angle, speed, weight, e, th, width
+      integer :: i, m, s
+      bottom = max(0.0_dp, -p)
+      speeds = sort_unique(sqrt(min(max([bottom, -last, depth] + p, bottom + p), depth + p)))
+      turned_back = 0.0_dp
+      do i = 1, size(speeds) - 1
+        width = speeds(i + 1) - speeds(i)
+        do m = 1, size(model%x)
+          angle = 0.5_dp*pi*model%x(m)
+          speed = speeds(i) + width*sin(angle)**2
+          weight = width*pi*sin(angle)*cos(angle)*model%w(m)
+          e = speed*speed - p
+          ! Residence exponent from the last turning point (or the edge) to here, the new segment included.
+          th = segment_time(e, min(last, p), max(last, p), dtau, model%clock)
+          if (e + min(last, p) >= 0.0_dp) then
+            do s = size(low), 1, -1
+              th = th + segment_time(e, low(s), high(s), widths(s), model%clock)
+              if (e + low(s) < 0.0_dp) exit
+            end do
+          end if
+          turned_back = turned_back + weight*(model%wind(e, 1) - model%wind(e, -1))*exp(-th)
+        end do
+      end do
+    end function turned_back
+  end subroutine march
 
-  !> Branch A: valley inside the collisionless sheath, near the hint from the branch criterion. With fixed_wall the
-  !! wall potential is prescribed instead of the zero-current barrier.
+  !> Branch A with a valley at or below 0 V, near the hint from the branch criterion: the sheath decouples from the
+  !! outer region, which no emitted electron turns in. With fixed_wall the wall potential is prescribed instead of the
+  !! zero-current barrier.
   subroutine inside_well(model, depth_hint, extent, result, status, message, fixed_wall)
     type(fixed_orbits), intent(in) :: model
     real(dp), intent(in) :: depth_hint, extent
@@ -420,13 +481,10 @@ contains
     if (.not. ok) return
     call check_wall(model, wall, -d, status, message)
     if (status /= SHEATH_OK) return
-    if (band > 0.0_dp) then
-      call above_positive_edge(model, d, wall, band, extent, taus, outer, err, ok, message)
-    else
-      call upward(model, d, wall, 0.0_dp, -band, extent, taus, outer, err, ok, message)
-    end if
-    status = SHEATH_NUMERICAL_FAILURE
-    if (.not. ok) return
+    taus = [0.0_dp]
+    outer = [band]
+    call march(model, d, wall, extent, taus, outer, err, status, message)
+    if (status /= SHEATH_OK) return
     call sheath_segment(model, surface, -d, wall, 1, .false., .false., left, status, message)
     if (status /= SHEATH_OK) return
     call sheath_segment(model, upstream, -d, band, 1, .true., .false., right, status, message)
@@ -591,7 +649,7 @@ contains
     end function upstream
   end subroutine inside_well
 
-  !> Branch B_out: valley in the quasi-neutral outer region, from a continuation seed (prescribed wall: fixed_wall).
+  !> Branch B_out whose edge is the fold of the outer neutral curve, from a seed (prescribed wall: fixed_wall).
   subroutine outer_well(model, seed, nodes, extent, result, status, message, fixed_wall)
     type(fixed_orbits), intent(in) :: model
     type(outer_well_seed), intent(in) :: seed
@@ -603,9 +661,8 @@ contains
     real(dp), intent(in), optional :: fixed_wall
     type(turning_region) :: region
     type(sheath_profile) :: inner
-    real(dp), allocatable :: far_tau(:), far_phi(:)
-    real(dp) :: depth, wall, band, tau_min, err
-    integer :: n
+    real(dp), allocatable :: taus(:), outer(:)
+    real(dp) :: depth, wall, band, err
     logical :: ok
 
     status = SHEATH_NUMERICAL_FAILURE
@@ -616,311 +673,356 @@ contains
     band = region%seed%band_above_minimum_v - depth
     call check_wall(model, wall, band, status, message)
     if (status /= SHEATH_OK) return
-    tau_min = region%seed%minimum_tau
-    call upward(model, depth, wall, tau_min, depth, tau_min + extent, far_tau, far_phi, err, ok, message)
-    status = SHEATH_NUMERICAL_FAILURE
-    if (.not. ok) return
-    call monotone_wall(model, band, wall, depth, back, inner, status, message)
+    taus = region%tau
+    outer = region%potential_v
+    call march(model, depth, wall, region%tau(size(region%tau)) + extent, taus, outer, err, status, message)
     if (status /= SHEATH_OK) return
-    n = size(region%tau)
-    result%sheath_z_m = inner%z
-    result%sheath_potential_v = inner%phi
-    result%sheath_field_v_m = inner%field
+    call sheath_segment(model, excess, band, wall, 1, .false., .true., inner, status, message)
+    if (status /= SHEATH_OK) return
+    call flip(inner, result)
     result%seed = region%seed
-    ! The sample runs from the valley (s = 0) to the band (s = 1); far energies E = -potential ascend reversed.
-    result%turning_energy_ev = -region%potential_v(n:1:-1)
-    result%turning_tau = region%tau(n:1:-1)
-    call finish(model, 'B_out', wall, band, .true., -depth, [region%tau(n:1:-1), far_tau(2:)], &
-        [region%potential_v(n:1:-1), far_phi(2:)], region%current, max(err, region%neutrality_error), &
-        result, status, message)
+    call finish(model, 'B_out', wall, band, .true., -depth, taus, outer, region%current, &
+        max(err, region%neutrality_error), result, status, message, region%returns)
   contains
-    real(dp) function back(energy)
-      real(dp), intent(in) :: energy
-      back = region%returning_phase(model, energy)
-    end function back
+    real(dp) function excess(h)
+      real(dp), intent(in) :: h
+      excess = wall_side(model, band, wall, region%returns, h)
+    end function excess
   end subroutine outer_well
 
-  !> Branch B_nw: no valley; the potential falls monotonically from the wall to the far reservoir.
-  !! A positive wall_guess first brackets the zero-current wall potential within 0.1% of it, recentring the bracket
-  !! on the secant root of the two currents up to twice (within 20% of the guess) before the default scan.
-  !! A positive fixed_wall prescribes the wall potential instead, and the wall current is left free.
-  subroutine no_well(model, extent, result, status, message, wall_guess, fixed_wall)
+  !> A with a positive valley, B_nw, or B_out with a regular edge: sheath and outer profile solved together.
+  !! The unknowns are the outer potentials at tau = extent * (k / (nodes - 1))**3, the wall potential (unless
+  !! fixed_wall prescribes it) and for A the valley potential; the equations are neutrality at every node, zero wall
+  !! current (unless prescribed) and for A a field-free edge (zero Sagdeev area above the valley). Seeds come from the
+  !! local closure with eta = 1, 0.5 and 0.
+  subroutine coupled(model, branch, nodes, extent, result, status, message, fixed_wall)
     type(fixed_orbits), intent(in) :: model
+    character(len=*), intent(in) :: branch
+    integer, intent(in) :: nodes
     real(dp), intent(in) :: extent
     type(presheath_result), intent(out) :: result
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
-    real(dp), intent(in), optional :: wall_guess, fixed_wall
-    type(sheath_profile) :: inner
-    real(dp), allocatable :: tau_hist(:), psi_hist(:), grid(:), tau(:), psi(:)
-    real(dp) :: g0, far_outward, wall, value, previous_wall, previous_value, residual, err, band, root
-    real(dp) :: fraction_now, w_now, t_now, q_now, centre
-    real(dp), allocatable :: hist_psi(:), hist_tau(:)
-    real(dp) :: memo_q(4), memo_value(4)
-    integer :: i, n, m_now, panel_index, n_memo, memo_next, attempt
-    logical :: have_previous, found, ok
+    real(dp), intent(in), optional :: fixed_wall
+    type(sheath_search_options) :: options
+    type(outer_returns) :: profile
+    real(dp), parameter :: etas(3) = [1.0_dp, 0.5_dp, 0.0_dp]
+    real(dp) :: tau(nodes), start(nodes), seeds(3, 3), tail, norm, bump, wall, floor
+    real(dp), allocatable :: state(:), solution(:)
+    character(len=len(message)) :: failure
+    integer(i32) :: failure_status
+    integer :: n, i, k, count, seed_count, iterations
+    logical :: valley, prescribed, converged, ok
 
-    g0 = model%wind(0.0_dp, 1)
-    far_outward = model%passing(0.0_dp, 0.0_dp, -1)
-    grid = [(0.02_dp + 0.96_dp*real(i, dp)/17.0_dp, i=0, 17), (0.981_dp + 0.001_dp*real(i, dp), i=0, 14)]
-    have_previous = .false.
-    found = .false.
-    previous_wall = 0.0_dp
-    previous_value = 0.0_dp
-    ! Without a valley every far electron reaches the wall and returning electrons only add to them, so the wall
-    ! current is at least escape(0) - source: it cannot vanish when every emitted electron escapes at 0 V.
+    prescribed = present(fixed_wall)
+    valley = trim(branch) == 'A'
     status = SHEATH_NO_PHYSICAL_SOLUTION
-    message = 'Every emitted electron escapes at 0 V, so no monotone outer solution carries zero current.'
-    if (.not. present(fixed_wall) .and. model%escape(0.0_dp) > model%source) return
-    if (present(fixed_wall)) then
-      message = 'A monotone outer solution needs a positive prescribed wall potential.'
-      if (.not. fixed_wall > 0.0_dp) return
-      wall = fixed_wall
-      found = .true.
-    else if (present(wall_guess)) then
-      if (wall_guess > 0.0_dp .and. ieee_is_finite(wall_guess)) then
-        centre = wall_guess
-        do attempt = 1, 3
-          previous_wall = 0.999_dp*centre
-          wall = 1.001_dp*centre
-          previous_value = current(previous_wall)
-          value = current(wall)
-          if (.not. (ieee_is_finite(previous_value) .and. ieee_is_finite(value))) exit
-          if (value == 0.0_dp .or. sign(1.0_dp, value) /= sign(1.0_dp, previous_value)) then
-            call brent_root(current, previous_wall, wall, 1e-12_dp, root, ok, previous_value, value)
-            if (ok) then
-              wall = root
-              found = .true.
-            end if
-            exit
-          end if
-          ! Recentre on the secant root of the pair; give up when it leaves 20% of the guess.
-          if (value == previous_value) exit
-          centre = wall - value*(wall - previous_wall)/(value - previous_value)
-          if (.not. (ieee_is_finite(centre) .and. abs(centre - wall_guess) <= 0.2_dp*wall_guess)) exit
+    if (trim(branch) == 'B_nw' .and. .not. prescribed) then
+      ! Every far electron reaches the wall and returning electrons only add to them.
+      message = 'Every emitted electron escapes at 0 V, so no outer solution without a valley carries zero current.'
+      if (model%escape(0.0_dp) > model%source) return
+    end if
+    if (prescribed) then
+      message = 'A positive sheath edge needs a positive prescribed wall potential below the ion limit.'
+      if (.not. (fixed_wall > 0.0_dp .and. fixed_wall < model%ion_limit)) return
+    end if
+    count = nodes
+    do k = 1, nodes
+      tau(k) = extent*(real(k - 1, dp)/real(nodes - 1, dp))**3
+    end do
+    tail = max(1.0_dp, 0.25_dp*extent)
+    n = count
+    if (.not. prescribed) n = n + 1
+    if (valley) n = n + 1
+    seed_count = 0
+    do i = 1, size(etas)
+      if (valley) then
+        call local_valley(model, etas(i), seeds(1, seed_count + 1), seeds(2, seed_count + 1), &
+            seeds(3, seed_count + 1), ok, fixed_wall)
+      else
+        call local_edge(model, etas(i), seeds(1, seed_count + 1), seeds(2, seed_count + 1), &
+            seeds(3, seed_count + 1), ok, fixed_wall)
+      end if
+      if (ok) seed_count = seed_count + 1
+    end do
+    message = 'The local closure gives no seed for '//trim(branch)//'.'
+    if (seed_count == 0) return
+    options%residual_tolerance = 1e-11_dp
+    options%max_iterations = 60
+    options%max_backtracks = 30
+    allocate (solution(n))
+    failure = 'The coupled outer collocation did not converge.'
+    failure_status = SHEATH_NUMERICAL_FAILURE
+    do i = 1, seed_count
+      do k = 0, 1
+        bump = real(k, dp)*min(0.2_dp*model%clock**2, max(0.3_dp, 0.5_dp*seeds(1, i)))
+        start = seeds(2, i)*exp(-tau) + bump*(1.0_dp - exp(-tau/0.2_dp))*exp(-tau)
+        state = start
+        if (.not. prescribed) state = [state, seeds(1, i)]
+        if (valley) state = [state, seeds(3, i)]
+        call solve_guarded_system(n, state, residual, options, solution, norm, iterations, converged)
+        if (.not. (norm < 1e-9_dp)) cycle
+        call accept(solution, status, message)
+        if (status == SHEATH_OK) return
+        failure = message
+        failure_status = status
+      end do
+    end do
+    status = failure_status
+    message = failure
+  contains
+    subroutine unpack(values, p, wall, floor)
+      real(dp), intent(in) :: values(:)
+      real(dp), intent(out) :: p(count), wall, floor
+      p = values(:count)
+      if (prescribed) then
+        wall = fixed_wall
+      else
+        wall = values(count + 1)
+      end if
+      if (valley) then
+        floor = values(size(values))
+      else
+        floor = p(1)
+      end if
+    end subroutine unpack
+
+    subroutine residual(values, f, valid)
+      real(dp), intent(in) :: values(:)
+      real(dp), intent(out) :: f(:)
+      logical, intent(out) :: valid
+      type(outer_returns) :: profile
+      real(dp) :: p(count), wall, floor
+      valid = .false.
+      f = 1e2_dp
+      if (.not. all(ieee_is_finite(values))) return
+      call unpack(values, p, wall, floor)
+      if (.not. (0.0_dp < floor .and. floor <= p(1) .and. p(1) < wall .and. wall < model%ion_limit)) return
+      if (maxval(p) >= model%ion_limit .or. (valley .and. floor >= p(1))) return
+      call profile_returns(model, tau, p, tail, wall, floor, profile)
+      call equations(profile, p, wall, floor, f)
+      valid = all(ieee_is_finite(f))
+    end subroutine residual
+
+    !> Neutrality at the nodes, then the wall current (unless prescribed) and the edge condition of A.
+    subroutine equations(profile, p, wall, floor, f)
+      type(outer_returns), intent(in) :: profile
+      real(dp), intent(in) :: p(count), wall, floor
+      real(dp), intent(out) :: f(:)
+      real(dp) :: span
+      integer :: j, m
+      do j = 1, count
+        f(j) = profile%node_density(model, j) - model%ions(p(j))
+      end do
+      j = count
+      if (.not. prescribed) then
+        j = j + 1
+        f(j) = profile%wall_flux(model) - model%emission%flux_above(wall - floor) - model%ion_flux
+      end if
+      if (valley) then
+        span = p(1) - floor
+        f(j + 1) = 0.0_dp
+        do m = 1, size(model%x)
+          f(j + 1) = f(j + 1) + 2.0_dp*model%x(m)*model%w(m)*upstream_side(model, floor, wall, profile, &
+              span*model%x(m)**2)
         end do
       end if
-    end if
-    do i = size(grid), 1, -1
-      if (found) exit
-      wall = wall_at(grid(i))
-      value = ieee_value(0.0_dp, ieee_quiet_nan)
-      if (ieee_is_finite(wall)) value = current(wall)
-      if (ieee_is_finite(value)) then
-        if (have_previous .and. (value == 0.0_dp .or. sign(1.0_dp, value) /= sign(1.0_dp, previous_value))) then
-          call brent_root(current, previous_wall, wall, 1e-12_dp, root, ok, previous_value, value)
-          if (ok) then
-            wall = root
-            found = .true.
-          end if
-          exit
-        end if
-        have_previous = .true.
-        previous_wall = wall
-        previous_value = value
+    end subroutine equations
+
+    !> Accept a converged state; profile, wall and floor of the host hold it for the sheath segments.
+    subroutine accept(values, st, text)
+      real(dp), intent(in) :: values(:)
+      integer(i32), intent(out) :: st
+      character(len=*), intent(out) :: text
+      type(outer_returns) :: probe
+      type(sheath_profile) :: left, right
+      real(dp) :: p(count), dip, mismatch, current, error, minimum
+      real(dp) :: f(n)
+      integer :: nl, nr
+      call unpack(values, p, wall, floor)
+      dip = minval(p)
+      st = SHEATH_NO_PHYSICAL_SOLUTION
+      if (trim(branch) /= 'A' .and. p(2) > p(1)) then
+        ! The sheath falls to the edge, so a rising outer potential would make the edge a valley.
+        text = 'The outer potential rises from the '//trim(branch)//' edge.'
+        return
+      end if
+      text = 'The outer potential dips below 0 V: an outer valley (B_out).'
+      if (trim(branch) == 'B_nw' .and. dip < -1e-6_dp) return
+      text = 'The outer potential has no valley below 0 V (B_nw).'
+      if (trim(branch) == 'B_out' .and. dip >= -1e-6_dp) return
+      ! A finite jump at the edge satisfies neutrality at every node; check a point the solver never saw.
+      call profile_returns(model, [tau(1), 0.5_dp*tau(2), tau(2:)], [p(1), 0.5_dp*(p(1) + p(2)), p(2:)], tail, &
+          wall, floor, probe)
+      mismatch = abs(probe%node_density(model, 2) - model%ions(0.5_dp*(p(1) + p(2))))
+      st = SHEATH_NUMERICAL_FAILURE
+      if (mismatch > 1e-3_dp) then
+        write (text, '(a,es9.2,a)') 'The outer neutral potential jumps at the '//trim(branch)// &
+            ' edge (midpoint residual ', mismatch, ').'
+        return
+      end if
+      call profile_returns(model, tau, p, tail, wall, floor, profile)
+      f = 0.0_dp
+      call equations(profile, p, wall, floor, f)
+      current = profile%wall_flux(model) - model%emission%flux_above(wall - floor) - model%ion_flux
+      error = maxval(abs(f(:count)))
+      call check_wall(model, wall, floor, st, text)
+      if (st /= SHEATH_OK) return
+      if (valley) then
+        call sheath_segment(model, wall_excess, floor, wall, 1, .false., .false., left, st, text)
+        if (st /= SHEATH_OK) return
+        call sheath_segment(model, edge_excess, floor, p(1), 1, .true., .false., right, st, text)
+        if (st /= SHEATH_OK) return
+        nl = size(left%z)
+        nr = size(right%z)
+        result%sheath_z_m = [left%z(nl) - left%z(nl:1:-1), left%z(nl) + right%z(2:)]
+        result%sheath_potential_v = [left%phi(nl:1:-1), right%phi(2:)]
+        result%sheath_field_v_m = [left%field(nl:1:-1), -right%field(2:)]
+        minimum = floor
       else
-        have_previous = .false.
+        call sheath_segment(model, wall_excess, floor, wall, 1, .false., .true., left, st, text)
+        if (st /= SHEATH_OK) return
+        call flip(left, result)
+        minimum = dip
       end if
+      call finish(model, branch, wall, p(1), trim(branch) /= 'B_nw', minimum, tau, p, current, error, result, st, &
+          text, profile)
+    end subroutine accept
+
+    real(dp) function wall_excess(h)
+      real(dp), intent(in) :: h
+      wall_excess = wall_side(model, floor, wall, profile, h)
+    end function wall_excess
+
+    real(dp) function edge_excess(h)
+      real(dp), intent(in) :: h
+      edge_excess = upstream_side(model, floor, wall, profile, h)
+    end function edge_excess
+  end subroutine coupled
+
+  !> Zero-current wall potential of the local closure with a positive lowest sheath potential floor, or the
+  !! prescribed fixed_wall; NaN when there is none.
+  real(dp) function local_wall(model, floor, eta, fixed_wall) result(wall)
+    type(fixed_orbits), intent(in) :: model
+    real(dp), intent(in) :: floor, eta
+    real(dp), intent(in), optional :: fixed_wall
+    real(dp) :: need, top
+    logical :: ok
+    if (present(fixed_wall)) then
+      wall = fixed_wall
+      return
+    end if
+    wall = ieee_value(0.0_dp, ieee_quiet_nan)
+    need = model%influx(0.0_dp) + 0.5_dp*eta*model%wind(0.0_dp, 1)*floor - model%ion_flux
+    if (need <= 0.0_dp .or. gap(floor) < 0.0_dp) return
+    top = floor + 1.0_dp
+    do while (gap(top) > 0.0_dp .and. top < 1e6_dp)
+      top = 2.0_dp*top
     end do
-    status = SHEATH_NO_PHYSICAL_SOLUTION
-    message = 'No current-balanced monotone outer solution found.'
-    if (.not. found) return
-    call march(wall, residual, err, ok)
-    if (.not. ok) return
-    n = size(psi_hist)
-    psi = psi_hist(n:1:-1)
-    tau = tau_hist(n:1:-1)
-    band = -psi(1)
-    call check_wall(model, wall, band, status, message)
-    if (status /= SHEATH_OK) return
-    call monotone_wall(model, band, wall, 0.0_dp, back_final, inner, status, message)
-    if (status /= SHEATH_OK) return
-    result%sheath_z_m = inner%z
-    result%sheath_potential_v = inner%phi
-    result%sheath_field_v_m = inner%field
-    result%turning_energy_ev = psi(:n - 1)
-    result%turning_tau = tau(:n - 1)
-    call finish(model, 'B_nw', wall, band, .false., 0.0_dp, tau(:n - 1), -psi(:n - 1), residual, err, &
-        result, status, message)
+    if (gap(top) > 0.0_dp) return
+    call brent_root(gap, floor, top, 1e-14_dp, wall, ok)
+    if (.not. ok) wall = ieee_value(0.0_dp, ieee_quiet_nan)
   contains
-    real(dp) function wall_at(fraction)
-      real(dp), intent(in) :: fraction
-      real(dp) :: top, w
-      logical :: good
-      wall_at = ieee_value(0.0_dp, ieee_quiet_nan)
-      fraction_now = fraction
-      if (density_gap(0.0_dp) <= 0.0_dp) return
-      top = 1.0_dp
-      do while (density_gap(top) > 0.0_dp .and. top < 1e6_dp)
-        top = 2.0_dp*top
+    real(dp) function gap(w)
+      real(dp), intent(in) :: w
+      gap = eta*model%emission%flux_above(w - floor) + (1.0_dp - eta)*model%emission%flux_above(w) - need
+    end function gap
+  end function local_wall
+
+  !> Wall, edge and edge potentials of the local closure without a valley.
+  subroutine local_edge(model, eta, wall, band, floor, ok, fixed_wall)
+    type(fixed_orbits), intent(in) :: model
+    real(dp), intent(in) :: eta
+    real(dp), intent(out) :: wall, band, floor
+    logical, intent(out) :: ok
+    real(dp), intent(in), optional :: fixed_wall
+    real(dp) :: a, b
+    call sign_change(edge, min(0.8_dp*model%ion_limit, 4.0_dp*model%clock**2)*geometric(1e-6_dp, 1.0_dp, 120), a, b, ok)
+    if (.not. ok) return
+    call brent_root(edge, a, b, 1e-14_dp, band, ok)
+    if (.not. ok) return
+    wall = local_wall(model, band, eta, fixed_wall)
+    floor = band
+  contains
+    real(dp) function edge(trial)
+      real(dp), intent(in) :: trial
+      type(outer_returns) :: returns
+      real(dp) :: w
+      w = local_wall(model, trial, eta, fixed_wall)
+      edge = ieee_value(0.0_dp, ieee_quiet_nan)
+      if (.not. (trial < w .and. w < model%ion_limit)) return
+      call local_returns(model, w, trial, eta, returns)
+      edge = wall_side(model, trial, w, returns, 0.0_dp)
+    end function edge
+  end subroutine local_edge
+
+  !> Wall, edge and valley potentials of the local closure with a positive valley.
+  subroutine local_valley(model, eta, wall, band, floor, ok, fixed_wall)
+    type(fixed_orbits), intent(in) :: model
+    real(dp), intent(in) :: eta
+    real(dp), intent(out) :: wall, band, floor
+    logical, intent(out) :: ok
+    real(dp), intent(in), optional :: fixed_wall
+    type(outer_returns) :: returns
+    real(dp), allocatable :: unit_h(:)
+    real(dp) :: a, b, valley, edge, mean, trial_valley, trial_wall
+    integer :: i
+    unit_h = sort_unique([geometric(1e-13_dp, 1e-3_dp, 30), ((real(i, dp)/299.0_dp)**2, i=0, 299)])
+    call sign_change(mean_excess, min(0.5_dp*model%ion_limit, 4.0_dp*model%clock**2)*geometric(1e-4_dp, 0.98_dp, 120), &
+        a, b, ok)
+    if (.not. ok) return
+    call brent_root(mean_excess, a, b, 1e-14_dp, valley, ok)
+    if (.not. ok) return
+    call candidate(valley, edge, mean)
+    ok = ieee_is_finite(edge)
+    wall = local_wall(model, valley, eta, fixed_wall)
+    band = valley + edge
+    floor = valley
+  contains
+    real(dp) function mean_excess(trial)
+      real(dp), intent(in) :: trial
+      real(dp) :: h
+      call candidate(trial, h, mean_excess)
+    end function mean_excess
+
+    !> Edge height above a valley and the mean charge excess below the edge; NaN when there is no edge.
+    subroutine candidate(trial, edge_h, value)
+      real(dp), intent(in) :: trial
+      real(dp), intent(out) :: edge_h, value
+      real(dp) :: span, values(size(unit_h))
+      integer :: j
+      logical :: found
+      edge_h = ieee_value(0.0_dp, ieee_quiet_nan)
+      value = edge_h
+      trial_valley = trial
+      trial_wall = local_wall(model, trial, eta, fixed_wall)
+      if (.not. (trial < trial_wall .and. trial_wall < model%ion_limit)) return
+      call local_returns(model, trial_wall, trial, eta, returns)
+      span = min(0.95_dp*model%ion_limit, trial + 3.0_dp*model%clock**2) - trial
+      do j = 1, size(unit_h)
+        values(j) = excess(span*unit_h(j))
       end do
-      call brent_root(density_gap, 0.0_dp, top, 1e-14_dp, w, good)
-      if (good) wall_at = w
-    end function wall_at
-
-    real(dp) function density_gap(w_trial)
-      real(dp), intent(in) :: w_trial
-      density_gap = model%photo_density(w_trial, 0.0_dp, 0.0_dp) - fraction_now*far_outward
-    end function density_gap
-
-    real(dp) function current(w_trial)
-      real(dp), intent(in) :: w_trial
-      real(dp) :: e
-      logical :: good
-      call march(w_trial, current, e, good)
-      if (.not. good) current = ieee_value(0.0_dp, ieee_quiet_nan)
-    end function current
-
-    !> March inward from the far reservoir to tau = 0 and return the zero-current residual at the band.
-    subroutine march(w_march, net, error, good)
-      real(dp), intent(in) :: w_march
-      real(dp), intent(out) :: net, error
-      logical, intent(out) :: good
-      real(dp) :: floor, p, flux_back
-      real(dp), allocatable :: cuts(:)
-      good = .false.
-      net = 0.0_dp
-      error = 0.0_dp
-      w_now = w_march
-      tau_hist = [extent + 6.0_dp, extent]
-      psi_hist = [0.0_dp, 0.0_dp]
-      m_now = 2
-      do while (tau_hist(m_now) > 0.0_dp)
-        t_now = max(0.0_dp, tau_hist(m_now) - merge(0.1_dp, 0.02_dp, tau_hist(m_now) > 1.0_dp))
-        floor = max(psi_hist(m_now) - 4.0_dp, -0.999999_dp*model%ion_limit)
-        hist_psi = [psi_hist(m_now), psi_hist(m_now:1:-1)]
-        hist_tau = [t_now, tau_hist(m_now:1:-1)]
-        n_memo = 0
-        memo_next = 1
-        call step_root(psi_hist(m_now), floor, p, good)
-        if (.not. good) return
-        error = max(error, abs(march_excess(p)))
-        tau_hist = [tau_hist, t_now]
-        psi_hist = [psi_hist, p]
-        m_now = m_now + 1
+      if (.not. values(1) > 0.0_dp) return
+      do j = 1, size(unit_h) - 1
+        if (values(j) < 0.0_dp .and. values(j + 1) >= 0.0_dp) exit
       end do
-      ! The returning flux at the band uses the history before its own step, as in the Python closure.
-      q_now = psi_hist(m_now)
-      t_now = tau_hist(m_now)
-      hist_psi = [q_now, psi_hist(m_now - 1:1:-1)]
-      hist_tau = [t_now, tau_hist(m_now - 1:1:-1)]
-      cuts = sqrt(max(psi_hist(m_now:1:-1) - q_now, 0.0_dp))
-      flux_back = 0.0_dp
-      do panel_index = 1, size(cuts) - 1
-        flux_back = flux_back + model%split_panel(back_flux_integrand, cuts(panel_index), cuts(panel_index + 1), &
-            -q_now, w_now)
-      end do
-      net = model%influx(0.0_dp) + flux_back - model%emission%flux_above(w_now + q_now) - model%ion_flux
-      good = ieee_is_finite(net)
-    end subroutine march
-
-    !> Next depth of the march: the first root of march_excess below the previous depth upper. From the third
-    !! marched point on, the bracket is placed around the quadratic extrapolation of the history in tau; it is
-    !! accepted only if march_excess keeps the sign of upper down to its top, so a root between upper and the
-    !! bracket sends the step back to the downward stepping of first_root_below.
-    subroutine step_root(upper, floor, root, good)
-      real(dp), intent(in) :: upper, floor
-      real(dp), intent(out) :: root
-      logical, intent(out) :: good
-      real(dp) :: guess, half, low, high, f_upper, f_low, f_high, t1, t2, t3
-      integer :: attempt
-      good = .false.
-      if (m_now >= 4) then
-        t1 = tau_hist(m_now - 2)
-        t2 = tau_hist(m_now - 1)
-        t3 = tau_hist(m_now)
-        guess = psi_hist(m_now - 2)*(t_now - t2)*(t_now - t3)/((t1 - t2)*(t1 - t3)) &
-            + psi_hist(m_now - 1)*(t_now - t1)*(t_now - t3)/((t2 - t1)*(t2 - t3)) &
-            + psi_hist(m_now)*(t_now - t1)*(t_now - t2)/((t3 - t1)*(t3 - t2))
-        half = 0.05_dp*(upper - guess)
-        if (ieee_is_finite(guess) .and. half > 0.0_dp) then
-          f_upper = march_excess(upper)
-          do attempt = 1, 3
-            high = guess + half
-            low = max(guess - half, floor)
-            if (.not. (high < upper .and. low < high)) exit
-            f_high = march_excess(high)
-            if (.not. (ieee_is_finite(f_upper) .and. ieee_is_finite(f_high))) exit
-            if (f_high == 0.0_dp) then
-              root = high
-              good = .true.
-              return
-            end if
-            if (sign(1.0_dp, f_high) /= sign(1.0_dp, f_upper)) exit
-            f_low = march_excess(low)
-            if (.not. ieee_is_finite(f_low)) exit
-            if (f_low == 0.0_dp .or. sign(1.0_dp, f_low) /= sign(1.0_dp, f_high)) then
-              call brent_root(march_excess, low, high, 1e-15_dp, root, good, f_low, f_high)
-              return
-            end if
-            if (low == floor) exit
-            half = 4.0_dp*half
-          end do
-        end if
+      if (j >= size(unit_h)) return
+      call brent_root(excess, span*unit_h(j), span*unit_h(j + 1), 1e-15_dp, edge_h, found, values(j), values(j + 1))
+      if (.not. found) then
+        edge_h = ieee_value(0.0_dp, ieee_quiet_nan)
+        return
       end if
-      call first_root_below(march_excess, upper, floor, max(1e-14_dp, abs(upper)*1e-3_dp), root, good)
-    end subroutine step_root
-
-    !> Excess of the next march point at depth q; the last few values of the current step are reused.
-    real(dp) function march_excess(q)
-      real(dp), intent(in) :: q
-      integer :: k
-      do k = 1, n_memo
-        if (memo_q(k) == q) then
-          march_excess = memo_value(k)
-          return
-        end if
+      value = 0.0_dp
+      do j = 1, size(model%x)
+        value = value + 2.0_dp*model%x(j)*model%w(j)*excess(edge_h*model%x(j)**2)
       end do
-      march_excess = evaluate_excess(q)
-      memo_q(memo_next) = q
-      memo_value(memo_next) = march_excess
-      memo_next = mod(memo_next, size(memo_q)) + 1
-      n_memo = min(n_memo + 1, size(memo_q))
-    end function march_excess
+    end subroutine candidate
 
-    real(dp) function evaluate_excess(q)
-      real(dp), intent(in) :: q
-      real(dp) :: below, wind, left, right
-      q_now = q
-      hist_psi(1) = q
-      below = 0.0_dp
-      left = 0.0_dp
-      do panel_index = 1, m_now
-        right = sqrt(max(hist_psi(panel_index + 1) - q, 0.0_dp))
-        if (left == right) cycle
-        below = below + model%split_panel(below_integrand, left, right, -q, w_now)
-        left = right
-      end do
-      wind = model%passing(q, 0.0_dp, 1) + (1.0_dp - exp(-t_now))*(model%passing(q, 0.0_dp, -1) &
-          + g0*sqrt(max(-q, 0.0_dp)))
-      evaluate_excess = wind + exp(-t_now)*model%photo_density(w_now, -q) + below - model%ions(-q)
-    end function evaluate_excess
-
-    real(dp) function below_integrand(v)
-      real(dp), intent(in) :: v
-      below_integrand = back_at(q_now + v*v)
-    end function below_integrand
-
-    real(dp) function back_flux_integrand(v)
-      real(dp), intent(in) :: v
-      back_flux_integrand = v*back_at(q_now + v*v)
-    end function back_flux_integrand
-
-    !> Returning density at far energy for the history table that starts at the current point (q_now, t_now).
-    real(dp) function back_at(energy)
-      real(dp), intent(in) :: energy
-      real(dp) :: turn
-      turn = panel_interpolation(hist_psi, hist_tau, energy, panel_index)
-      back_at = returning(model%photo(energy, w_now), g0, g0, turn, t_now)
-    end function back_at
-
-    real(dp) function back_final(energy)
-      real(dp), intent(in) :: energy
-      real(dp) :: turn
-      turn = interpolate_table(psi, tau, energy)
-      back_final = returning(model%photo(energy, wall), g0, g0, turn, 0.0_dp)
-    end function back_final
-  end subroutine no_well
+    real(dp) function excess(h)
+      real(dp), intent(in) :: h
+      excess = upstream_side(model, trial_valley, trial_wall, returns, h)
+    end function excess
+  end subroutine local_valley
 
   !> Branch C: negative wall with every emitted electron escaping (at the prescribed fixed_wall < 0 if present).
   !! The sheath edge is the first point above the wall where the charge turns from ion rich to neutral, so that the
@@ -958,9 +1060,10 @@ contains
     call rising_root_below(edge_excess, d, 0.0_dp, max(d*1e-5_dp, 1e-12_dp), edge, ok)
     message = 'No negative-potential neutral edge found above the wall.'
     if (.not. ok .or. edge >= d) return
-    call upward(model, d, -d, 0.0_dp, edge, extent, taus, outer, err, ok, message)
-    status = SHEATH_NUMERICAL_FAILURE
-    if (.not. ok) return
+    taus = [0.0_dp]
+    outer = [-edge]
+    call march(model, d, -d, extent, taus, outer, err, status, message)
+    if (status /= SHEATH_OK) return
     call sheath_segment(model, inner_excess, -edge, -d, -1, .false., .true., inner, status, message)
     if (status /= SHEATH_OK) return
     n = size(inner%z)
@@ -997,44 +1100,40 @@ contains
     message = 'Wall is outside the unblocked positive-drop ion fluid branch.'
   end subroutine check_wall
 
-  !> Monotone sheath from the band up to the wall with returning electrons given by back(E).
-  subroutine monotone_wall(model, band, wall, depth, back, profile, status, message)
+  !> Charge excess between the lowest sheath potential floor and the wall at h = phi - floor. Emission below -floor
+  !! turns inside the sheath and returns unchanged; above it the edge return comes back.
+  real(dp) function wall_side(model, floor, wall, returns, h) result(value)
     type(fixed_orbits), intent(in) :: model
-    real(dp), intent(in) :: band, wall, depth
-    procedure(scalar_function) :: back
-    type(sheath_profile), intent(out) :: profile
-    integer(i32), intent(out) :: status
-    character(len=*), intent(out) :: message
-    type(sheath_profile) :: raw
-    real(dp) :: phi_now
-    integer :: n
-    phi_now = 0.0_dp
-    call sheath_segment(model, excess, band, wall, 1, .false., .true., raw, status, message)
-    if (status /= SHEATH_OK) return
-    n = size(raw%z)
-    profile%z = raw%z(n) - raw%z(n:1:-1)
-    profile%phi = raw%phi(n:1:-1)
-    profile%field = raw%field(n:1:-1)
-  contains
-    real(dp) function excess(delta)
-      real(dp), intent(in) :: delta
-      real(dp) :: phi, zero, low, top, middle, ret, photo
-      phi = band + delta
-      zero = sqrt(max(phi, delta))
-      low = sqrt(delta)
-      top = sqrt(phi + depth)
-      middle = min(max(zero, low), top)
-      phi_now = phi
-      ret = model%split_panel(integrand, low, middle, phi, wall) + model%split_panel(integrand, middle, top, phi, wall)
-      photo = model%photo_density(wall, phi) + model%photo_density(wall, phi, high=-band)
-      excess = model%passing(-phi, depth, 1) + photo + ret - model%ions(phi)
-    end function excess
+    real(dp), intent(in) :: floor, wall, h
+    type(outer_returns), intent(in) :: returns
+    real(dp) :: phi
+    phi = floor + h
+    value = 2.0_dp*model%photo_density(wall, phi, high=-floor) + model%photo_density(wall, phi, low=-floor) &
+        + returns%returning_density(model, phi, -floor, -huge_energy) - model%ions(phi)
+  end function wall_side
 
-    real(dp) function integrand(v)
-      real(dp), intent(in) :: v
-      integrand = back(v*v - phi_now)
-    end function integrand
-  end subroutine monotone_wall
+  !> Charge excess between a positive valley and the edge at h = phi - valley. Orbits below -valley are closed
+  !! between the valley and the outer region, so both legs carry the edge return.
+  real(dp) function upstream_side(model, valley, wall, returns, h) result(value)
+    type(fixed_orbits), intent(in) :: model
+    real(dp), intent(in) :: valley, wall, h
+    type(outer_returns), intent(in) :: returns
+    real(dp) :: phi
+    phi = valley + h
+    value = model%photo_density(wall, phi, low=-valley) + returns%returning_density(model, phi, -huge_energy, -valley) &
+        - model%ions(phi)
+  end function upstream_side
+
+  !> Store a segment computed from its start toward the wall reversed, so that it runs from the wall.
+  subroutine flip(segment, result)
+    type(sheath_profile), intent(in) :: segment
+    type(presheath_result), intent(inout) :: result
+    integer :: n
+    n = size(segment%z)
+    result%sheath_z_m = segment%z(n) - segment%z(n:1:-1)
+    result%sheath_potential_v = segment%phi(n:1:-1)
+    result%sheath_field_v_m = segment%field(n:1:-1)
+  end subroutine flip
 
   !> Poisson first integral of a segment from start toward end on a square-root grid.
   subroutine sheath_segment(model, excess, start, end, direction, asymptotic, asymptotic_start, profile, status, message)
@@ -1047,12 +1146,13 @@ contains
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
     integer, parameter :: points = 1800
-    real(dp) :: y(points), density(points), field_squared(points), coarse((points + 1)/2), factor, floor
+    real(dp) :: y(points), density(points), field_squared(points), coarse((points + 1)/2), factor, floor, span
     real(dp), allocatable :: e(:), yy(:), integrand(:)
     integer :: i, first, last
 
+    span = abs(end - start)
     do i = 1, points
-      y(i) = sqrt(abs(end - start))*real(i - 1, dp)/real(points - 1, dp)
+      y(i) = sqrt(span)*real(i - 1, dp)/real(points - 1, dp)
       density(i) = excess(y(i)*y(i))
     end do
     status = SHEATH_NUMERICAL_FAILURE
@@ -1070,13 +1170,21 @@ contains
     first = 1
     last = points
     if (asymptotic) last = points - 4
-    if (asymptotic_start) first = 9
+    if (asymptotic_start) then
+      first = 9
+      ! Next to a neutral edge the field vanishes to rounding; start past the last zero within 1e-3 of the span.
+      do i = 1, points
+        if (field_squared(i) <= 0.0_dp .and. y(i)*y(i) < 1e-3_dp*span) first = max(first, i + 1)
+      end do
+    end if
     e = sqrt(max(field_squared(first:last), 0.0_dp))
     yy = y(first:last)
     message = 'Collisionless segment has an unresolved zero field.'
+    if (size(e) < 2) return
     if (any(e(2:) <= 0.0_dp) .or. (asymptotic_start .and. e(1) <= 0.0_dp)) return
     allocate (integrand(size(e)))
     integrand(2:) = 2.0_dp*yy(2:)/e(2:)
+    ! At a simple minimum E is proportional to sqrt(phi - phi_min).
     if (yy(1) /= 0.0_dp) then
       integrand(1) = 2.0_dp*yy(1)/e(1)
     else
@@ -1089,7 +1197,10 @@ contains
     message = ''
   end subroutine sheath_segment
 
-  subroutine finish(model, branch, wall, band, has_minimum, minimum, taus, outer, current, error, result, status, message)
+  !> Fill the result; the outer potential must return to the far 0 V. With returns, the emitted electrons that turn
+  !! in the outer region and return replaced are tabulated.
+  subroutine finish(model, branch, wall, band, has_minimum, minimum, taus, outer, current, error, result, status, &
+      message, returns)
     type(fixed_orbits), intent(in) :: model
     character(len=*), intent(in) :: branch
     real(dp), intent(in) :: wall, band, minimum, taus(:), outer(:), current, error
@@ -1097,6 +1208,18 @@ contains
     type(presheath_result), intent(inout) :: result
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
+    type(outer_returns), intent(in), optional :: returns
+    real(dp), allocatable :: energy(:), phase(:), interval(:)
+    real(dp) :: end_potential, unit
+    end_potential = outer(size(outer))
+    if (abs(end_potential) > 0.01_dp*model%clock**2) then
+      ! The far reservoir can have another neutral potential, which the outer region then settles at.
+      status = SHEATH_NO_PHYSICAL_SOLUTION
+      write (message, '(a,es10.3,a,es10.3,a)') 'The outer potential settles at ', end_potential, ' V by tau=', &
+          taus(size(taus)), ' instead of returning to the far 0 V.'
+      return
+    end if
+    unit = model%speed*model%density
     result%valid = .true.
     result%branch = branch
     result%wall_potential_v = wall
@@ -1105,52 +1228,19 @@ contains
     result%minimum_potential_v = minimum
     result%outer_tau = taus
     result%outer_potential_v = outer
-    result%current_residual_a_m2 = current*qe*model%speed*model%density
+    result%current_residual_a_m2 = current*qe*unit
     result%outer_neutrality_residual_m3 = error*model%density
     result%wall_field_v_m = result%sheath_field_v_m(1)
+    if (present(returns)) then
+      call returns%return_table(model, energy, phase, interval)
+    else
+      allocate (energy(0), phase(0), interval(0))
+    end if
+    result%replaced_return_energy_ev = energy
+    result%replaced_return_flux_m2_s_ev = 0.5_dp*phase*unit
+    result%replaced_return_bin_flux_m2_s = interval*unit
     status = SHEATH_OK
     message = ''
   end subroutine finish
-
-  !> Each history panel lies between two known knots. At rounded endpoints, let the table choose the side.
-  pure real(dp) function panel_interpolation(xp, fp, x, k) result(value)
-    real(dp), intent(in) :: xp(:), fp(:), x
-    integer, intent(in) :: k
-    if (x > xp(k) .and. x < xp(k + 1)) then
-      value = fp(k) + (fp(k + 1) - fp(k))*(x - xp(k))/(xp(k + 1) - xp(k))
-    else
-      value = interpolate_table(xp, fp, x)
-    end if
-  end function panel_interpolation
-
-  !> Linear interpolation clamped to the table ends (numpy.interp); xp ascending.
-  pure real(dp) function interpolate_table(xp, fp, x) result(value)
-    real(dp), intent(in) :: xp(:), fp(:), x
-    integer :: lo, hi, mid, n
-    n = size(xp)
-    if (x <= xp(1)) then
-      value = fp(1)
-      return
-    end if
-    if (x >= xp(n)) then
-      value = fp(n)
-      return
-    end if
-    lo = 1
-    hi = n
-    do while (hi - lo > 1)
-      mid = (lo + hi)/2
-      if (x >= xp(mid)) then
-        lo = mid
-      else
-        hi = mid
-      end if
-    end do
-    if (xp(lo + 1) == xp(lo)) then
-      value = fp(lo + 1)
-    else
-      value = fp(lo) + (fp(lo + 1) - fp(lo))*(x - xp(lo))/(xp(lo + 1) - xp(lo))
-    end if
-  end function interpolate_table
 
 end module sheath_model_presheath_core

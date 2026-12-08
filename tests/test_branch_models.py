@@ -399,6 +399,14 @@ class BranchModelsTest(unittest.TestCase):
         back = 0.5*speed*quad(returned, -valley, -1e-9, epsabs=0, epsrel=1e-10, limit=200)[0]
         balance = back + reservoir.inward_flux(0.0) - emission.flux_above(wall - valley) - reservoir.ion_flux_m2_s
         self.assertLess(abs(balance)/reservoir.ion_flux_m2_s, 1e-7)
+        # The bins between the table energies carry that returning flux.
+        bins = solution.replaced_return_bin_flux_m2_s
+        self.assertEqual(bins.size, table.size - 1)
+        self.assertTrue(np.all(bins > 0))
+        self.assertAlmostEqual(np.sum(bins)/back, 1.0, places=7)
+        middle = table.size//2
+        part = 0.5*speed*quad(returned, table[middle], table[middle + 1], epsabs=0, epsrel=1e-11)[0]
+        self.assertAlmostEqual(bins[middle]/part, 1.0, places=7)
         for k in (1, 6, 20):
             tau, phi = taus[k], outer[k]
 

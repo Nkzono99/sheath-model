@@ -22,13 +22,15 @@ module sheath_model_fixed_reservoir
   !> Closure and numerical settings. closure is 'presheath' (quasi-neutral outer region with electron
   !! replacement) or 'finite_column' (0 V top at height_m with a free top field). The numerical settings have the
   !! defaults of the Python keywords: points/order of solve_finite_column, nodes/order/far_tau of solve_presheath,
-  !! and ratio_tolerance/scan_points of classify_branch.
+  !! and ratio_tolerance/scan_points of classify_branch. presheath_nodes counts the outer collocation nodes: of the
+  !! B_out turning region between the valley and a fold edge, or of the whole outer profile for A with a positive
+  !! valley, B_nw and B_out with a regular edge.
   type :: fixed_reservoir_solver
     character(len=13) :: closure = 'presheath'
     real(dp) :: height_m = 0.0_dp
     integer :: column_points = 2049
     integer :: column_order = 80
-    integer :: presheath_nodes = 65
+    integer :: presheath_nodes = 33
     integer :: presheath_order = 96
     real(dp) :: far_tau = 16.0_dp
     real(dp) :: ratio_tolerance = 1e-7_dp
@@ -185,9 +187,9 @@ contains
   end subroutine solve_presheath_at_wall
 
   !> One branch (A, B_out, B_nw or C) of the collisionless sheath plus quasi-neutral outer region. The far
-  !! reservoir must be neutral. A nearby B_out result's seed continues a shallow outer valley; for B_nw a nearby
-  !! wall potential wall_guess_v [V] is tried first before the default scan.
-  subroutine solve_presheath(self, input, branch, solution, status, message, seed, wall_guess_v)
+  !! reservoir must be neutral. A nearby B_out result's seed continues an outer valley whose edge is a fold of the
+  !! outer neutral curve.
+  subroutine solve_presheath(self, input, branch, solution, status, message, seed)
     class(fixed_reservoir_solver), intent(in) :: self
     type(fixed_reservoir_input), intent(in) :: input
     character(len=*), intent(in) :: branch
@@ -195,18 +197,12 @@ contains
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
     type(outer_well_seed), intent(in), optional :: seed
-    real(dp), intent(in), optional :: wall_guess_v
     type(fixed_orbits) :: model
     call check_presheath(self, input, branch, seed, .false., status, message)
     if (status /= SHEATH_OK) return
     call model%initialize(input, self%presheath_order)
-    if (present(seed)) then
-      call presheath_solve(model, branch, self%presheath_nodes, self%far_tau, self%ratio_tolerance, &
-          self%scan_points, solution, status, message, seed)
-    else
-      call presheath_solve(model, branch, self%presheath_nodes, self%far_tau, self%ratio_tolerance, &
-          self%scan_points, solution, status, message, wall_guess=wall_guess_v)
-    end if
+    call presheath_solve(model, branch, self%presheath_nodes, self%far_tau, self%ratio_tolerance, self%scan_points, &
+        solution, status, message, seed)
   end subroutine solve_presheath
 
   subroutine check_column(self, input, status, message)

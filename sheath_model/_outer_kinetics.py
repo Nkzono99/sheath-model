@@ -99,14 +99,17 @@ class _EdgeReturn:
         return 0.5*np.dot(weight, self.edge_return(energy)) + self.orbits.influx(self.top)
 
     def return_table(self, points=8):
-        """Far energies [eV] and edge return phase densities of the electrons that turn in the outer region."""
+        """Far energies [eV] and edge return phase densities of the electrons that turn in the outer region, and the
+        flux (1/2 int g dE, per far ion density and speed unit) between consecutive energies."""
         top = self.turning_top
         if top <= -self.floor:
-            return np.empty(0), np.empty(0)
+            return np.empty(0), np.empty(0), np.empty(0)
         edges = np.r_[-self.floor, self.cuts[(self.cuts > -self.floor) & (self.cuts < top)], top]
         fraction = np.sin(np.pi*np.arange(points)/(2*points))**2
         energy = np.r_[(edges[:-1, None] + np.diff(edges)[:, None]*fraction).ravel(), top]
-        return energy, self.edge_return(energy)
+        inner, weight = self._panels(energy)
+        flux = 0.5*np.sum((weight*self.edge_return(inner)).reshape(energy.size - 1, -1), axis=1)
+        return energy, self.edge_return(energy), flux
 
 
 class OuterProfile(_EdgeReturn):

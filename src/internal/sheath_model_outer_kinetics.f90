@@ -1,0 +1,309 @@
+! SPDX-License-Identifier: MIT
+!> Electron moments on a quasi-neutral outer profile with residence-time replacement (port of _outer_kinetics.py).
+!! The outer potential is linear in the optical distance tau between nodes, starting at the sheath edge (tau = 0), and
+!! returns linearly to the far 0 V over a tail. Along an orbit the phase density relaxes toward its replacement target
+!! with the exponent theta = int sqrt(T_ref) dtau / sqrt(E + phi): the replacement rate is fixed in time, so a slow
+!! orbit is replaced over a shorter distance than a fast one. The targets are the far outward and inward distributions
+!! for a far normal energy E >= 0 and the far zero-speed value below.
+!!
+!! Every orbit is classified on the profile. Its accessible interval around a node ends at a turning point or, toward
+!! the wall, at the sheath edge, and away from the wall at a turning point or the far reservoir. At the edge an orbit
+!! with E >= -floor (floor: the lowest sheath potential) comes from and goes to the wall, so it leaves with the wall
+!! emission; a lower one turns inside the collisionless sheath and comes back unchanged. An orbit closed on both sides
+!! carries the periodic solution of the two replacement legs.
+!!
+!! Units follow fixed_orbits: densities per far ion density, speeds in sqrt(eV), energies in eV.
+module sheath_model_outer_kinetics
+  use sheath_model_constants, only: dp, pi
+  use sheath_model_fixed_orbits, only: fixed_orbits
+  use sheath_model_quadrature, only: gauss_legendre_unit, sort_unique
+  implicit none
+  private
+  public :: outer_returns, profile_returns, local_returns, segment_time
+
+  integer, parameter :: panel_order = 8
+  integer, parameter :: table_points = 8
+
+  !> Return law of the electrons entering the sheath at its edge: the outer profile, or the local closure (local).
+  !! Orbits with E < -floor turn inside the sheath; above top every far inward electron reaches the sheath unchanged.
+  !! cuts are the energies where the return law has a kink, at most top.
+  type :: outer_returns
+    logical :: local = .false.
+    real(dp) :: eta = 0.0_dp
+    real(dp) :: wall = 0.0_dp, floor = 0.0_dp, top = 0.0_dp, turning_top = 0.0_dp
+    real(dp), allocatable :: tau(:), potential(:), low(:), high(:), dtau(:), cuts(:)
+    real(dp) :: px(panel_order) = 0.0_dp, pw(panel_order) = 0.0_dp
+  contains
+    procedure :: legs
+    procedure :: edge_return
+    procedure :: returning_density
+    procedure :: wall_flux
+    procedure :: return_table
+    procedure :: node_density
+  end type outer_returns
+
+contains
+
+  !> Residence exponent of one linear segment between the potentials low and high for far energy E: a crossed segment
+  !! contributes 2 c dtau / (sqrt(E+low) + sqrt(E+high)), one with a turning point the time from it to the high end,
+  !! 2 c dtau sqrt(E+high) / (high-low), and an inaccessible one nothing.
+  elemental real(dp) function segment_time(energy, low, high, dtau, clock) result(time)
+    real(dp), intent(in) :: energy, low, high, dtau, clock
+    real(dp) :: k0, k1
+    k0 = energy + low
+    k1 = energy + high
+    ! An orbit at rest on a flat segment stays there: the floors make its exponent huge but finite.
+    if (k0 >= 0.0_dp) then
+      time = 2.0_dp*clock*dtau/max(sqrt(k0) + sqrt(max(k1, 0.0_dp)), 1e-150_dp)
+    else if (k1 > 0.0_dp) then
+      time = 2.0_dp*clock*dtau*sqrt(k1)/max(high - low, 1e-150_dp)
+    else
+      time = 0.0_dp
+    end if
+  end function segment_time
+
+  !> Return law of the outer profile potential(tau) (from the sheath edge, tau(1) = 0) with a tail back to 0 V, for a
+  !! wall potential and the lowest sheath potential floor [V].
+  subroutine profile_returns(model, tau, potential, tail, wall, floor, returns)
+    type(fixed_orbits), intent(in) :: model
+    real(dp), intent(in) :: tau(:), potential(:), tail, wall, floor
+    type(outer_returns), intent(out) :: returns
+    real(dp), allocatable :: ends(:), cuts(:)
+    integer :: n
+    n = size(potential)
+    returns%tau = tau
+    returns%potential = potential
+    ends = [potential, 0.0_dp]
+    returns%low = min(ends(:n), ends(2:))
+    returns%high = max(ends(:n), ends(2:))
+    ! Distances are lengths along the path, also for an intermediate collocation iterate that folds back.
+    returns%dtau = [abs(tau(2:) - tau(:n - 1)), tail]
+    returns%wall = wall
+    returns%floor = floor
+    ! Highest far energy that turns in the outer region, and the highest one with any kink.
+    returns%turning_top = max(0.0_dp, -minval(potential))
+    returns%top = max(returns%turning_top, -floor)
+    cuts = [-potential, 0.0_dp, -floor]
+    cuts = [cuts, model%emission%breaks(wall, minval(cuts), returns%top)]
+    returns%cuts = sort_unique(pack(cuts, cuts <= returns%top))
+    call gauss_legendre_unit(panel_order, returns%px, returns%pw)
+  end subroutine profile_returns
+
+  !> Local closure: an emitted electron that turns in the outer region returns as the fraction eta of the far
+  !! zero-speed value and 1 - eta of its own emission; an orbit closed between the sheath and the outer region holds
+  !! the far zero-speed value, and every far electron reaches the sheath unchanged.
+  subroutine local_returns(model, wall, floor, eta, returns)
+    type(fixed_orbits), intent(in) :: model
+    real(dp), intent(in) :: wall, floor, eta
+    type(outer_returns), intent(out) :: returns
+    real(dp), allocatable :: cuts(:)
+    returns%local = .true.
+    returns%eta = eta
+    returns%wall = wall
+    returns%floor = floor
+    returns%turning_top = 0.0_dp
+    returns%top = max(0.0_dp, -floor)
+    cuts = [0.0_dp, -floor]
+    returns%cuts = sort_unique([cuts, model%emission%breaks(wall, minval(cuts), returns%top)])
+    call gauss_legendre_unit(panel_order, returns%px, returns%pw)
+  end subroutine local_returns
+
+  !> Outward and inward phase densities at a node for a far energy the node can reach.
+  subroutine legs(self, model, energy, node, outward, inward)
+    class(outer_returns), intent(in) :: self
+    type(fixed_orbits), intent(in) :: model
+    real(dp), intent(in) :: energy
+    integer, intent(in) :: node
+    real(dp), intent(out) :: outward, inward
+    real(dp) :: before, after, outward_target, inward_target, decay, start, turned
+    integer :: k
+    logical :: from_edge, far
+    ! Toward the wall the interval ends at the last turning point before the node, or at the sheath edge.
+    before = 0.0_dp
+    from_edge = .true.
+    do k = node - 1, 1, -1
+      before = before + segment_time(energy, self%low(k), self%high(k), self%dtau(k), model%clock)
+      if (energy + self%low(k) < 0.0_dp) then
+        from_edge = .false.
+        exit
+      end if
+    end do
+    ! Away from the wall it ends at the first turning point, or the orbit reaches the far reservoir.
+    after = 0.0_dp
+    far = .true.
+    do k = node, size(self%low)
+      after = after + segment_time(energy, self%low(k), self%high(k), self%dtau(k), model%clock)
+      if (energy + self%low(k) < 0.0_dp) then
+        far = .false.
+        exit
+      end if
+    end do
+    call model%targets(energy, outward_target, inward_target)
+    if (far) then
+      after = 0.0_dp
+      decay = 0.0_dp
+    else
+      decay = exp(-(before + after))
+    end if
+    if (from_edge .and. energy >= -self%floor) then
+      start = model%photo(energy, self%wall)
+    else if (far) then
+      start = inward_target
+    else
+      ! A closed orbit (between two turning points, or a turning point and a sheath reflection) repeats both legs.
+      start = (inward_target + outward_target*decay)/(1.0_dp + decay)
+    end if
+    outward = outward_target + (start - outward_target)*exp(-before)
+    if (far) then
+      inward = inward_target
+    else
+      turned = outward_target + (start - outward_target)*decay
+      inward = inward_target + (turned - inward_target)*exp(-after)
+    end if
+  end subroutine legs
+
+  !> Inward phase density entering the sheath at its edge for far energy E.
+  real(dp) function edge_return(self, model, energy) result(value)
+    class(outer_returns), intent(in) :: self
+    type(fixed_orbits), intent(in) :: model
+    real(dp), intent(in) :: energy
+    real(dp) :: outward, trapped
+    if (self%local) then
+      trapped = model%wind(0.0_dp, 1)
+      if (energy < -self%floor) then
+        value = trapped
+      else if (energy < 0.0_dp) then
+        value = (1.0_dp - self%eta)*model%photo(energy, self%wall) + self%eta*trapped
+      else
+        value = model%wind(energy, 1)
+      end if
+      return
+    end if
+    call self%legs(model, energy, 1, outward, value)
+  end function edge_return
+
+  !> Density at a sheath potential [V] of the edge return for E >= low_energy, counted twice below double_below.
+  real(dp) function returning_density(self, model, potential, low_energy, double_below) result(value)
+    class(outer_returns), intent(in) :: self
+    type(fixed_orbits), intent(in) :: model
+    real(dp), intent(in) :: potential, low_energy, double_below
+    real(dp), allocatable :: speeds(:)
+    real(dp) :: low, width, angle, speed, weight, energy
+    integer :: i, j
+    low = max(low_energy, -potential)
+    ! Cuts below the lowest energy of the potential give empty panels.
+    speeds = sqrt(max([low, max(self%cuts, low)] + potential, 0.0_dp))
+    value = 0.0_dp
+    do i = 1, size(speeds) - 1
+      width = speeds(i + 1) - speeds(i)
+      if (width <= 0.0_dp) cycle
+      do j = 1, panel_order
+        angle = 0.5_dp*pi*self%px(j)
+        speed = speeds(i) + width*sin(angle)**2
+        weight = width*pi*sin(angle)*cos(angle)*self%pw(j)
+        energy = speed*speed - potential
+        if (energy < double_below) weight = 2.0_dp*weight
+        value = value + weight*self%edge_return(model, energy)
+      end do
+    end do
+    value = value + model%passing(-potential, self%top, 1)
+  end function returning_density
+
+  !> Electron flux reaching the wall, per far ion density and speed unit.
+  real(dp) function wall_flux(self, model) result(value)
+    class(outer_returns), intent(in) :: self
+    type(fixed_orbits), intent(in) :: model
+    real(dp), allocatable :: energies(:)
+    energies = [-self%floor, pack(self%cuts, self%cuts > -self%floor)]
+    value = 0.5_dp*energy_integral(self, model, energies) + model%influx(self%top)
+  end function wall_flux
+
+  !> Far energies [eV] and edge-return phase densities of the electrons that turn in the outer region, and the
+  !! normalized number flux (1/2 int g dE) between consecutive energies. Empty when no emitted electron turns there.
+  subroutine return_table(self, model, energy, phase, interval_flux)
+    class(outer_returns), intent(in) :: self
+    type(fixed_orbits), intent(in) :: model
+    real(dp), allocatable, intent(out) :: energy(:), phase(:), interval_flux(:)
+    real(dp), allocatable :: edges(:)
+    real(dp) :: top
+    integer :: i, k, m
+    top = self%turning_top
+    if (top <= -self%floor) then
+      allocate (energy(0), phase(0), interval_flux(0))
+      return
+    end if
+    edges = [-self%floor, pack(self%cuts, self%cuts > -self%floor .and. self%cuts < top), top]
+    m = size(edges) - 1
+    allocate (energy(m*table_points + 1))
+    do i = 1, m
+      do k = 0, table_points - 1
+        energy((i - 1)*table_points + k + 1) = edges(i) + (edges(i + 1) - edges(i)) &
+            *sin(pi*real(k, dp)/real(2*table_points, dp))**2
+      end do
+    end do
+    energy(size(energy)) = top
+    allocate (phase(size(energy)), interval_flux(size(energy) - 1))
+    do i = 1, size(energy)
+      phase(i) = self%edge_return(model, energy(i))
+    end do
+    do i = 1, size(interval_flux)
+      interval_flux(i) = 0.5_dp*energy_integral(self, model, energy(i:i + 1))
+    end do
+  end subroutine return_table
+
+  !> Integral of the edge return over far energy between consecutive energies (sine-mapped Gauss panels).
+  real(dp) function energy_integral(self, model, energies) result(value)
+    class(outer_returns), intent(in) :: self
+    type(fixed_orbits), intent(in) :: model
+    real(dp), intent(in) :: energies(:)
+    real(dp) :: width, angle
+    integer :: i, j
+    value = 0.0_dp
+    do i = 1, size(energies) - 1
+      width = energies(i + 1) - energies(i)
+      if (width <= 0.0_dp) cycle
+      do j = 1, panel_order
+        angle = 0.5_dp*pi*self%px(j)
+        value = value + width*pi*sin(angle)*cos(angle)*self%pw(j) &
+            *self%edge_return(model, energies(i) + width*sin(angle)**2)
+      end do
+    end do
+  end function energy_integral
+
+  !> Electron density at an outer node.
+  real(dp) function node_density(self, model, node) result(value)
+    class(outer_returns), intent(in) :: self
+    type(fixed_orbits), intent(in) :: model
+    integer, intent(in) :: node
+    real(dp), allocatable :: speeds(:)
+    real(dp) :: potential, width, angle, speed, weight, energy, outward, inward, base, theta
+    integer :: i, j, k
+    potential = self%potential(node)
+    speeds = sqrt(max([-potential, pack(self%cuts, self%cuts > -potential)] + potential, 0.0_dp))
+    value = 0.0_dp
+    do i = 1, size(speeds) - 1
+      width = speeds(i + 1) - speeds(i)
+      if (width <= 0.0_dp) cycle
+      do j = 1, panel_order
+        angle = 0.5_dp*pi*self%px(j)
+        speed = speeds(i) + width*sin(angle)**2
+        weight = width*pi*sin(angle)*cos(angle)*self%pw(j)
+        call self%legs(model, speed*speed - potential, node, outward, inward)
+        value = value + weight*(outward + inward)
+      end do
+    end do
+    ! Above the cut energies every orbit runs from the wall to the far reservoir: only the emission relaxes.
+    base = sqrt(max(self%top + potential, 0.0_dp))
+    do j = 1, size(model%tail_q)
+      speed = base + model%tail_q(j)
+      energy = speed*speed - potential
+      theta = 0.0_dp
+      do k = 1, node - 1
+        theta = theta + segment_time(energy, self%low(k), self%high(k), self%dtau(k), model%clock)
+      end do
+      value = value + model%tail_w(j)*(model%photo(energy, self%wall) - model%wind(energy, -1))*exp(-theta)
+    end do
+    value = value + model%passing(-potential, self%top, 1) + model%passing(-potential, self%top, -1)
+  end function node_density
+
+end module sheath_model_outer_kinetics

@@ -12,7 +12,7 @@ module sheath_model_fixed_orbits
   use sheath_model_quadrature, only: gauss_legendre_unit, scalar_function, brent_root
   implicit none
   private
-  public :: fixed_orbits, relax, returning, huge_energy
+  public :: fixed_orbits, huge_energy
 
   real(dp), parameter :: huge_energy = huge(1.0_dp)/8.0_dp
 
@@ -27,7 +27,11 @@ module sheath_model_fixed_orbits
     type(fixed_emission) :: emission
     real(dp) :: speed = 0.0_dp, density = 0.0_dp, source = 0.0_dp, ion_flux = 0.0_dp, ion_limit = 0.0_dp
     real(dp) :: ion_energy = 0.0_dp, ion_pressure = 0.0_dp
-    real(dp), allocatable :: x(:), w(:), q(:), qw(:)
+    !> Residence-time clock sqrt(T_ref) [sqrt(eV)]: the outer replacement exponent is clock * dtau / sqrt(E + phi).
+    real(dp) :: clock = 0.0_dp
+    !> True when no reservoir component drifts.
+    logical :: symmetric = .true.
+    real(dp), allocatable :: x(:), w(:), q(:), qw(:), tail_q(:), tail_w(:)
     real(dp), allocatable, private :: panel_sin(:), panel_cos(:)
   contains
     procedure :: initialize => orbits_initialize
@@ -39,7 +43,6 @@ module sheath_model_fixed_orbits
     procedure :: barrier => zero_current_barrier
     procedure :: passing
     procedure :: panel
-    procedure :: split_panel
     procedure :: photo
     procedure :: photo_density
     procedure :: trapped_density
@@ -96,6 +99,13 @@ contains
     scale = sqrt(maxval(input%electrons%temperature_ev))
     self%q = scale*qx/(1.0_dp - qx)
     self%qw = scale*qw/(1.0_dp - qx)**2
+    self%clock = scale
+    self%symmetric = .not. self%has_drift
+    deallocate (qx, qw)
+    allocate (qx(48), qw(48))
+    call gauss_legendre_unit(48, qx, qw)
+    self%tail_q = scale*qx/(1.0_dp - qx)
+    self%tail_w = scale*qw/(1.0_dp - qx)**2
   end subroutine orbits_initialize
 
   !> Far distribution per ion density at far energy E toward (+1) or away from (-1) the wall.
@@ -232,29 +242,6 @@ contains
     end do
   end function panel
 
-  !> Panel integral over a speed v with far energy v*v - offset, split at emission bin edges.
-  real(dp) function split_panel(self, f, low, high, offset, wall) result(value)
-    class(fixed_orbits), intent(in) :: self
-    procedure(scalar_function) :: f
-    real(dp), intent(in) :: low, high, offset, wall
-    real(dp), allocatable :: energies(:)
-    real(dp) :: left, right
-    integer :: k
-    if (.not. self%emission%binned) then
-      value = panel(self, f, low, high)
-      return
-    end if
-    energies = self%emission%breaks(wall, low*low - offset, high*high - offset)
-    value = 0.0_dp
-    left = low
-    do k = 1, size(energies)
-      right = min(max(sqrt(max(energies(k) + offset, 0.0_dp)), low), high)
-      value = value + panel(self, f, left, right)
-      left = right
-    end do
-    value = value + panel(self, f, left, high)
-  end function split_panel
-
   !> Emitted phase-space density per ion density at far energy E for wall potential wall.
   pure real(dp) function photo(self, energy, wall) result(value)
     class(fixed_orbits), intent(in) :: self
@@ -309,20 +296,13 @@ contains
         + photo_density(self, wall, potential, high=depth) - ions(self, potential)
   end function surface_excess
 
-  !> Outward and inward replacement targets per ion density at far energy E; negative energy uses the zero-speed
-  !! value, and below an outer valley of depth outer_depth (> 0) the reflected orbits mix linearly.
-  pure subroutine replacement_targets(self, energy, outer_depth, outward, inward)
+  !> Outward and inward replacement targets per ion density at far energy E: the far distributions, and the far
+  !! zero-speed value for E < 0.
+  pure subroutine replacement_targets(self, energy, outward, inward)
     class(fixed_orbits), intent(in) :: self
-    real(dp), intent(in) :: energy, outer_depth
+    real(dp), intent(in) :: energy
     real(dp), intent(out) :: outward, inward
-    real(dp) :: e, exchange
-    e = max(energy, 0.0_dp)
-    call wind_pair(self, e, outward, inward)
-    if (outer_depth > 0.0_dp) then
-      exchange = 0.5_dp*min(max(1.0_dp - e/outer_depth, 0.0_dp), 1.0_dp)*(inward - outward)
-      outward = outward + exchange
-      inward = inward - exchange
-    end if
+    call wind_pair(self, max(energy, 0.0_dp), outward, inward)
   end subroutine replacement_targets
 
   !> Depth intervals [lows(k), highs(k)] [V] where a valley below the prescribed wall potential is electron rich
@@ -383,26 +363,5 @@ contains
       ieee_finite = abs(x) <= huge(x)
     end function ieee_finite
   end subroutine rich_valleys
-
-  !> Relax a phase-space density toward target over an optical distance.
-  pure elemental real(dp) function relax(initial, target, distance) result(value)
-    real(dp), intent(in) :: initial, target, distance
-    value = initial + (target - initial)*(-expm1(-distance))
-  end function relax
-
-  !> Density returning after an outward leg to turning_tau and back to tau.
-  pure elemental real(dp) function returning(initial, out_target, in_target, turning_tau, tau) result(value)
-    real(dp), intent(in) :: initial, out_target, in_target, turning_tau, tau
-    value = relax(relax(initial, out_target, turning_tau), in_target, turning_tau - tau)
-  end function returning
-
-  pure elemental real(dp) function expm1(x) result(value)
-    real(dp), intent(in) :: x
-    if (abs(x) < 1e-5_dp) then
-      value = x*(1.0_dp + x*(0.5_dp + x*(1.0_dp/6.0_dp + x/24.0_dp)))
-    else
-      value = exp(x) - 1.0_dp
-    end if
-  end function expm1
 
 end module sheath_model_fixed_orbits

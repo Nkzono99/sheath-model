@@ -1,15 +1,19 @@
 ! SPDX-License-Identifier: MIT
 !> Quasi-neutral collocation between an outer valley and the sheath edge (port of _outer_well.py).
-!! The unknowns are the optical distances tau(s) on a cosine grid of s = sqrt((depth - psi)/gap), and log depth,
-!! log gap and log barrier. The equations are neutrality at the nodes, the edge fold and zero wall current. At a
-!! prescribed wall potential the barrier is wall + depth and the current equation is dropped.
+!! The potential nodes are fixed between the valley and the edge band, on a cosine grid of s = sqrt((depth - psi)/gap),
+!! and their optical distances are unknown, which resolves the fold of the neutral curve at the edge. The profile is
+!! linear in tau between nodes for the residence-time replacement; a cubic spline through the nodes carries the fold
+!! condition and the monotonicity check. The other unknowns are log depth, log gap and log barrier; the equations are
+!! neutrality at the nodes, the edge fold and zero wall current. At a prescribed wall potential the barrier is
+!! wall + depth and the current equation is dropped.
 module sheath_model_outer_well
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   use sheath_model_constants, only: dp, pi
   use sheath_model_search, only: sheath_search_options
   use sheath_model_numerics, only: solve_guarded_system
-  use sheath_model_fixed_orbits, only: fixed_orbits, relax, returning
+  use sheath_model_fixed_orbits, only: fixed_orbits
   use sheath_model_fixed_results, only: outer_well_seed
+  use sheath_model_outer_kinetics, only: outer_returns, profile_returns
   use sheath_model_quadrature, only: cubic_spline, build_cubic_spline, sort_unique
   implicit none
   private
@@ -26,31 +30,15 @@ module sheath_model_outer_well
     procedure :: extrema => path_extrema
   end type turning_path
 
-  type :: turning_sample
-    real(dp) :: coordinate, speed, weight, outward, inward, photo
-  end type turning_sample
-
-  type :: turning_node
-    real(dp) :: coordinate, photo_pass, inward_pass, outward_pass, ions
-    type(turning_sample), allocatable :: samples(:)
-  end type turning_node
-
-  !> The quadrature and orbit populations are common to all tau-only perturbations of a path.
-  type :: turning_moment_cache
-    real(dp) :: depth, gap, wall
-    type(turning_node), allocatable :: nodes(:)
-  end type turning_moment_cache
-
-  !> Solved wall side of an outer valley.
+  !> Solved wall side of an outer valley: the collocation nodes from the sheath edge (tau = 0) to the valley, and the
+  !! return law of that profile.
   type :: turning_region
     type(outer_well_seed) :: seed
     real(dp) :: wall = 0.0_dp
     real(dp) :: current = 0.0_dp
     real(dp) :: neutrality_error = 0.0_dp
     real(dp), allocatable :: potential_v(:), tau(:)
-    type(turning_path) :: path
-  contains
-    procedure :: returning_phase => region_returning_phase
+    type(outer_returns) :: returns
   end type turning_region
 
 contains
@@ -139,121 +127,32 @@ contains
     end if
   end function path_extrema
 
-  !> Normalized outward and inward replacement targets at far energy E below an outer valley of depth.
-  subroutine targets(orbits, energy, depth, outward, inward)
-    type(fixed_orbits), intent(in) :: orbits
-    real(dp), intent(in) :: energy, depth
-    real(dp), intent(out) :: outward, inward
-    call orbits%targets(energy, depth, outward, inward)
-  end subroutine targets
-
-  !> Net electron excess at points s and normalized wall current for a trial path.
-  subroutine moments(orbits, path, s, depth, gap, wall, excess, current, cache)
+  !> Net electron excess at the potential nodes s, normalized wall current and the return law of a trial path.
+  subroutine moments(orbits, path, s, depth, gap, wall, excess, current, returns)
     type(fixed_orbits), intent(in) :: orbits
     type(turning_path), intent(in) :: path
     real(dp), intent(in) :: s(:), depth, gap, wall
     real(dp), intent(out) :: excess(size(s)), current
-    type(turning_moment_cache), optional, target, intent(inout) :: cache
-    type(turning_node), target :: scratch
-    type(turning_node), pointer :: node
-    real(dp), allocatable :: energies(:)
-    real(dp) :: back_flux, min_psi
-    integer :: i
-    integer, parameter :: max_cached_samples = 750000
-    logical :: reuse, store
-
-    reuse = .false.
-    if (present(cache)) then
-      if (allocated(cache%nodes)) then
-        reuse = cache%depth == depth .and. cache%gap == gap .and. cache%wall == wall
-        if (.not. reuse) deallocate (cache%nodes)
-      end if
-    end if
-    if (.not. reuse) then
-      min_psi = minval(depth - gap*s*s)
-      energies = [0.0_dp, orbits%emission%breaks(wall, min_psi, depth)]
-      if (present(cache)) then
-        ! Keep memory bounded for very high orders or many bin edges. Those grids can stream node by node.
-        if (size(s) <= max_cached_samples/size(orbits%x)/(size(energies) + 1)) then
-          allocate (cache%nodes(size(s)))
-          cache%depth = depth
-          cache%gap = gap
-          cache%wall = wall
-        end if
-      end if
-    end if
-    store = .false.
-    if (present(cache)) store = allocated(cache%nodes)
-    do i = 1, size(s)
-      node => scratch
-      if (store) node => cache%nodes(i)
-      if (.not. reuse) call prepare_node(orbits, s(i), depth, gap, wall, energies, node)
-      call node_moments(path, node, excess(i), back_flux)
+    type(outer_returns), intent(out) :: returns
+    real(dp) :: tau(size(s)), potential(size(s))
+    integer :: i, n
+    n = size(s)
+    do i = 1, n
+      tau(i) = path%tau(s(i))
     end do
-    current = orbits%influx(depth) + back_flux - orbits%emission%flux_above(wall + depth - gap) - orbits%ion_flux
+    potential = gap*s*s - depth
+    call profile_returns(orbits, tau(n:1:-1), potential(n:1:-1), 1.0_dp, wall, potential(n), returns)
+    do i = 1, n
+      excess(i) = returns%node_density(orbits, n + 1 - i) - orbits%ions(potential(i))
+    end do
+    current = returns%wall_flux(orbits) - orbits%emission%flux_above(wall - potential(n)) - orbits%ion_flux
   end subroutine moments
-
-  subroutine prepare_node(orbits, s, depth, gap, wall, energies, node)
-    type(fixed_orbits), intent(in) :: orbits
-    real(dp), intent(in) :: s, depth, gap, wall, energies(:)
-    type(turning_node), intent(out) :: node
-    real(dp), allocatable :: angles(:)
-    real(dp) :: psi, cutoff_speed, scale, lo, hi, angle, energy
-    integer :: k, j, point
-
-    node%coordinate = s
-    psi = depth - gap*s*s
-    cutoff_speed = sqrt(gap)*s
-    node%photo_pass = orbits%photo_density(wall, -psi, depth)
-    node%inward_pass = orbits%passing(psi, depth, 1)
-    node%outward_pass = orbits%passing(psi, depth, -1)
-    node%ions = orbits%ions(-psi)
-    scale = max(cutoff_speed, 1e-100_dp)
-    angles = sort_unique([0.0_dp, asin(min(max(sqrt(max(energies - psi, 0.0_dp))/scale, 0.0_dp), 1.0_dp)), pi/2.0_dp])
-    allocate (node%samples((size(angles) - 1)*size(orbits%x)))
-    point = 0
-    do k = 1, size(angles) - 1
-      lo = angles(k)
-      hi = angles(k + 1)
-      do j = 1, size(orbits%x)
-        point = point + 1
-        angle = lo + (hi - lo)*orbits%x(j)
-        associate (sample => node%samples(point))
-          sample%speed = cutoff_speed*sin(angle)
-          energy = psi + sample%speed*sample%speed
-          sample%weight = cutoff_speed*cos(angle)*(hi - lo)*orbits%w(j)
-          sample%coordinate = s*cos(angle)
-          call targets(orbits, energy, depth, sample%outward, sample%inward)
-          sample%photo = orbits%photo(energy, wall)
-        end associate
-      end do
-    end do
-  end subroutine prepare_node
-
-  subroutine node_moments(path, node, excess, back_flux)
-    type(turning_path), intent(in) :: path
-    type(turning_node), intent(in) :: node
-    real(dp), intent(out) :: excess, back_flux
-    real(dp) :: tau, passing, density, turn, outward, incoming
-    integer :: j
-    tau = path%tau(node%coordinate)
-    passing = node%inward_pass + relax(node%photo_pass, node%outward_pass, tau)
-    density = 0.0_dp
-    back_flux = 0.0_dp
-    do j = 1, size(node%samples)
-      associate (sample => node%samples(j))
-        turn = path%tau(sample%coordinate)
-        outward = relax(sample%photo, sample%outward, tau)
-        incoming = returning(sample%photo, sample%outward, sample%inward, turn, tau)
-        density = density + sample%weight*(outward + incoming)
-        back_flux = back_flux + sample%weight*sample%speed*incoming
-      end associate
-    end do
-    excess = passing + density - node%ions
-  end subroutine node_moments
 
   !> Solve neutrality, the edge fold and the wall current for the turning path from a seed. With wall [V] the
   !! barrier is wall + depth and the wall current is left free (the current equation and log barrier are dropped).
+  !! The path is solved in units of the seed's minimum distance, so a thin turning region keeps its resolution:
+  !! first as logarithms of its node increments, which keeps the nodes ordered and avoids spurious reversed roots,
+  !! then as the node distances themselves, which converge better from a seed close to a very thin region.
   recursive subroutine solve_turning_region(orbits, seed, nodes, region, ok, message, wall)
     type(fixed_orbits), intent(in) :: orbits
     type(outer_well_seed), intent(in) :: seed
@@ -264,17 +163,19 @@ contains
     real(dp), intent(in), optional :: wall
     type(sheath_search_options) :: options
     type(outer_well_seed) :: next
-    type(turning_moment_cache) :: cache
-    real(dp), allocatable :: s0(:), tau0(:), start(:), solution(:), sample(:), tau(:), excess(:), extrema(:)
-    real(dp) :: d0, gap0, b0, depth, gap, barrier, norm, reversal, current, peak
+    type(turning_path) :: path
+    real(dp), allocatable :: s0(:), tau0(:), increments(:), levels(:), start(:), solution(:), sample(:), smooth(:)
+    real(dp), allocatable :: mesh(:), tau(:), excess(:), extrema(:)
+    real(dp) :: d0, gap0, b0, depth, gap, barrier, norm, reversal, current, peak, unit
     integer :: iterations, n, i
-    logical :: split, converged, prescribed
+    logical :: split, converged, prescribed, logarithmic
 
     ok = .false.
     prescribed = present(wall)
     d0 = seed%minimum_depth_v
     gap0 = seed%band_above_minimum_v
     split = gap0 > d0
+    unit = seed%minimum_tau
     s0 = grid_points(nodes, split, d0, gap0)
     allocate (tau0(nodes - 1))
     tau0 = seed%minimum_tau*(1.0_dp - s0(:nodes - 1))**2
@@ -285,25 +186,36 @@ contains
         end do
       end if
     end if
+    increments = tau0 - [tau0(2:), 0.0_dp]
+    message = 'The outer-well seed path must decrease toward the edge.'
+    if (any(increments <= 0.0_dp)) return
     if (prescribed) then
       message = 'An outer valley needs a positive prescribed wall potential below the ion limit.'
       if (.not. (wall > 0.0_dp .and. wall < orbits%ion_limit)) return
       n = nodes + 1
-      start = [tau0, log(d0), log(gap0)]
+      levels = [log(d0), log(gap0)]
     else
       n = nodes + 2
       call orbits%emission%barrier(seed%escaping_flux_m2_s/(orbits%speed*orbits%density), b0, converged)
       message = 'Outer-well seed has no positive escaping flux.'
       if (.not. converged) return
-      start = [tau0, log(d0), log(gap0), log(max(b0, 1.001_dp*d0))]
+      levels = [log(d0), log(gap0), log(max(b0, 1.001_dp*d0))]
     end if
     options%residual_tolerance = 1e-11_dp
     options%max_iterations = 100
     options%max_backtracks = 30
     allocate (solution(n))
+    ! Quadrature noise leaves about 1e-9 of the far density in a thin turning region.
+    logarithmic = .true.
+    start = [log(increments/unit), levels]
     call solve_guarded_system(n, start, residual, options, solution, norm, iterations, converged)
+    if (.not. (norm <= 1e-8_dp)) then
+      logarithmic = .false.
+      start = [tau0/unit, levels]
+      call solve_guarded_system(n, start, residual, options, solution, norm, iterations, converged)
+    end if
     message = 'Outer minimum collocation did not converge.'
-    if (.not. (norm <= 3e-9_dp)) return
+    if (.not. (norm <= 1e-8_dp)) return
     depth = exp(solution(nodes))
     gap = exp(solution(nodes + 1))
     if (prescribed) then
@@ -311,53 +223,75 @@ contains
     else
       barrier = exp(solution(nodes + 2))
     end if
-    call build_path(nodes, split, depth, gap, [solution(:nodes - 1), 0.0_dp], region%path)
-    extrema = region%path%extrema()
-    sample = sort_unique([(real(i, dp)/real(4*nodes - 1, dp), i=0, 4*nodes - 1), grid_points(nodes, split, depth, gap), &
-        pack(extrema, ieee_is_finite(extrema))])
-    allocate (tau(size(sample)))
-    do i = 1, size(sample)
-      tau(i) = region%path%tau(sample(i))
+    call build_path(nodes, split, depth, gap, nodes_tau(solution(:nodes - 1)), path)
+    mesh = grid_points(nodes, split, depth, gap)
+    allocate (tau(nodes))
+    do i = 1, nodes
+      tau(i) = path%tau(mesh(i))
     end do
     next%minimum_depth_v = depth
     next%band_above_minimum_v = gap
     next%minimum_tau = tau(1)
     next%escaping_flux_m2_s = orbits%emission%flux_above(barrier)*orbits%speed*orbits%density
-    next%path_coordinate = sample
+    next%path_coordinate = mesh
     next%path_tau = tau
     if (.not. split .and. gap > depth) then
       call solve_turning_region(orbits, next, nodes, region, ok, message, wall)
       return
     end if
-    reversal = 0.0_dp
-    peak = -huge(1.0_dp)
-    do i = size(tau), 1, -1
-      peak = max(peak, tau(i))
-      reversal = max(reversal, peak - tau(i))
+    extrema = path%extrema()
+    sample = sort_unique([(real(i, dp)/real(4*nodes - 1, dp), i=0, 4*nodes - 1), mesh, &
+        pack(extrema, ieee_is_finite(extrema))])
+    allocate (smooth(size(sample)))
+    do i = 1, size(sample)
+      smooth(i) = path%tau(sample(i))
     end do
+    reversal = max(0.0_dp, maxval(tau(2:) - tau(:nodes - 1)))
+    peak = -huge(1.0_dp)
+    do i = size(smooth), 1, -1
+      peak = max(peak, smooth(i))
+      reversal = max(reversal, peak - smooth(i))
+    end do
+    ! The spline wiggles between nodes by about 1e-4 of a thin region; a spurious root reverses by a percent.
     message = 'Outer minimum path reverses in tau.'
-    if (tau(1) <= 0.0_dp .or. reversal > 1e-8_dp) return
-    allocate (excess(size(sample)))
-    call moments(orbits, region%path, sample, depth, gap, barrier - depth, excess, current)
+    if (tau(1) <= 0.0_dp .or. reversal > 1e-3_dp*tau(1)) return
+    allocate (excess(nodes))
+    call moments(orbits, path, mesh, depth, gap, barrier - depth, excess, current, region%returns)
     region%seed = next
     region%wall = barrier - depth
-    region%potential_v = gap*sample**2 - depth
-    region%tau = tau
+    region%potential_v = gap*mesh(nodes:1:-1)**2 - depth
+    region%tau = tau(nodes:1:-1)
     region%current = current
     region%neutrality_error = maxval(abs(excess))
     ok = .true.
     message = ''
   contains
+    !> Node distances from the path unknowns, ending at the edge (tau = 0).
+    function nodes_tau(path_pars) result(values)
+      real(dp), intent(in) :: path_pars(:)
+      real(dp) :: values(size(path_pars) + 1)
+      integer :: k
+      values(size(values)) = 0.0_dp
+      if (logarithmic) then
+        do k = size(path_pars), 1, -1
+          values(k) = values(k + 1) + unit*exp(path_pars(k))
+        end do
+      else
+        values(:size(path_pars)) = unit*path_pars
+      end if
+    end function nodes_tau
+
     subroutine residual(pars, f, valid)
       real(dp), intent(in) :: pars(:)
       real(dp), intent(out) :: f(:)
       logical, intent(out) :: valid
       type(turning_path) :: trial
+      type(outer_returns) :: returns
       real(dp) :: d, g, b, ex(nodes), cur
       valid = .false.
       f = 1e3_dp
       if (.not. all(ieee_is_finite(pars))) return
-      if (maxval(abs(pars(:nodes - 1))) > 40.0_dp .or. any(abs(pars(nodes:)) > 27.0_dp)) return
+      if (maxval(abs(pars(:nodes - 1))) > 60.0_dp .or. any(abs(pars(nodes:)) > 27.0_dp)) return
       d = exp(pars(nodes))
       g = exp(pars(nodes + 1))
       if (prescribed) then
@@ -366,27 +300,14 @@ contains
         b = exp(pars(nodes + 2))
       end if
       if (g - d >= orbits%ion_limit .or. b <= d .or. (split .and. g <= d)) return
-      call build_path(nodes, split, d, g, [pars(:nodes - 1), 0.0_dp], trial)
-      call moments(orbits, trial, grid_points(nodes, split, d, g), d, g, b - d, ex, cur, cache)
+      call build_path(nodes, split, d, g, nodes_tau(pars(:nodes - 1)), trial)
+      call moments(orbits, trial, grid_points(nodes, split, d, g), d, g, b - d, ex, cur, returns)
       f(:nodes) = ex
-      f(nodes + 1) = trial%fold()
+      f(nodes + 1) = trial%fold()/unit
       if (.not. prescribed) f(nodes + 2) = cur
       valid = all(ieee_is_finite(f))
     end subroutine residual
   end subroutine solve_turning_region
-
-  !> Returning phase-space density at far energy E for the wall side of the solved outer valley.
-  real(dp) function region_returning_phase(self, orbits, energy) result(value)
-    class(turning_region), intent(in) :: self
-    type(fixed_orbits), intent(in) :: orbits
-    real(dp), intent(in) :: energy
-    real(dp) :: depth, gap, turn, outward, inward
-    depth = self%seed%minimum_depth_v
-    gap = self%seed%band_above_minimum_v
-    turn = self%path%tau(sqrt(min(max((depth - energy)/gap, 0.0_dp), 1.0_dp)))
-    call targets(orbits, energy, depth, outward, inward)
-    value = returning(orbits%photo(energy, self%wall), outward, inward, turn, 0.0_dp)
-  end function region_returning_phase
 
   !> Linear interpolation clamped to the table ends (numpy.interp).
   pure real(dp) function interpolate(xp, fp, x) result(value)
