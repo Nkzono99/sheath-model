@@ -535,6 +535,7 @@ end program fixed_reservoir_example
 | `height_m` | `0.0` | 有限箱の高さ $`H`$ [m]。有限箱の求解では正が必要 |
 | `column_points`, `column_order` | `2049`, `80` | 有限箱の電位点数（129 以上）と求積次数（24 以上） |
 | `presheath_nodes`, `presheath_order`, `far_tau` | `33`, `96`, `16.0` | 外側領域の collocation 節点数（9 以上の奇数。fold 端の `B_out` では折り返し領域の、谷が正の `A`・`B_nw`・正則な端の `B_out` では外側全体の節点）、軌道積分の求積次数（24 以上）、外側を解く距離 $`\tau`$ の上限（1〜50） |
+| `presheath_replacement` | `'time'` | 外側領域の置換則（[置換則](model.md#置換則)）：`'time'`（滞在時間に比例）または `'distance'`（距離に比例）。Python の `replacement` と同じ |
 | `ratio_tolerance`, `scan_points` | `1e-7`, `96` | 分岐判定の比の許容値（正）と谷の深さの走査点数（8 以上） |
 
 | メソッド | 動作 |
@@ -576,11 +577,12 @@ end program fixed_reservoir_example
 | 成分 | 単位・意味 |
 | --- | --- |
 | `valid`, `branch` | 有効な解か、枝（`'A'` / `'B_out'` / `'B_nw'` / `'C'`、5 文字） |
+| `replacement` | 解いた置換則（`'time'` / `'distance'`、8 文字） |
 | `wall_potential_v`, `band_potential_v` | 壁電位と準中性域の端の電位 [V] |
 | `has_minimum`, `minimum_potential_v` | 谷があるか（`B_nw` は `.false.`）と谷の電位（`C` では壁電位）[V] |
 | `wall_field_v_m` | 壁の電場 [V/m] |
 | `current_residual_a_m2`, `outer_neutrality_residual_m3` | 壁電流（`finite_column_result` と同じ符号）と外側領域の準中性残差 [m⁻³] |
-| `outer_tau(:)`, `outer_potential_v(:)` | 外側領域の距離 $`\tau`$（端 $`\tau = 0`$ から、置換長 $`\ell = v_{\mathrm{ref}} t_{\mathrm{conv}}`$ を単位とする）と電位 [V] |
+| `outer_tau(:)`, `outer_potential_v(:)` | 外側領域の距離 $`\tau`$（端 $`\tau = 0`$ から、置換長 $`\ell`$ を単位とする。滞在時間に比例する置換では $`\ell = v_{\mathrm{ref}} t_{\mathrm{conv}}`$）と電位 [V] |
 | `sheath_z_m(:)`, `sheath_potential_v(:)`, `sheath_field_v_m(:)` | 無衝突シースのプロファイル（壁から準中性域の端へ、漸近端の手前で停止） |
 | `replaced_return_energy_ev(:)`, `replaced_return_flux_m2_s_ev(:)`, `replaced_return_bin_flux_m2_s(:)` | 外側領域で折り返し、置換されて壁へ戻る放出電子の表：遠方エネルギー（昇順）[eV]、遠方エネルギーあたりの数流束 [m⁻² s⁻¹ eV⁻¹]、隣り合うエネルギーの間の数流束 [m⁻² s⁻¹]（要素数は 1 少ない）。谷が正の `A`、`B_out`、`B_nw` で設定され、他の枝では長さ 0 |
 | `seed` | fold 端の `B_out` の継続用 `outer_well_seed`。他の枝では成分が 0（`minimum_tau = 0`） |
