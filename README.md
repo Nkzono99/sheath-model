@@ -61,7 +61,7 @@ fpm run --example fixed_entry
 
 ```toml
 [dependencies]
-sheath-model = { git = "https://github.com/Nkzono99/sheath-model.git", tag = "v0.3.5" }
+sheath-model = { git = "https://github.com/Nkzono99/sheath-model.git", tag = "v0.4.0" }
 ```
 
 > [!TIP]
