@@ -454,7 +454,7 @@ call select_combined_matching_conditions(candidates, previous, inner_field_v_m, 
 - `reservoir` は最新の放出源を `emission` に持つ入力、`solver%closure` が閉じ方を決めます。`seed`（`outer_well_seed`）は外側領域の fold 端の `B_out` を近い谷から継続するときに渡します（有限箱では指定不可）。
 - 候補がなければ長さ 0 の配列と、`SHEATH_NO_PHYSICAL_SOLUTION` または `SHEATH_NUMERICAL_FAILURE` を返します。有限の走査のため、格子より狭い有効な深さの窓や近接した 2 根は見落とすことがあります（[ソルバーの注意](fortran-api.md#fixed-reservoir-solver)）。
 - `select_combined_matching_conditions` は `previous` と `closure` が異なる候補を使いません。
-- 1 電位あたりの計算時間（release・1 コア）は、有限箱（`column_points = 1025`）で 0.3〜0.5 s、外側領域で枝により 1 s 未満〜約 40 s です（[ソルバーの目安](fortran-api.md#fixed-reservoir-solver)）。
+- 1 電位あたりの計算時間（release・1 コア）は、有限箱（`column_points = 1025`）で 0.3〜0.5 s、外側領域で枝により 1 s 未満〜約 40 s です（大半は解けない枝の失敗を待つ時間です。[ソルバーの目安](fortran-api.md#fixed-reservoir-solver)）。
 
 前の状態のまわりの電位格子で候補を集めて選ぶ例が [example/fixed_combined_matching.f90](../example/fixed_combined_matching.f90) にあります（引数 `finite_column`（既定）または `presheath`）。
 
