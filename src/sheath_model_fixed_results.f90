@@ -36,7 +36,7 @@ module sheath_model_fixed_results
   end type finite_column_result
 
   !> Continuation seed for the wall side of an outer valley (B_out). The optional path holds increasing
-  !! coordinates from 0 (valley) to 1 (band) and their optical distances.
+  !! coordinates from 0 (valley) to 1 (band) and their distances tau.
   type :: outer_well_seed
     real(dp) :: minimum_depth_v = 0.0_dp
     real(dp) :: band_above_minimum_v = 0.0_dp
@@ -45,7 +45,7 @@ module sheath_model_fixed_results
     real(dp), allocatable :: path_coordinate(:), path_tau(:)
   end type outer_well_seed
 
-  !> Thin collisionless sheath [m] matched to a quasi-neutral outer region in optical distance tau.
+  !> Thin collisionless sheath [m] matched to a quasi-neutral outer region in replacement lengths tau.
   !! branch is A, B_out, B_nw or C. has_minimum is false for B_nw. Emitted electrons that turn in the outer region
   !! return replaced: replaced_return_energy_ev(:) tabulates their far energies [eV] (ascending),
   !! replaced_return_flux_m2_s_ev(:) the number flux they bring back to the wall per unit far energy

@@ -16,7 +16,7 @@ from .branch import BinnedEmission, FixedReservoir, MaxwellianEmission, classify
 
 @dataclass(frozen=True)
 class PresheathSolution:
-    """Thin collisionless sheath in m and outer region in optical distance tau.
+    """Thin collisionless sheath in m and outer region in replacement lengths tau.
 
     replaced_return_* tabulate the emitted electrons that turn in the outer region and return replaced: far energies
     [eV], the number flux they bring back to the wall per unit far energy [m^-2 s^-1 eV^-1] and the number flux
@@ -536,23 +536,38 @@ def _first_rising_root_below(function, upper, floor, step):
     return None
 
 
+def _branch_order(reservoir, emission):
+    """Branches in the order solve_presheath tries them when none is given (see its docstring)."""
+    all_escape = reservoir.inward_flux(0.0) - reservoir.ion_flux_m2_s >= emission.flux_above(0.0)
+    # Without an electron-rich valley at or below 0 V only a positive valley can be A, and A fails fast where it is
+    # absent while B_out and B_nw do not.
+    a_side = classify_branch(reservoir, emission).outcome in ("A", "no_minimum")
+    if all_escape:
+        return ("C", "A", "B_nw", "B_out") if a_side else ("C", "B_nw", "B_out", "A")
+    return ("A", "B_out", "B_nw", "C") if a_side else ("B_out", "B_nw", "A", "C")
+
+
 def solve_presheath(reservoir: FixedReservoir, emission: MaxwellianEmission | BinnedEmission,
-                    branch: Literal["A", "B_out", "B_nw", "C"], *,
+                    branch: Literal["A", "B_out", "B_nw", "C"] | None = None, *,
                     seed: OuterWellSeed | None = None, nodes: int = 33, order: int = 96,
                     far_tau: float = 16.0) -> PresheathSolution:
-    """Solve one branch of the collisionless sheath plus quasi-neutral outer region.
+    """Solve the collisionless sheath plus quasi-neutral outer region with zero wall current.
 
+    branch is A, B_out, B_nw or C. None returns the first branch that solves in the order C, A, B_nw, B_out when
+    every emitted electron escapes at 0 V, otherwise A, B_out, B_nw, C; where classify_branch gives neither A nor
+    no_minimum, B_out and B_nw go before A (C, B_nw, B_out, A and B_out, B_nw, A, C). The order only saves time:
+    another branch can coexist, and the one returned is not selected for stability.
     The far reservoir is at 0 V with equal total electron and ion densities.
-    The emission (half-Maxwellian or binned) is stationary. The outer coordinate is measured
-    from the neutral edge, while the sheath profile starts at the wall and
-    stops short of its asymptotic neutral edge.
-    A numerical failure raises ArithmeticError. Pass a nearby B_out solution's
-    outer_well_seed for continuation, especially for shallow outer minima.
+    The emission (half-Maxwellian or binned) is stationary. The outer coordinate tau is the distance from the neutral
+    edge in replacement lengths l = v_ref t_conv, with v_ref = sqrt(2 e T_ref / m_e) and t_conv the replacement time;
+    the sheath profile starts at the wall and stops short of its asymptotic neutral edge.
+    The outer region replaces electrons at a fixed rate in time: along an orbit the deviation from the replacement
+    target decays as exp(-int sqrt(T_ref) dtau / sqrt(E + phi)), with T_ref the largest far electron (core)
+    temperature in eV and E + phi the local normal kinetic energy.
+    A numerical failure, or no branch solving, raises ArithmeticError. A nearby B_out solution's outer_well_seed
+    continues an outer valley whose edge is a fold of the outer neutral curve.
     nodes counts the outer collocation nodes: of the B_out turning region between the valley and a fold edge, or of
     the whole outer profile for A with a positive valley, B_nw and B_out with a regular edge.
-    The outer region replaces electrons at a fixed rate in time: along an orbit the deviation from the
-    replacement target decays as exp(-int sqrt(T_ref) dtau / sqrt(E + phi)), with T_ref the largest far electron
-    (core) temperature.
     """
     if not isinstance(emission, (MaxwellianEmission, BinnedEmission)) or not emission.flux_above(0.0) > 0:
         raise ValueError("the presheath solver requires positive Maxwellian or binned emission")
@@ -560,10 +575,10 @@ def solve_presheath(reservoir: FixedReservoir, emission: MaxwellianEmission | Bi
         raise ValueError("the prescribed far reservoir must be neutral")
     if nodes < 9 or nodes % 2 != 1 or order < 24 or not math.isfinite(far_tau) or not 1 <= far_tau <= 50:
         raise ValueError("use an odd node count >= 9, quadrature order >= 24 and far_tau in [1, 50]")
-    if seed is not None and branch != "B_out":
+    if seed is not None and branch not in ("B_out", None):
         raise ValueError("only B_out uses an outer-well seed")
-    if branch not in ("A", "B_out", "B_nw", "C"):
-        raise ValueError("branch must be A, B_out, B_nw or C")
+    if branch not in ("A", "B_out", "B_nw", "C", None):
+        raise ValueError("branch must be A, B_out, B_nw, C or None")
     if seed is not None:
         if not all(math.isfinite(v) and v > 0 for v in (
             seed.minimum_depth_v, seed.band_above_minimum_v, seed.minimum_tau, seed.escaping_flux_m2_s
@@ -574,6 +589,19 @@ def solve_presheath(reservoir: FixedReservoir, emission: MaxwellianEmission | Bi
             if (path.ndim != 2 or path.shape[1] != 2 or not np.all(np.isfinite(path))
                     or path[0, 0] != 0 or path[-1, 0] != 1 or np.any(np.diff(path[:, 0]) <= 0)):
                 raise ValueError("the outer-well seed path must have increasing coordinates from 0 to 1")
+    if branch is None:
+        failures = []
+        for name in _branch_order(reservoir, emission):
+            try:
+                return _solve_branch(reservoir, emission, name, seed if name == "B_out" else None, nodes, order,
+                                     far_tau)
+            except ArithmeticError as error:
+                failures.append(f"{name}: {error}")
+        raise ArithmeticError("; ".join(failures))
+    return _solve_branch(reservoir, emission, branch, seed, nodes, order, far_tau)
+
+
+def _solve_branch(reservoir, emission, branch, seed, nodes, order, far_tau):
     model = _Presheath(reservoir, emission, order)
     if branch == "C":
         return model.weak_emission(far_tau)

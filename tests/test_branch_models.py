@@ -267,6 +267,11 @@ class BranchModelsTest(unittest.TestCase):
         self.assertEqual(weak.wall_potential_v, weak.minimum_potential_v)
         self.assertTrue(np.all(weak.sheath_field_v_m < 0))
         self.assertLess(abs(weak.current_residual_a_m2), 1e-12)
+        # Without a branch the criterion (A) and the escape at 0 V (all of the weak emission) pick the first try.
+        auto = solve_presheath(wind(5), MaxwellianEmission(36e-6/QE, 2.2), order=48, far_tau=10)
+        self.assertEqual((auto.branch, auto.wall_potential_v), ("A", inner.wall_potential_v))
+        auto = solve_presheath(wind(4), MaxwellianEmission(0.3e-6/QE, 2.2), order=48, far_tau=10)
+        self.assertEqual((auto.branch, auto.wall_potential_v), ("C", weak.wall_potential_v))
 
     def test_valley_above_a_negative_wall_and_edge_near_the_far_potential(self):
         # At 6 degrees the wind electrons outrun the emission at 0 V: the wall is negative, the valley lies below it

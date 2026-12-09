@@ -1,7 +1,7 @@
 ! SPDX-License-Identifier: MIT
 !> Quasi-neutral collocation between an outer valley and the sheath edge (port of _outer_well.py).
 !! The potential nodes are fixed between the valley and the edge band, on a cosine grid of s = sqrt((depth - psi)/gap),
-!! and their optical distances are unknown, which resolves the fold of the neutral curve at the edge. The profile is
+!! and their distances tau are unknown, which resolves the fold of the neutral curve at the edge. The profile is
 !! linear in tau between nodes for the residence-time replacement; a cubic spline through the nodes carries the fold
 !! condition and the monotonicity check. The other unknowns are log depth, log gap and log barrier; the equations are
 !! neutrality at the nodes, the edge fold and zero wall current. At a prescribed wall potential the barrier is

@@ -1,6 +1,6 @@
 ! SPDX-License-Identifier: MIT
 !> Fixed far reservoir matched to an electron-replacement outer region (port of presheath.py).
-!! The far reservoir is at 0 V and neutral. The outer coordinate is the optical distance from the neutral edge;
+!! The far reservoir is at 0 V and neutral. The outer coordinate tau is the distance from the neutral edge;
 !! the sheath profile starts at the wall and stops short of its asymptotic neutral edge. The outer region replaces
 !! electrons at a fixed rate in time: along an orbit the deviation from the replacement target decays as
 !! exp(-int sqrt(T_ref) dtau / sqrt(E + phi)), with T_ref the largest far electron (core) temperature.

@@ -17,7 +17,7 @@ module sheath_model_fixed_reservoir
   use sheath_model_presheath_core, only: presheath_solve
   implicit none
   private
-  public :: fixed_reservoir_solver
+  public :: fixed_reservoir_solver, presheath_branch_order
 
   !> Closure and numerical settings. closure is 'presheath' (quasi-neutral outer region with electron
   !! replacement) or 'finite_column' (0 V top at height_m with a free top field). The numerical settings have the
@@ -186,9 +186,9 @@ contains
     message = ''
   end subroutine solve_presheath_at_wall
 
-  !> One branch (A, B_out, B_nw or C) of the collisionless sheath plus quasi-neutral outer region. The far
-  !! reservoir must be neutral. A nearby B_out result's seed continues an outer valley whose edge is a fold of the
-  !! outer neutral curve.
+  !> Zero-current collisionless sheath plus quasi-neutral outer region. branch is A, B_out, B_nw or C, or auto for
+  !! the first branch that solves in presheath_branch_order. The far reservoir must be neutral. A nearby B_out
+  !! result's seed continues an outer valley whose edge is a fold of the outer neutral curve.
   subroutine solve_presheath(self, input, branch, solution, status, message, seed)
     class(fixed_reservoir_solver), intent(in) :: self
     type(fixed_reservoir_input), intent(in) :: input
@@ -198,12 +198,73 @@ contains
     character(len=*), intent(out) :: message
     type(outer_well_seed), intent(in), optional :: seed
     type(fixed_orbits) :: model
+    character(len=5) :: order(4)
+    character(len=256) :: attempt
+    integer :: i
+    logical :: numerical
     call check_presheath(self, input, branch, seed, .false., status, message)
     if (status /= SHEATH_OK) return
     call model%initialize(input, self%presheath_order)
-    call presheath_solve(model, branch, self%presheath_nodes, self%far_tau, self%ratio_tolerance, self%scan_points, &
-        solution, status, message, seed)
+    if (trim(branch) /= 'auto') then
+      call presheath_solve(model, branch, self%presheath_nodes, self%far_tau, self%ratio_tolerance, self%scan_points, &
+          solution, status, message, seed)
+      return
+    end if
+    call presheath_branch_order(self, input, order, status, message)
+    if (status /= SHEATH_OK) return
+    numerical = .false.
+    message = ''
+    do i = 1, size(order)
+      if (trim(order(i)) == 'B_out') then
+        call presheath_solve(model, order(i), self%presheath_nodes, self%far_tau, self%ratio_tolerance, &
+            self%scan_points, solution, status, attempt, seed)
+      else
+        call presheath_solve(model, order(i), self%presheath_nodes, self%far_tau, self%ratio_tolerance, &
+            self%scan_points, solution, status, attempt)
+      end if
+      if (status == SHEATH_OK) then
+        message = ''
+        return
+      end if
+      if (status == SHEATH_NUMERICAL_FAILURE) numerical = .true.
+      if (len_trim(message) > 0) message = trim(message)//' | '
+      message = trim(message)//trim(order(i))//': '//trim(attempt)
+    end do
+    status = SHEATH_NO_PHYSICAL_SOLUTION
+    if (numerical) status = SHEATH_NUMERICAL_FAILURE
   end subroutine solve_presheath
+
+  !> Presheath branches in the order the auto choices try them: C, A, B_nw, B_out when every emitted electron
+  !! escapes at 0 V (the zero-current wall is then negative), otherwise A, B_out, B_nw, C. Where the branch criterion
+  !! gives neither A nor no_minimum, B_out and B_nw go before A (C, B_nw, B_out, A and B_out, B_nw, A, C): without
+  !! an electron-rich valley at or below 0 V only a positive valley can be A, and A fails fast where it is absent
+  !! while B_out and B_nw do not. The order only saves time: another branch can coexist, and the first one that
+  !! solves is not selected for stability.
+  subroutine presheath_branch_order(self, input, order, status, message)
+    class(fixed_reservoir_solver), intent(in) :: self
+    type(fixed_reservoir_input), intent(in) :: input
+    character(len=5), intent(out) :: order(4)
+    integer(i32), intent(out) :: status
+    character(len=*), intent(out) :: message
+    type(fixed_branch_criterion) :: criterion
+    type(fixed_orbits) :: model
+    logical :: all_escape, a_side
+    order = ''
+    call self%classify_branch(input, criterion, status, message)
+    if (status /= SHEATH_OK) return
+    call model%initialize(input, 24)
+    all_escape = model%escape(0.0_dp) >= model%source
+    a_side = trim(criterion%outcome) == 'A' .or. trim(criterion%outcome) == 'no_minimum'
+    if (all_escape .and. a_side) then
+      order = [character(len=5) :: 'C', 'A', 'B_nw', 'B_out']
+    else if (all_escape) then
+      order = [character(len=5) :: 'C', 'B_nw', 'B_out', 'A']
+    else if (a_side) then
+      order = [character(len=5) :: 'A', 'B_out', 'B_nw', 'C']
+    else
+      order = [character(len=5) :: 'B_out', 'B_nw', 'A', 'C']
+    end if
+  end subroutine presheath_branch_order
 
   subroutine check_column(self, input, status, message)
     class(fixed_reservoir_solver), intent(in) :: self
@@ -242,12 +303,9 @@ contains
     message = 'Use an odd node count >= 9, quadrature order >= 24 and far_tau in [1, 50].'
     if (self%presheath_nodes < 9 .or. mod(self%presheath_nodes, 2) /= 1 .or. self%presheath_order < 24) return
     if (.not. (self%far_tau >= 1.0_dp .and. self%far_tau <= 50.0_dp)) return
-    message = 'branch must be A, B_out, B_nw or C.'
-    if (prescribed) message = 'branch must be auto, A, B_out, B_nw or C.'
+    message = 'branch must be auto, A, B_out, B_nw or C.'
     select case (trim(branch))
-    case ('A', 'B_out', 'B_nw', 'C')
-    case ('auto')
-      if (.not. prescribed) return
+    case ('A', 'B_out', 'B_nw', 'C', 'auto')
     case default
       return
     end select

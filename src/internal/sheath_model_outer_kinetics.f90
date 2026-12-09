@@ -1,6 +1,6 @@
 ! SPDX-License-Identifier: MIT
 !> Electron moments on a quasi-neutral outer profile with residence-time replacement (port of _outer_kinetics.py).
-!! The outer potential is linear in the optical distance tau between nodes, starting at the sheath edge (tau = 0), and
+!! The outer potential is linear in the distance tau between nodes, starting at the sheath edge (tau = 0), and
 !! returns linearly to the far 0 V over a tail. Along an orbit the phase density relaxes toward its replacement target
 !! with the exponent theta = int sqrt(T_ref) dtau / sqrt(E + phi): the replacement rate is fixed in time, so a slow
 !! orbit is replaced over a shorter distance than a fast one. The targets are the far outward and inward distributions

@@ -78,12 +78,22 @@ program test_fixed_reservoir
       all(outer%outer_potential_v(2:peak) > outer%outer_potential_v(:peak - 1)) .and. &
       abs(outer%outer_potential_v(size(outer%outer_potential_v))) < 1e-3_dp, 'A outer region overshoots 0 V and returns')
   call check(size(outer%replaced_return_energy_ev) == 0, 'no emitted electron turns outside a valley below 0 V')
+  ! auto tries A first where the branch criterion gives A.
+  call solver%solve_presheath(input, 'auto', outer, status, message)
+  call ok('presheath auto (A)')
+  call check(trim(outer%branch) == 'A', 'auto solves A first')
+  call near(outer%wall_potential_v, 8.71427921453527_dp, 1e-11_dp, 'auto A wall')
   input = wind(4.0_dp, maxwellian_flux(0.3e-6_dp/qe))
   call solver%solve_presheath(input, 'C', outer, status, message)
   call ok('presheath C')
   call near(outer%wall_potential_v, -0.9489244751645355_dp, 1e-12_dp, 'C wall')
   call near(outer%band_potential_v, -0.3376902979240259_dp, 1e-10_dp, 'C band')
   call check(all(outer%sheath_field_v_m < 0.0_dp) .and. abs(outer%current_residual_a_m2) < 1e-12_dp, 'C field and current')
+  ! auto tries C first where all of the emission escapes at 0 V.
+  call solver%solve_presheath(input, 'auto', outer, status, message)
+  call ok('presheath auto (C)')
+  call check(trim(outer%branch) == 'C', 'auto solves C first')
+  call near(outer%wall_potential_v, -0.9489244751645355_dp, 1e-12_dp, 'auto C wall')
   ! An outer valley whose edge is the fold of the outer neutral curve, continued from a nearby seed.
   input = wind(4.0_dp, maxwellian_flux(36e-6_dp/qe))
   seed%minimum_depth_v = 0.1487_dp

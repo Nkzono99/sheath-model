@@ -11,8 +11,8 @@ module sheath_model_fixed_matching
       observed_outflow_source
   use sheath_model_reservoir, only: fixed_reservoir_input, reservoir_electrons, reservoir_inward_flux, &
       reservoir_speed_unit
-  use sheath_model_fixed_results, only: fixed_branch_criterion, finite_column_result, presheath_result, outer_well_seed
-  use sheath_model_fixed_reservoir, only: fixed_reservoir_solver
+  use sheath_model_fixed_results, only: finite_column_result, presheath_result, outer_well_seed
+  use sheath_model_fixed_reservoir, only: fixed_reservoir_solver, presheath_branch_order
   use sheath_model_fixed_orbits, only: fixed_orbits
   use sheath_model_quadrature, only: sort_unique
   use sheath_model_selection, only: select_combined_candidate
@@ -357,8 +357,8 @@ contains
 
   !> Solve the first root with reservoir%emission as the emitted source. branch is auto (default) or one branch of
   !! the closure (finite_column: A, B, C; presheath: A, B_out, B_nw, C). initial_order lists branches separated by
-  !! spaces for auto; the default is the column's monotone-first search or, for the presheath, default_order: C first
-  !! when all emission escapes at 0 V (A next when the branch criterion gives A), else A or B_out by the criterion.
+  !! spaces for auto; the default is the column's monotone-first search or, for the presheath, the order of
+  !! presheath_branch_order (that of solve_presheath with branch auto).
   subroutine initialize(self, reservoir, solver, status, message, branch, initial_order)
     class(fixed_reservoir_matching_iteration), intent(out) :: self
     type(fixed_reservoir_input), intent(in) :: reservoir
@@ -761,35 +761,21 @@ contains
     end do
   end subroutine solve_in_order
 
-  !> Default auto order: the column's own search (auto), or for the presheath C first when every emitted electron
-  !! escapes at 0 V (then A when the branch criterion gives A, else B_nw, B_out, A), else A or B_out by the branch
-  !! criterion, then the rest.
+  !> Default auto order: the column's own search (auto), or presheath_branch_order for the presheath.
   subroutine default_order(solver, input, order, status, message)
     type(fixed_reservoir_solver), intent(in) :: solver
     type(fixed_reservoir_input), intent(in) :: input
     character(len=*), intent(out) :: order
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
-    type(fixed_branch_criterion) :: criterion
-    type(fixed_orbits) :: model
-    if (trim(solver%closure) == 'finite_column') then
-      order = 'auto'
-      status = SHEATH_OK
-      message = ''
-      return
-    end if
-    call solver%classify_branch(input, criterion, status, message)
+    character(len=5) :: words(4)
+    order = 'auto'
+    status = SHEATH_OK
+    message = ''
+    if (trim(solver%closure) == 'finite_column') return
+    call presheath_branch_order(solver, input, words, status, message)
     if (status /= SHEATH_OK) return
-    call model%initialize(input, 24)
-    if (model%escape(0.0_dp) >= model%source .and. trim(criterion%outcome) == 'A') then
-      order = 'C A B_nw B_out'
-    else if (model%escape(0.0_dp) >= model%source) then
-      order = 'C B_nw B_out A'
-    else if (trim(criterion%outcome) == 'A') then
-      order = 'A B_out B_nw C'
-    else
-      order = 'B_out B_nw A C'
-    end if
+    order = trim(words(1))//' '//trim(words(2))//' '//trim(words(3))//' '//trim(words(4))
   end subroutine default_order
 
   !> Current branch first, then the branch it joins continuously, then the rest. Below 0 V, A and C are one
