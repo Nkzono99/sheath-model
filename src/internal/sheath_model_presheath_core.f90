@@ -844,9 +844,9 @@ contains
       character(len=*), intent(out) :: text
       type(outer_returns) :: probe
       type(sheath_profile) :: left, right
-      real(dp) :: p(count), dip, mismatch, current, error, minimum
-      real(dp) :: f(n)
-      integer :: nl, nr
+      real(dp) :: p(count), dip, mismatch(count - 1), current, error, minimum
+      real(dp) :: f(n), probe_tau(2*count - 1), probe_p(2*count - 1)
+      integer :: nl, nr, k
       call unpack(values, p, wall, floor)
       dip = minval(p)
       st = SHEATH_NO_PHYSICAL_SOLUTION
@@ -859,14 +859,26 @@ contains
       if (trim(branch) == 'B_nw' .and. dip < -1e-6_dp) return
       text = 'The outer potential has no valley below 0 V (B_nw).'
       if (trim(branch) == 'B_out' .and. dip >= -1e-6_dp) return
-      ! A finite jump at the edge satisfies neutrality at every node; check a point the solver never saw.
-      call profile_returns(model, [tau(1), 0.5_dp*tau(2), tau(2:)], [p(1), 0.5_dp*(p(1) + p(2)), p(2:)], tail, &
-          wall, floor, probe)
-      mismatch = abs(probe%node_density(model, 2) - model%ions(0.5_dp*(p(1) + p(2))))
+      ! A finite jump satisfies neutrality at every node; check the midpoints, which the solver never saw. A jump at
+      ! the edge leaves a residual in the first interval; a profile that switches between neutral roots from node to
+      ! node leaves one in later intervals, far above the interpolation error of a smooth profile (below 3e-3).
+      probe_tau(1 :: 2) = tau
+      probe_p(1 :: 2) = p
+      probe_tau(2 :: 2) = 0.5_dp*(tau(:count - 1) + tau(2:))
+      probe_p(2 :: 2) = 0.5_dp*(p(:count - 1) + p(2:))
+      call profile_returns(model, probe_tau, probe_p, tail, wall, floor, probe)
+      do k = 1, count - 1
+        mismatch(k) = abs(probe%node_density(model, 2*k) - model%ions(probe_p(2*k)))
+      end do
       st = SHEATH_NUMERICAL_FAILURE
-      if (mismatch > 1e-3_dp) then
+      if (mismatch(1) > 1e-3_dp) then
         write (text, '(a,es9.2,a)') 'The outer neutral potential jumps at the '//trim(branch)// &
-            ' edge (midpoint residual ', mismatch, ').'
+            ' edge (midpoint residual ', mismatch(1), ').'
+        return
+      end if
+      if (maxval(mismatch) > 1e-2_dp) then
+        write (text, '(a,es9.2,a,es9.2,a)') 'The outer neutral potential jumps between nodes (midpoint residual ', &
+            maxval(mismatch), ' at tau=', probe_tau(2*maxloc(mismatch, 1)), ').'
         return
       end if
       call profile_returns(model, tau, p, tail, wall, floor, profile)

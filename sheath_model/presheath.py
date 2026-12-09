@@ -310,12 +310,20 @@ class _Presheath(FixedReservoirOrbits):
             raise ArithmeticError("the outer potential dips below 0 V: an outer valley (B_out)")
         if branch == "B_out" and dip >= -1e-6:
             raise ArithmeticError("the outer potential has no valley below 0 V (B_nw)")
-        # A finite jump at the edge satisfies neutrality at every node; check a point the solver never saw.
-        probe = OuterProfile(self, np.insert(tau, 1, tau[1]/2), np.insert(p, 1, (p[0] + p[1])/2), tail, wall, floor)
-        mismatch = abs(probe.node_density(1) - self.ions((p[0] + p[1])/2))
-        if mismatch > 1e-3:
+        # A finite jump satisfies neutrality at every node; check the midpoints, which the solver never saw. A jump at
+        # the edge leaves a residual in the first interval; a profile that switches between neutral roots from node to
+        # node leaves one in later intervals, far above the interpolation error of a smooth profile (below 3e-3).
+        middle_tau, middle = (tau[:-1] + tau[1:])/2, (p[:-1] + p[1:])/2
+        inner_nodes = range(1, tau.size)
+        probe = OuterProfile(self, np.insert(tau, inner_nodes, middle_tau), np.insert(p, inner_nodes, middle), tail,
+                             wall, floor)
+        mismatch = np.array([abs(probe.node_density(2*k + 1) - self.ions(middle[k])) for k in range(middle.size)])
+        if mismatch[0] > 1e-3:
             raise ArithmeticError(f"the outer neutral potential jumps at the {branch} edge (midpoint residual "
-                                  f"{mismatch:.2g})")
+                                  f"{mismatch[0]:.2g})")
+        if np.max(mismatch) > 1e-2:
+            raise ArithmeticError(f"the outer neutral potential jumps between nodes (midpoint residual "
+                                  f"{np.max(mismatch):.2g} at tau={middle_tau[np.argmax(mismatch)]:.3g})")
         profile = OuterProfile(self, tau, p, tail, wall, floor)
         values = residual(state)
         self.check_wall(wall, floor)
