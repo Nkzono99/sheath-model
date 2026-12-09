@@ -21,6 +21,7 @@ from sheath_model import (
     turning_field_difference,
 )
 from sheath_model._constants import EPS0, ME, QE
+from sheath_model._outer_kinetics import segment_exponents
 
 
 def wind(temperature):
@@ -34,11 +35,12 @@ def grazing(elevation_deg, drift_fraction):
     return reservoir, MaxwellianEmission(4.5e-6*normal/QE, 2.2)
 
 
-def still(elevation_deg):
-    """8.7 cm^-3, 12 eV wind without electron drift and 64 cm^-3, 2.2 eV emission at a solar elevation."""
+def still(elevation_deg, temperature=12.0):
+    """8.7 cm^-3 wind (12 eV unless given) without electron drift and 64 cm^-3, 2.2 eV emission at a solar
+    elevation."""
     normal = np.sin(np.radians(elevation_deg))
     flux = 64e6*normal*np.sqrt(2*QE*2.2/ME)/(2*np.sqrt(np.pi))
-    return (FixedReservoir((MaxwellianElectrons(8.7e6, 12.0, 0.0),), 8.7e6, 468e3*normal),
+    return (FixedReservoir((MaxwellianElectrons(8.7e6, temperature, 0.0),), 8.7e6, 468e3*normal),
             MaxwellianEmission(flux, 2.2))
 
 
@@ -429,6 +431,79 @@ class BranchModelsTest(unittest.TestCase):
             points = [np.sqrt(max(phi - solution.band_potential_v, 0.0)), np.sqrt(max(phi - valley, 0.0)), np.sqrt(phi)]
             electrons = quad(legs, 0, 40, points=points, epsabs=0, epsrel=1e-10, limit=400)[0]
             self.assertLess(abs(electrons - reservoir.ion_density(phi))/density, 1e-7)
+
+    def test_distance_replacement_keeps_the_decoupled_sheath(self):
+        # A segment's exponent is its length, or the length from a turning point, for every speed.
+        theta, crossed = segment_exponents(np.array([0.5, -0.2, -2.0]), 0.0, 1.0, 0.3, np.sqrt(12.0), True)
+        np.testing.assert_allclose(theta, [0.3, 0.3*0.8, 0.0], rtol=1e-15)
+        np.testing.assert_array_equal(crossed, [True, False, False])
+        # With a valley below 0 V the sheath does not see the outer region: wall, valley and edge are those of the
+        # replacement in time, while the outer potential now falls from the edge without rising past it.
+        reservoir, emission = still(30.0)
+        solution = solve_presheath(reservoir, emission, "A", order=48, far_tau=10, replacement="distance")
+        self.assertEqual(solution.replacement, "distance")
+        self.assertAlmostEqual(solution.wall_potential_v, 1.5957096, places=6)
+        self.assertAlmostEqual(solution.minimum_potential_v, -0.7895579, places=6)
+        self.assertAlmostEqual(solution.band_potential_v, 0.1652437, places=6)
+        outer, taus = solution.outer_potential_v, solution.outer_tau
+        self.assertTrue(np.all(np.diff(outer) <= 0) and np.all(outer > 0) and outer[-1] < 2e-3)
+        # Rebuild the outer distribution: the escaping emission relaxes as exp(-tau) whatever its speed.
+        depth, wall = -solution.minimum_potential_v, solution.wall_potential_v
+        temperature, flux = emission.temperature_ev, emission.flux_m2_s
+        speed, density = reservoir.speed_unit, reservoir.ion_density_m3
+        for k in (0, 5, 40, 120, taus.size - 20):
+            tau, phi = taus[k], outer[k]
+
+            def outward(v):
+                energy = v*v - phi
+                if energy < 0:
+                    return reservoir.phase(0.0)
+                far = reservoir.phase(-np.sqrt(energy))
+                if energy < depth:
+                    return far
+                return far + np.exp(-tau)*(2*flux/(temperature*speed)*np.exp(-(energy + wall)/temperature) - far)
+
+            def inward(v):
+                return reservoir.phase(np.sqrt(max(v*v - phi, 0.0)))
+
+            points = [np.sqrt(phi), np.sqrt(phi + depth)]
+            electrons = (quad(inward, 0, 40, points=points, epsabs=0, epsrel=1e-11, limit=200)[0]
+                         + quad(outward, 0, 40, points=points, epsabs=0, epsrel=1e-11, limit=200)[0])
+            self.assertLess(abs(electrons - reservoir.ion_density(phi))/density, 1e-7)
+
+    def test_distance_replacement_returns_emission_by_path_length(self):
+        # Without a valley (B_nw, 45 degrees, 3 eV) emitted electrons with -band <= E < 0 turn in the outer region
+        # and come back replaced over twice the distance to their turning point.
+        reservoir, emission = still(45.0, 3.0)
+        solution = solve_presheath(reservoir, emission, "B_nw", order=48, far_tau=10, replacement="distance")
+        self.assertAlmostEqual(solution.wall_potential_v, 6.942924, places=5)
+        self.assertAlmostEqual(solution.band_potential_v, 2.476909, places=5)
+        timed = solve_presheath(reservoir, emission, "B_nw", order=48, far_tau=10)
+        self.assertAlmostEqual(timed.wall_potential_v, 6.768137, places=5)
+        band, wall = solution.band_potential_v, solution.wall_potential_v
+        temperature, flux, speed = emission.temperature_ev, emission.flux_m2_s, reservoir.speed_unit
+        # Beyond the last node the outer potential returns linearly to 0 V over max(1, far_tau / 4).
+        taus = np.r_[solution.outer_tau, solution.outer_tau[-1] + 2.5]
+        outer = np.r_[solution.outer_potential_v, 0.0]
+        rest = reservoir.phase(0.0)
+
+        def returned(energy):
+            k = np.flatnonzero(outer < -energy)[0]
+            turn = brentq(lambda t: np.interp(t, taus, outer) + energy, taus[k-1], taus[k], xtol=1e-15)
+            emitted = 2*flux/(temperature*speed)*np.exp(-(energy + wall)/temperature)
+            return rest + (emitted - rest)*np.exp(-2*turn)
+
+        table = solution.replaced_return_energy_ev
+        self.assertAlmostEqual(table[0], -band, places=12)
+        for energy, value in list(zip(table, solution.replaced_return_flux_m2_s_ev))[1:-1:7]:
+            self.assertAlmostEqual(value/(0.5*returned(energy)*speed), 1.0, places=8)
+        # The turning distance has a kink where the turning point passes a node.
+        kinks = np.sort(-outer[1:-1][(outer[1:-1] < band) & (outer[1:-1] > 1e-9)])
+        back = 0.5*speed*quad(returned, -band, -1e-9, points=kinks, epsabs=0, epsrel=1e-10, limit=200)[0]
+        balance = back + reservoir.inward_flux(0.0) - emission.flux_above(wall - band) - reservoir.ion_flux_m2_s
+        self.assertLess(abs(balance)/reservoir.ion_flux_m2_s, 1e-7)
+        with self.assertRaisesRegex(ValueError, "replacement must be time or distance"):
+            solve_presheath(reservoir, emission, "B_nw", replacement="length")
 
     def test_fold_edge_on_the_valley_is_the_a_solution(self):
         # Above R = 1 (4.7 eV) the turning region closes onto the A solution, with the edge on the valley to the

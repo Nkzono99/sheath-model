@@ -2,9 +2,10 @@
 !> One parameter point of the fixed-reservoir presheath: the branch criterion R (branch R) or the zero-current root
 !! of one branch (A, B_out, B_nw, C or auto), printed as one line of key=value pairs. The wind is one Maxwellian
 !! electron component with the ion density and cold ions; the emission is a half Maxwellian given by its density.
+!! The optional last argument is the replacement law of the outer region (time, the default, or distance).
 !! examples/presheath_type_maps.py runs it over the parameter grids of the presheath type maps.
 !! Usage: fpm run --example presheath_point -- NI_M3 TE_EV DRIFT_MPS ION_SPEED_MPS TI_EV EMISSION_DENSITY_M3 &
-!!            EMISSION_T_EV R|A|B_out|B_nw|C|auto
+!!            EMISSION_T_EV R|A|B_out|B_nw|C|auto [time|distance]
 program presheath_point
   use sheath_model
   implicit none
@@ -18,9 +19,9 @@ program presheath_point
   real(dp) :: values(7), start, finish
   integer :: i
 
-  if (command_argument_count() /= 8) then
+  if (command_argument_count() /= 8 .and. command_argument_count() /= 9) then
     print '(a)', 'Usage: presheath_point NI_M3 TE_EV DRIFT_MPS ION_SPEED_MPS TI_EV EMISSION_DENSITY_M3 EMISSION_T_EV '// &
-        'R|A|B_out|B_nw|C|auto'
+        'R|A|B_out|B_nw|C|auto [time|distance]'
     error stop 2
   end if
   do i = 1, 7
@@ -28,6 +29,7 @@ program presheath_point
     read (argument, *) values(i)
   end do
   call get_command_argument(8, branch)
+  if (command_argument_count() == 9) call get_command_argument(9, solver%presheath_replacement)
   input%electrons = [maxwellian_electrons(values(1), values(2), values(3))]
   input%ion_density_m3 = values(1)
   input%ion_entry_speed_mps = values(4)

@@ -1,10 +1,11 @@
 ! SPDX-License-Identifier: MIT
-!> Electron moments on a quasi-neutral outer profile with residence-time replacement (port of _outer_kinetics.py).
+!> Electron moments on a quasi-neutral outer profile with electron replacement (port of _outer_kinetics.py).
 !! The outer potential is linear in the distance tau between nodes, starting at the sheath edge (tau = 0), and
 !! returns linearly to the far 0 V over a tail. Along an orbit the phase density relaxes toward its replacement target
-!! with the exponent theta = int sqrt(T_ref) dtau / sqrt(E + phi): the replacement rate is fixed in time, so a slow
-!! orbit is replaced over a shorter distance than a fast one. The targets are the far outward and inward distributions
-!! for a far normal energy E >= 0 and the far zero-speed value below.
+!! as exp(-theta). With residence-time replacement the rate is fixed in time, theta = int sqrt(T_ref) dtau /
+!! sqrt(E + phi), so a slow orbit is replaced over a shorter distance than a fast one; with distance replacement the
+!! rate is fixed per length, theta = int dtau along the path, the same for every orbit. The targets are the far outward
+!! and inward distributions for a far normal energy E >= 0 and the far zero-speed value below.
 !!
 !! Every orbit is classified on the profile. Its accessible interval around a node ends at a turning point or, toward
 !! the wall, at the sheath edge, and away from the wall at a turning point or the far reservoir. At the edge an orbit
@@ -19,7 +20,7 @@ module sheath_model_outer_kinetics
   use sheath_model_quadrature, only: gauss_legendre_unit, sort_unique
   implicit none
   private
-  public :: outer_returns, profile_returns, local_returns, segment_time
+  public :: outer_returns, profile_returns, local_returns, segment_exponent
 
   integer, parameter :: panel_order = 8
   integer, parameter :: table_points = 8
@@ -44,23 +45,36 @@ module sheath_model_outer_kinetics
 
 contains
 
-  !> Residence exponent of one linear segment between the potentials low and high for far energy E: a crossed segment
-  !! contributes 2 c dtau / (sqrt(E+low) + sqrt(E+high)), one with a turning point the time from it to the high end,
-  !! 2 c dtau sqrt(E+high) / (high-low), and an inaccessible one nothing.
-  elemental real(dp) function segment_time(energy, low, high, dtau, clock) result(time)
+  !> Replacement exponent of one linear segment between the potentials low and high for far energy E. With
+  !! residence-time replacement (distance false) a crossed segment contributes 2 c dtau / (sqrt(E+low) + sqrt(E+high))
+  !! and one with a turning point the time from it to the high end, 2 c dtau sqrt(E+high) / (high-low); with distance
+  !! replacement they contribute dtau and the length from the turning point, dtau (E+high) / (high-low). An
+  !! inaccessible segment contributes nothing.
+  elemental real(dp) function segment_exponent(energy, low, high, dtau, clock, distance) result(theta)
     real(dp), intent(in) :: energy, low, high, dtau, clock
+    logical, intent(in) :: distance
     real(dp) :: k0, k1
     k0 = energy + low
     k1 = energy + high
+    if (distance) then
+      if (k0 >= 0.0_dp) then
+        theta = dtau
+      else if (k1 > 0.0_dp) then
+        theta = dtau*k1/max(high - low, 1e-150_dp)
+      else
+        theta = 0.0_dp
+      end if
+      return
+    end if
     ! An orbit at rest on a flat segment stays there: the floors make its exponent huge but finite.
     if (k0 >= 0.0_dp) then
-      time = 2.0_dp*clock*dtau/max(sqrt(k0) + sqrt(max(k1, 0.0_dp)), 1e-150_dp)
+      theta = 2.0_dp*clock*dtau/max(sqrt(k0) + sqrt(max(k1, 0.0_dp)), 1e-150_dp)
     else if (k1 > 0.0_dp) then
-      time = 2.0_dp*clock*dtau*sqrt(k1)/max(high - low, 1e-150_dp)
+      theta = 2.0_dp*clock*dtau*sqrt(k1)/max(high - low, 1e-150_dp)
     else
-      time = 0.0_dp
+      theta = 0.0_dp
     end if
-  end function segment_time
+  end function segment_exponent
 
   !> Return law of the outer profile potential(tau) (from the sheath edge, tau(1) = 0) with a tail back to 0 V, for a
   !! wall potential and the lowest sheath potential floor [V].
@@ -122,7 +136,7 @@ contains
     before = 0.0_dp
     from_edge = .true.
     do k = node - 1, 1, -1
-      before = before + segment_time(energy, self%low(k), self%high(k), self%dtau(k), model%clock)
+      before = before + segment_exponent(energy, self%low(k), self%high(k), self%dtau(k), model%clock, model%distance)
       if (energy + self%low(k) < 0.0_dp) then
         from_edge = .false.
         exit
@@ -132,7 +146,7 @@ contains
     after = 0.0_dp
     far = .true.
     do k = node, size(self%low)
-      after = after + segment_time(energy, self%low(k), self%high(k), self%dtau(k), model%clock)
+      after = after + segment_exponent(energy, self%low(k), self%high(k), self%dtau(k), model%clock, model%distance)
       if (energy + self%low(k) < 0.0_dp) then
         far = .false.
         exit
@@ -299,7 +313,7 @@ contains
       energy = speed*speed - potential
       theta = 0.0_dp
       do k = 1, node - 1
-        theta = theta + segment_time(energy, self%low(k), self%high(k), self%dtau(k), model%clock)
+        theta = theta + segment_exponent(energy, self%low(k), self%high(k), self%dtau(k), model%clock, model%distance)
       end do
       value = value + model%tail_w(j)*(model%photo(energy, self%wall) - model%wind(energy, -1))*exp(-theta)
     end do

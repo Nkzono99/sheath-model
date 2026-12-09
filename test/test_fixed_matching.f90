@@ -146,6 +146,13 @@ contains
       other%closure = merge('presheath    ', 'finite_column', trim(solver%closure) == 'finite_column')
       call restored%read_state(unit, reservoir, other, status, message)
       call check(status == SHEATH_INVALID_ARGUMENT, label//' other closure rejected')
+      if (trim(solver%closure) == 'presheath') then
+        rewind (unit)
+        other = solver
+        other%presheath_replacement = 'distance'
+        call restored%read_state(unit, reservoir, other, status, message)
+        call check(status == SHEATH_INVALID_ARGUMENT, label//' other replacement law rejected')
+      end if
       close (unit)
     end do
   end subroutine round_trip

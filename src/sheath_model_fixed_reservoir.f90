@@ -24,7 +24,8 @@ module sheath_model_fixed_reservoir
   !! defaults of the Python keywords: points/order of solve_finite_column, nodes/order/far_tau of solve_presheath,
   !! and ratio_tolerance/scan_points of classify_branch. presheath_nodes counts the outer collocation nodes: of the
   !! B_out turning region between the valley and a fold edge, or of the whole outer profile for A with a positive
-  !! valley, B_nw and B_out with a regular edge.
+  !! valley, B_nw and B_out with a regular edge. presheath_replacement is the replacement law of the outer region,
+  !! 'time' (a fixed rate in time, Python replacement="time") or 'distance' (a fixed rate per length).
   type :: fixed_reservoir_solver
     character(len=13) :: closure = 'presheath'
     real(dp) :: height_m = 0.0_dp
@@ -33,6 +34,7 @@ module sheath_model_fixed_reservoir
     integer :: presheath_nodes = 33
     integer :: presheath_order = 96
     real(dp) :: far_tau = 16.0_dp
+    character(len=8) :: presheath_replacement = 'time'
     real(dp) :: ratio_tolerance = 1e-7_dp
     integer :: scan_points = 96
   contains
@@ -160,6 +162,7 @@ contains
       count = 3
     end if
     call model%initialize(input, self%presheath_order)
+    model%distance = trim(self%presheath_replacement) == 'distance'
     message = ''
     do i = 1, count
       if (trim(selected) == 'auto' .and. trim(tries(i)) == 'B_out' .and. size(solutions) > 0) then
@@ -205,6 +208,7 @@ contains
     call check_presheath(self, input, branch, seed, .false., status, message)
     if (status /= SHEATH_OK) return
     call model%initialize(input, self%presheath_order)
+    model%distance = trim(self%presheath_replacement) == 'distance'
     if (trim(branch) /= 'auto') then
       call presheath_solve(model, branch, self%presheath_nodes, self%far_tau, self%ratio_tolerance, self%scan_points, &
           solution, status, message, seed)
@@ -303,6 +307,8 @@ contains
     message = 'Use an odd node count >= 9, quadrature order >= 24 and far_tau in [1, 50].'
     if (self%presheath_nodes < 9 .or. mod(self%presheath_nodes, 2) /= 1 .or. self%presheath_order < 24) return
     if (.not. (self%far_tau >= 1.0_dp .and. self%far_tau <= 50.0_dp)) return
+    message = 'presheath_replacement must be time or distance.'
+    if (trim(self%presheath_replacement) /= 'time' .and. trim(self%presheath_replacement) /= 'distance') return
     message = 'branch must be auto, A, B_out, B_nw or C.'
     select case (trim(branch))
     case ('A', 'B_out', 'B_nw', 'C', 'auto')

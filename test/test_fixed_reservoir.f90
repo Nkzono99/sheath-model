@@ -137,6 +137,7 @@ program test_fixed_reservoir
 
   call binned_cross_check()
   call grazing_incidence()
+  call distance_replacement()
   print *, 'Fixed-reservoir moments, branch criterion, finite column and presheath checks passed.'
 
 contains
@@ -371,6 +372,7 @@ contains
     still%far_tau = 10.0_dp
     call still%solve_presheath(still_wind(30.0_dp), 'A', edge, status, message)
     call ok('presheath A with a positive edge')
+    call check(trim(edge%replacement) == 'time', 'replacement in time by default')
     call near(edge%wall_potential_v, 1.595709550423557_dp, 1e-10_dp, 'positive-edge wall')
     call near(edge%minimum_potential_v, -0.789557874795763_dp, 1e-10_dp, 'positive-edge valley')
     call near(edge%band_potential_v, 0.16524374095760486_dp, 1e-10_dp, 'positive edge')
@@ -396,11 +398,40 @@ contains
     call check(edge%replaced_return_energy_ev(n) == 0.0_dp, 'returns up to the far 0 V')
   end subroutine positive_edge
 
-  type(fixed_reservoir_input) function still_wind(elevation_deg) result(r)
+  !> Replacement at a fixed rate per length. With a valley below 0 V the sheath is decoupled and keeps the values of
+  !! the replacement in time, while the outer potential falls from the edge; without a valley (B_nw) the returning
+  !! emission is replaced over its path length and the solution changes (values from Python solve_presheath).
+  subroutine distance_replacement()
+    type(fixed_reservoir_solver) :: lengths
+    type(presheath_result) :: edge
+    lengths%presheath_order = 48
+    lengths%far_tau = 10.0_dp
+    lengths%presheath_replacement = 'distance'
+    call lengths%solve_presheath(still_wind(30.0_dp), 'A', edge, status, message)
+    call ok('distance replacement: A with a positive edge')
+    call check(trim(edge%replacement) == 'distance', 'result records the distance replacement')
+    call near(edge%wall_potential_v, 1.595709550423557_dp, 1e-10_dp, 'distance: decoupled wall')
+    call near(edge%minimum_potential_v, -0.789557874795763_dp, 1e-10_dp, 'distance: decoupled valley')
+    call near(edge%band_potential_v, 0.16524374095760486_dp, 1e-10_dp, 'distance: decoupled edge')
+    call check(all(edge%outer_potential_v(2:) <= edge%outer_potential_v(:size(edge%outer_potential_v) - 1)), &
+        'distance: the outer potential falls from the edge')
+    call lengths%solve_presheath(still_wind(45.0_dp, 3.0_dp), 'B_nw', edge, status, message)
+    call ok('distance replacement: B_nw')
+    call near(edge%wall_potential_v, 6.9429242403632205_dp, 1e-8_dp, 'distance: B_nw wall')
+    call near(edge%band_potential_v, 2.4769086190124825_dp, 1e-8_dp, 'distance: B_nw edge')
+    lengths%presheath_replacement = 'length'
+    call lengths%solve_presheath(still_wind(45.0_dp, 3.0_dp), 'B_nw', edge, status, message)
+    call check(status == SHEATH_INVALID_ARGUMENT, 'an unknown replacement law is rejected')
+  end subroutine distance_replacement
+
+  type(fixed_reservoir_input) function still_wind(elevation_deg, temperature_ev) result(r)
     real(dp), intent(in) :: elevation_deg
-    real(dp) :: normal
+    real(dp), intent(in), optional :: temperature_ev
+    real(dp) :: normal, temperature
     normal = sin(elevation_deg*pi/180.0_dp)
-    r%electrons = [maxwellian_electrons(8.7e6_dp, 12.0_dp)]
+    temperature = 12.0_dp
+    if (present(temperature_ev)) temperature = temperature_ev
+    r%electrons = [maxwellian_electrons(8.7e6_dp, temperature)]
     r%ion_density_m3 = 8.7e6_dp
     r%ion_entry_speed_mps = 468e3_dp*normal
     r%emission = maxwellian_emission(64e6_dp*normal, 2.2_dp)

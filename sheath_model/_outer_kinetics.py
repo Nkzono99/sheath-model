@@ -1,10 +1,11 @@
-"""Electron moments on a quasi-neutral outer profile with residence-time replacement.
+"""Electron moments on a quasi-neutral outer profile with electron replacement.
 
 The outer potential is linear in the distance tau between nodes, starting at the sheath edge (tau = 0), and returns
-linearly to the far 0 V over a tail. Along an orbit the phase density relaxes toward its replacement target
-with the exponent theta = int sqrt(T_ref) dtau / sqrt(E + phi): the replacement rate is fixed in time, so a slow orbit
-is replaced over a shorter distance than a fast one. The targets are the far outward and inward distributions for a
-far normal energy E >= 0 and the far zero-speed value below.
+linearly to the far 0 V over a tail. Along an orbit the phase density relaxes toward its replacement target as
+exp(-theta). With residence-time replacement the rate is fixed in time, theta = int sqrt(T_ref) dtau / sqrt(E + phi),
+so a slow orbit is replaced over a shorter distance than a fast one; with distance replacement the rate is fixed per
+length, theta = int dtau along the path, the same for every orbit. The targets are the far outward and inward
+distributions for a far normal energy E >= 0 and the far zero-speed value below.
 
 Every orbit is classified on the profile. Its accessible interval around a node ends at a turning point or, toward
 the wall, at the sheath edge, and away from the wall at a turning point or the far reservoir. At the edge an orbit
@@ -22,27 +23,32 @@ import numpy as np
 from ._orbits import unit_gauss
 
 
-def segment_times(energy, low, high, dtau, clock):
-    """Residence exponent on linear segments and whether an orbit crosses each.
+def segment_exponents(energy, low, high, dtau, clock, distance):
+    """Replacement exponent on linear segments and whether an orbit crosses each.
 
-    low and high are the segment end potentials. A crossed segment contributes 2 c dtau / (sqrt(E+low)+sqrt(E+high)),
-    one with a turning point the time from it to the high end, 2 c dtau sqrt(E+high) / (high-low), and an inaccessible
-    one nothing.
+    low and high are the segment end potentials. With residence-time replacement (distance false) a crossed segment
+    contributes 2 c dtau / (sqrt(E+low)+sqrt(E+high)) and one with a turning point the time from it to the high end,
+    2 c dtau sqrt(E+high) / (high-low); with distance replacement they contribute dtau and the length from the
+    turning point, dtau (E+high) / (high-low). An inaccessible segment contributes nothing.
     """
     k0 = energy + low
     k1 = energy + high
     crossed = k0 >= 0
-    v0 = np.sqrt(np.maximum(k0, 0.0))
-    v1 = np.sqrt(np.maximum(k1, 0.0))
-    # An orbit at rest on a flat segment stays there: the floors make its exponent huge but finite.
-    full = 2*clock*dtau/np.maximum(v0 + v1, 1e-150)
-    part = 2*clock*dtau*v1/np.maximum(high - low, 1e-150)
+    if distance:
+        full = np.broadcast_to(dtau, np.broadcast(k0, dtau).shape)
+        part = dtau*np.maximum(k1, 0.0)/np.maximum(high - low, 1e-150)
+    else:
+        v0 = np.sqrt(np.maximum(k0, 0.0))
+        v1 = np.sqrt(np.maximum(k1, 0.0))
+        # An orbit at rest on a flat segment stays there: the floors make its exponent huge but finite.
+        full = 2*clock*dtau/np.maximum(v0 + v1, 1e-150)
+        part = 2*clock*dtau*v1/np.maximum(high - low, 1e-150)
     return np.where(crossed, full, np.where(k1 > 0, part, 0.0)), crossed
 
 
-def since_turn(energy, low, high, dtau, clock):
-    """Residence exponent from the last turning point (or the start) to the end of a run of segments."""
-    times, crossed = segment_times(np.asarray(energy)[..., None], low, high, dtau, clock)
+def since_turn(energy, low, high, dtau, clock, distance):
+    """Replacement exponent from the last turning point (or the start) to the end of a run of segments."""
+    times, crossed = segment_exponents(np.asarray(energy)[..., None], low, high, dtau, clock, distance)
     index = np.arange(times.shape[-1])
     last = np.max(np.where(crossed, -1, index), axis=-1)
     return np.sum(np.where(index >= last[..., None], times, 0.0), axis=-1)
@@ -138,7 +144,8 @@ class OuterProfile(_EdgeReturn):
     def legs(self, energy, node):
         """Outward and inward phase densities at a node for far energies the node can reach."""
         energy = np.asarray(energy, dtype=float)
-        times, crossed = segment_times(energy[..., None], self.low, self.high, self.dtau, self.orbits.clock)
+        times, crossed = segment_exponents(energy[..., None], self.low, self.high, self.dtau, self.orbits.clock,
+                                           self.orbits.distance)
         index = np.arange(self.segments)
         blocked = ~crossed
         left = np.max(np.where(blocked & (index < node), index, -1), axis=-1)
@@ -172,8 +179,8 @@ class OuterProfile(_EdgeReturn):
         # Above the cut energies every orbit runs from the wall to the far reservoir: only the emission relaxes.
         speed = math.sqrt(max(self.top + potential, 0.0)) + orbits.tail_q
         tail = speed*speed - potential
-        theta = np.sum(segment_times(tail[:, None], self.low[:node], self.high[:node], self.dtau[:node],
-                                     orbits.clock)[0], axis=-1)
+        theta = np.sum(segment_exponents(tail[:, None], self.low[:node], self.high[:node], self.dtau[:node],
+                                         orbits.clock, orbits.distance)[0], axis=-1)
         relaxing = (orbits.photo(tail, self.wall) - orbits.wind(tail, -1))*np.exp(-theta)
         far = orbits.passing(np.asarray(-potential), self.top, 1) + orbits.passing(np.asarray(-potential), self.top, -1)
         return np.dot(weight, outward + inward) + np.dot(orbits.tail_weights, relaxing) + far

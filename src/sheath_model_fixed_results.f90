@@ -46,7 +46,8 @@ module sheath_model_fixed_results
   end type outer_well_seed
 
   !> Thin collisionless sheath [m] matched to a quasi-neutral outer region in replacement lengths tau.
-  !! branch is A, B_out, B_nw or C. has_minimum is false for B_nw. Emitted electrons that turn in the outer region
+  !! branch is A, B_out, B_nw or C, and replacement the replacement law it was solved with (time or distance).
+  !! has_minimum is false for B_nw. Emitted electrons that turn in the outer region
   !! return replaced: replaced_return_energy_ev(:) tabulates their far energies [eV] (ascending),
   !! replaced_return_flux_m2_s_ev(:) the number flux they bring back to the wall per unit far energy
   !! [m^-2 s^-1 eV^-1] and replaced_return_bin_flux_m2_s(:) the number flux [m^-2 s^-1] between consecutive
@@ -54,6 +55,7 @@ module sheath_model_fixed_results
   type :: presheath_result
     logical :: valid = .false.
     character(len=5) :: branch = ''
+    character(len=8) :: replacement = ''
     real(dp) :: wall_potential_v = 0.0_dp
     real(dp) :: band_potential_v = 0.0_dp
     logical :: has_minimum = .false.

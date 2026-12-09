@@ -27,8 +27,11 @@ module sheath_model_fixed_orbits
     type(fixed_emission) :: emission
     real(dp) :: speed = 0.0_dp, density = 0.0_dp, source = 0.0_dp, ion_flux = 0.0_dp, ion_limit = 0.0_dp
     real(dp) :: ion_energy = 0.0_dp, ion_pressure = 0.0_dp
-    !> Residence-time clock sqrt(T_ref) [sqrt(eV)]: the outer replacement exponent is clock * dtau / sqrt(E + phi).
+    !> Residence-time clock sqrt(T_ref) [sqrt(eV)]: with replacement in time the outer exponent is
+    !! clock * dtau / sqrt(E + phi).
     real(dp) :: clock = 0.0_dp
+    !> True for outer replacement at a fixed rate per length (exponent dtau) instead of per time.
+    logical :: distance = .false.
     !> True when no reservoir component drifts.
     logical :: symmetric = .true.
     real(dp), allocatable :: x(:), w(:), q(:), qw(:), tail_q(:), tail_w(:)

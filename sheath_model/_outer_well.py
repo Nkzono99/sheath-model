@@ -1,8 +1,8 @@
 """Quasineutral collocation between an outer valley and the sheath edge.
 
 The potential nodes are fixed between the valley and the edge band and their distances tau are unknown, which
-resolves the fold of the neutral curve at the edge. The profile is linear in tau between nodes for the residence-time
-replacement; a cubic spline through the nodes carries the fold condition and the monotonicity check.
+resolves the fold of the neutral curve at the edge. The profile is linear in tau between nodes; a cubic spline
+through the nodes carries the fold condition and the monotonicity check.
 """
 
 from dataclasses import dataclass

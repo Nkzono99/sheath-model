@@ -1,9 +1,10 @@
 ! SPDX-License-Identifier: MIT
 !> Fixed far reservoir matched to an electron-replacement outer region (port of presheath.py).
 !! The far reservoir is at 0 V and neutral. The outer coordinate tau is the distance from the neutral edge;
-!! the sheath profile starts at the wall and stops short of its asymptotic neutral edge. The outer region replaces
-!! electrons at a fixed rate in time: along an orbit the deviation from the replacement target decays as
-!! exp(-int sqrt(T_ref) dtau / sqrt(E + phi)), with T_ref the largest far electron (core) temperature.
+!! the sheath profile starts at the wall and stops short of its asymptotic neutral edge. Along an orbit the outer
+!! region relaxes the deviation from the replacement target as exp(-theta): at a fixed rate in time,
+!! theta = int sqrt(T_ref) dtau / sqrt(E + phi) with T_ref the largest far electron (core) temperature, or at a fixed
+!! rate per length, theta = int dtau along the path (model%distance).
 module sheath_model_presheath_core
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite, ieee_value, ieee_quiet_nan
   use sheath_model_constants, only: dp, i32, eps0, qe, pi
@@ -13,7 +14,7 @@ module sheath_model_presheath_core
   use sheath_model_fixed_orbits, only: fixed_orbits, huge_energy
   use sheath_model_fixed_results, only: presheath_result, outer_well_seed, fixed_branch_criterion
   use sheath_model_fixed_branch, only: classify_fixed_branch
-  use sheath_model_outer_kinetics, only: outer_returns, profile_returns, local_returns, segment_time
+  use sheath_model_outer_kinetics, only: outer_returns, profile_returns, local_returns, segment_exponent
   use sheath_model_outer_well, only: turning_region, solve_turning_region
   use sheath_model_quadrature, only: scalar_function, brent_root, cumulative_trapezoid, sort_unique
   implicit none
@@ -318,7 +319,7 @@ contains
     do j = 1, size(energy)
       theta(j) = 0.0_dp
       do k = 1, n - 1
-        theta(j) = theta(j) + segment_time(energy(j), low(k), high(k), widths(k), model%clock)
+        theta(j) = theta(j) + segment_exponent(energy(j), low(k), high(k), widths(k), model%clock, model%distance)
       end do
       change(j) = model%qw(j)*model%q(j)*(model%photo(energy(j), wall) - model%wind(energy(j), -1))
     end do
@@ -363,7 +364,8 @@ contains
       end if
       max_error = max(max_error, abs(excess(phi)))
       do j = 1, size(energy)
-        theta(j) = theta(j) + segment_time(energy(j), min(last, phi), max(last, phi), dtau, model%clock)
+        theta(j) = theta(j) + segment_exponent(energy(j), min(last, phi), max(last, phi), dtau, model%clock, &
+            model%distance)
       end do
       low = [low, min(last, phi)]
       high = [high, max(last, phi)]
@@ -383,7 +385,7 @@ contains
       integer :: i
       escaping = 0.0_dp
       do i = 1, size(energy)
-        now = theta(i) + segment_time(energy(i), min(last, p), max(last, p), dtau, model%clock)
+        now = theta(i) + segment_exponent(energy(i), min(last, p), max(last, p), dtau, model%clock, model%distance)
         escaping = escaping + change(i)*exp(-now)/sqrt(energy(i) + p)
       end do
       excess = model%passing(-p, 0.0_dp, 1) + model%passing(-p, 0.0_dp, -1) + model%trapped_density(p) + escaping &
@@ -408,10 +410,10 @@ contains
           weight = width*pi*sin(angle)*cos(angle)*model%w(m)
           e = speed*speed - p
           ! Residence exponent from the last turning point (or the edge) to here, the new segment included.
-          th = segment_time(e, min(last, p), max(last, p), dtau, model%clock)
+          th = segment_exponent(e, min(last, p), max(last, p), dtau, model%clock, model%distance)
           if (e + min(last, p) >= 0.0_dp) then
             do s = size(low), 1, -1
-              th = th + segment_time(e, low(s), high(s), widths(s), model%clock)
+              th = th + segment_exponent(e, low(s), high(s), widths(s), model%clock, model%distance)
               if (e + low(s) < 0.0_dp) exit
             end do
           end if
@@ -1228,6 +1230,7 @@ contains
     unit = model%speed*model%density
     result%valid = .true.
     result%branch = branch
+    result%replacement = merge('distance', 'time    ', model%distance)
     result%wall_potential_v = wall
     result%band_potential_v = band
     result%has_minimum = has_minimum

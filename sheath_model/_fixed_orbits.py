@@ -98,7 +98,7 @@ class FixedReservoirOrbits:
         scale = math.sqrt(max(component.temperature_ev if hasattr(component, "temperature_ev")
                               else component.core_temperature_ev for component in reservoir.electrons))
         self.q, self.weights = scale*q/(1-q), scale*weights/(1-q)**2
-        # Residence-time clock: the outer replacement exponent is clock * dtau / sqrt(E + phi).
+        # Residence-time clock: with replacement in time the outer exponent is clock * dtau / sqrt(E + phi).
         self.clock = scale
         q, weights = unit_gauss(48)
         self.tail_q, self.tail_weights = scale*q/(1-q), scale*weights/(1-q)**2

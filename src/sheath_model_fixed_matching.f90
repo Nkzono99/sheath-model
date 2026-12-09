@@ -24,7 +24,7 @@ module sheath_model_fixed_matching
   public :: plane_electron_reflection_threshold_ev
   public :: matching_states_at, select_combined_matching_conditions
 
-  integer, parameter :: state_version = 2
+  integer, parameter :: state_version = 3
   !> Bins of the far electrons that turn below the plane in a plane source built from a surface solution.
   integer, parameter :: turning_bins = 48
 
@@ -565,7 +565,8 @@ contains
     message = 'Could not write the matching iteration state.'
     n = 0
     if (allocated(self%presheath%seed%path_coordinate)) n = size(self%presheath%seed%path_coordinate)
-    write (unit, iostat=iostat) state_version, self%solver%closure, self%policy, self%current, self%solves, self%change, &
+    write (unit, iostat=iostat) state_version, self%solver%closure, self%solver%presheath_replacement, self%policy, &
+        self%current, self%solves, self%change, &
         self%presheath%seed%minimum_depth_v, self%presheath%seed%band_above_minimum_v, self%presheath%seed%minimum_tau, &
         self%presheath%seed%escaping_flux_m2_s, n
     if (iostat /= 0) return
@@ -591,6 +592,7 @@ contains
     type(outer_well_seed) :: seed
     type(emission_source) :: saved_source
     character(len=13) :: closure
+    character(len=8) :: replacement
     character(len=5) :: branch
     integer :: version, iostat, n
     integer(i32) :: solves
@@ -598,8 +600,8 @@ contains
 
     status = SHEATH_INVALID_ARGUMENT
     message = 'Could not read a fixed-reservoir matching state of a supported version.'
-    read (unit, iostat=iostat) version, closure, self%policy, self%current, solves, change, seed%minimum_depth_v, &
-        seed%band_above_minimum_v, seed%minimum_tau, seed%escaping_flux_m2_s, n
+    read (unit, iostat=iostat) version, closure, replacement, self%policy, self%current, solves, change, &
+        seed%minimum_depth_v, seed%band_above_minimum_v, seed%minimum_tau, seed%escaping_flux_m2_s, n
     if (iostat /= 0 .or. version /= state_version .or. n < 0) return
     if (n > 0) then
       allocate (seed%path_coordinate(n), seed%path_tau(n))
@@ -611,8 +613,9 @@ contains
     call validate_emission(saved_source, status, message)
     if (status /= SHEATH_OK) return
     status = SHEATH_INVALID_ARGUMENT
-    message = 'Saved matching state has another closure or an invalid branch.'
+    message = 'Saved matching state has another closure, replacement law or an invalid branch.'
     if (closure /= solver%closure) return
+    if (trim(closure) == 'presheath' .and. replacement /= solver%presheath_replacement) return
     if (.not. allowed(closure, self%current, .false.) .or. .not. allowed(closure, self%policy, .true.)) return
     self%reservoir = reservoir
     self%reservoir%emission = saved_source
