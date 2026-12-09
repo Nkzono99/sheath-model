@@ -8,7 +8,8 @@
  *                      local normal velocity distribution at a chosen height.
  *   branch-ratio       Fixed-reservoir local test: the neutral valley and the phase-space density
  *                      ratio R for a drifting Maxwellian wind and half-Maxwellian emission.
- *   outer-replacement  Fixed-reservoir A: outgoing electrons replaced at a fixed rate in time along tau.
+ *   outer-replacement  Fixed-reservoir A: outgoing electrons replaced along tau at a fixed rate in time or in
+ *                      distance (a toggle).
  *   type-explorer      Type over emission current and electron temperature, with the whole potential
  *                      profile (data-model="fixed" or "zhao"; examples/branch_explorer_data.py).
  *
@@ -248,17 +249,18 @@
   /**
    * Outer region of a fixed-reservoir A solution (examples/plot_replacement.py, class Replacement).
    * Outgoing far electrons that turned at tau_turn and emitted electrons that left the edge at tau = 0 relax toward
-   * the far outgoing distribution as exp(-theta), theta = int sqrt(T_e) dtau / w the time spent on the way: slow
-   * electrons are replaced first. Orbits below the far 0 V are closed and hold the far zero-speed value.
+   * the far outgoing distribution as exp(-theta). In time (law "time"), theta = int sqrt(T_e) dtau / w is the time
+   * spent on the way and slow electrons are replaced first; in distance, theta is the path length in tau for every
+   * speed. Orbits below the far 0 V are closed and hold the far zero-speed value.
    */
-  function makeReplacement(data) {
+  function makeReplacement(data, law = "time") {
     const v = data.inputs;
     const n = v.density_m3;
     const T = v.electron_temperature_ev;
     const clock = Math.sqrt(T);
     const drift = v.electron_drift_mps / UNIT;
-    const tau = data.outer_tau;
-    const psi = data.outer_potential_v.map((phi) => -phi);
+    const tau = data.outer[law].tau;
+    const psi = data.outer[law].potential_v.map((phi) => -phi);
     const psiUp = psi.slice().reverse();
     const tauUp = tau.slice().reverse();
     const depth = -data.minimum_potential_v;
@@ -270,6 +272,7 @@
     // Replacement exponent from start to end at far energy E: the potential is linear between the nodes, where the
     // time over a piece is its length over the mean speed.
     function residence(energy, start, end) {
+      if (law === "distance") return Math.max(end - start, 0);
       let theta = 0;
       let a = start;
       let sa = Math.sqrt(Math.max(energy - depthAt(a), 0));
@@ -1286,11 +1289,19 @@
 
   async function outerReplacement(root) {
     const data = JSON.parse(await fetchText("figures/data/presheath_replacement.json"));
-    const model = makeReplacement(data);
+    const models = { time: makeReplacement(data, "time"), distance: makeReplacement(data, "distance") };
+    let model = models.time;
     root.classList.add("sm-ready");
     const head = el("div", { class: "sm-head" }, root);
     el("div", { class: "sm-title" }, head, "距離 τ を動かして、外へ向かう電子が入れ替わる様子を見る");
     const controls = el("div", { class: "sm-controls" }, root);
+    const laws = buttons(controls, [{ label: "滞在時間に比例", law: "time" }, { label: "距離に比例", law: "distance" }],
+      (item) => {
+        model = models[item.law];
+        drawProfile();
+        draw();
+      });
+    laws.nodes[0].classList.add("sm-active");
     const tauSlider = slider(controls, { label: "距離 τ", min: 0, max: 12, step: 0.01, value: 0.25, unit: "", digits: 2 });
     const play = el("button", { type: "button", class: "sm-button sm-play" }, controls, "再生");
     const marks = [0, 0.25, 0.75, 2, 10];
@@ -1300,17 +1311,20 @@
     }, "sm-compact");
 
     const potential = new Chart(root, {
-      height: 210, xLabel: "準中性域の端からの距離 τ（熱速度の電子が入れ替わるまでに進む長さを 1 とする）", yLabel: "電位 [V]",
+      height: 210, xLabel: "準中性域の端からの距離 τ（置換長 ℓ を 1 とする）", yLabel: "電位 [V]",
       label: "外側領域の電位", margin: { top: 12, right: 18, bottom: 44, left: 58 },
     });
     const tauEnd = 12;
     const taus = linspace(0, tauEnd, 600);
-    const phis = taus.map((t) => -model.depthAt(t));
+    const curves = Object.fromEntries(Object.entries(models).map(([law, m]) => [law, taus.map((t) => -m.depthAt(t))]));
+    const lowest = Math.min(...curves.time, ...curves.distance);
     function drawProfile() {
-      potential.domain([0, tauEnd], [Math.min(...phis) - 1, 1.5]);
+      potential.domain([0, tauEnd], [lowest - 1, 1.5]);
       const g = potential.clear("curve");
       svgEl("line", { x1: potential.x(0), x2: potential.x(tauEnd), y1: potential.y(0), y2: potential.y(0), class: "sm-zero" }, g);
-      potential.line("curve", taus, phis, "sm-curve");
+      // The other law in a dashed line for comparison.
+      potential.line("curve", taus, curves[model === models.time ? "distance" : "time"], "sm-target");
+      potential.line("curve", taus, curves[model === models.time ? "time" : "distance"], "sm-curve");
       marks.forEach((t, i) => {
         const dx = i === 0 ? -12 : i === 1 ? 4 : 0;
         svgEl("text", { x: potential.x(t) + dx, y: potential.y(-model.depthAt(t)) - 10, class: "sm-annot", "text-anchor": "middle" },
