@@ -82,9 +82,9 @@ program test_fixed_states
   call presheath_family(root)
   solver%presheath_nodes = 33
   reservoir = wind(4.0_dp, maxwellian_flux(36e-6_dp/qe))
-  seed%minimum_depth_v = 0.14867_dp
-  seed%band_above_minimum_v = 0.00536_dp
-  seed%minimum_tau = 0.03918_dp
+  seed%minimum_depth_v = 0.1487_dp
+  seed%band_above_minimum_v = 0.0054_dp
+  seed%minimum_tau = 0.0038_dp
   seed%escaping_flux_m2_s = 3.2016e12_dp
   call solver%solve_presheath(reservoir, 'B_out', root, status, message, seed)
   call ok('zero-current presheath B_out')

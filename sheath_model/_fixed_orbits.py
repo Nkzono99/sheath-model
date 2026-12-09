@@ -98,9 +98,18 @@ class FixedReservoirOrbits:
         scale = math.sqrt(max(component.temperature_ev if hasattr(component, "temperature_ev")
                               else component.core_temperature_ev for component in reservoir.electrons))
         self.q, self.weights = scale*q/(1-q), scale*weights/(1-q)**2
+        # Residence-time clock: with replacement in time the outer exponent is clock * dtau / sqrt(E + phi).
+        self.clock = scale
+        q, weights = unit_gauss(48)
+        self.tail_q, self.tail_weights = scale*q/(1-q), scale*weights/(1-q)**2
+        self.symmetric = all(getattr(component, "drift_mps", 0.0) == 0.0 for component in reservoir.electrons)
 
     def wind(self, energy, direction):
         return self.reservoir.phase(direction * np.sqrt(np.maximum(energy, 0.0))) / self.density
+
+    def targets(self, energy):
+        """Outward and inward replacement targets: the far distributions, the far zero-speed value for E < 0."""
+        return self.wind(energy, -1), self.wind(energy, 1)
 
     def ions(self, potential):
         return self.reservoir.ion_density(potential) / self.density
@@ -128,34 +137,27 @@ class FixedReservoirOrbits:
         points = np.asarray(low)[..., None] + widths * np.sin(a)**2
         return np.sum(function(points) * widths * np.pi * np.sin(a) * np.cos(a) * self.w, axis=-1)
 
-    def split_panel(self, function, low, high, offset, wall):
-        """Panel integral over a speed v with far energy v*v - offset, split at emission bin edges."""
-        low, high, offset = np.broadcast_arrays(np.asarray(low, float), np.asarray(high, float),
-                                                np.asarray(offset, float))
-        if self.emission.edges is None:
-            return self.panel(function, low, high)
-        energies = self.emission.breaks(wall, float(np.min(low*low - offset)), float(np.max(high*high - offset)))
-        if not energies.size:
-            return self.panel(function, low, high)
-        cuts = np.sqrt(np.maximum(energies + offset[..., None], 0.0))
-        cuts = np.sort(np.clip(cuts, low[..., None], high[..., None]), axis=-1)
-        nodes = np.concatenate([low[..., None], cuts, high[..., None]], axis=-1)
-        total = 0.0
-        for k in range(nodes.shape[-1] - 1):
-            total = total + self.panel(function, nodes[..., k], nodes[..., k + 1])
-        return total
-
     def photo(self, energy, wall):
         return self.emission.phase(np.asarray(energy) + wall)
 
     def photo_density(self, wall, potential, low=-math.inf, high=math.inf):
         return self.emission.density(wall, potential, low, high)
 
+    def trapped_density(self, potential):
+        """Both directions of the far energies -phi <= E < 0 at a positive potential.
+
+        These orbits turn on both sides of the potential hill, so any replacement fills them with the
+        zero-speed far value.
+        """
+        return 2 * self.wind(0.0, 1) * np.sqrt(np.maximum(potential, 0.0))
+
     def upstream_edge_excess(self, h, depth, wall):
         psi = depth - h
-        reflected = self.panel(lambda v: self.wind(psi[..., None] + v*v, 1), 0.0, np.sqrt(np.maximum(h, 0.0)))
-        return (self.passing(psi, 0.0, 1) + reflected + self.photo_density(wall, -psi, depth)
-                - self.ions(-psi))
+        # Far electrons with 0 <= E < depth reflect at the valley; the panel adds their outward half.
+        reflected = self.panel(lambda v: self.wind(psi[..., None] + v*v, 1), np.sqrt(np.maximum(-psi, 0.0)),
+                               np.sqrt(np.maximum(h, 0.0)))
+        return (self.passing(psi, 0.0, 1) + reflected + self.trapped_density(-psi)
+                + self.photo_density(wall, -psi, depth) - self.ions(-psi))
 
     def surface_excess(self, h, depth, wall):
         potential = h - depth

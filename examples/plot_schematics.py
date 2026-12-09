@@ -79,7 +79,10 @@ def fixed_reservoir(output):
     inside_join = (join_x, -0.19)
     smooth_curve(inside, (0, 0.66), inside_minimum, BLUE, power=0.5)
     smooth_curve(inside, inside_minimum, inside_join, BLUE)
-    smooth_curve(inside, inside_join, (1, -0.015), BLUE)
+    # The outer region rises past 0 V and comes back to it from above (slow electrons are replaced first).
+    inside_peak = (0.74, 0.085)
+    smooth_curve(inside, inside_join, inside_peak, BLUE)
+    smooth_curve(inside, inside_peak, (1, 0.012), BLUE)
 
     outside_join = (join_x, -0.24)
     outside_minimum = (0.72, -0.43)

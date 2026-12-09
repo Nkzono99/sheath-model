@@ -231,7 +231,7 @@ Fortran が保存した bin スペクトルの記録も読み込めますが、P
 
 ### 計算例
 
-次の条件では、仮の中性谷底の局所判定は Type B 側（`"B"`）を示します。高さ 56.5 m の有限箱では上端付近に谷が現れ `A` となり、外側領域付きモデルではシースの外側に谷を持つ `B_out` が得られます。
+次の条件では、仮の中性谷底の局所判定は Type B 側（`"B"`）を示します。高さ 56.5 m の有限箱では上端付近に谷が現れ `A` となり、外側領域付きモデルでは枝を省略すると、シースの外側に谷を持つ `B_out` が得られます。
 
 ```python
 from scipy.constants import elementary_charge
@@ -250,7 +250,7 @@ emission = MaxwellianEmission(flux_m2_s=36e-6 / elementary_charge, temperature_e
 
 criterion = classify_branch(wind, emission)
 column = solve_finite_column(wind, emission, height_m=56.5)
-outer = solve_presheath(wind, emission, "B_out")
+outer = solve_presheath(wind, emission)
 
 print("criterion:", criterion.outcome, f"(R={criterion.ratio:.3f})")
 print("finite column:", column.branch, f"z_min={column.minimum_height_m:.2f} m")
@@ -282,8 +282,8 @@ print("presheath:", outer.branch, f"phi_band={outer.band_potential_v:.3f} V, phi
 | `classify_branch(reservoir, emission, *, ratio_tolerance=1e-7, scan_points=96) -> BranchCriterion` | 仮の中性谷底を探し、位相空間密度比 $`R`$ で判定する。`ratio_tolerance > 0`, `scan_points >= 8` |
 | `turning_field_difference(reservoir, emission, depth_v, barrier_ev, offset_v) -> float` | 谷から `offset_v` [V] 高い両側での $`E_{\mathrm{wall}}^2 - E_{\mathrm{up}}^2`$ [V²/m²]。`0 <= offset_v <= min(depth_v, barrier_ev)` |
 | `solve_finite_column(reservoir, emission, height_m, *, branch=None, points=2049, order=80) -> FiniteColumnSolution` | 高さ `height_m > 0`・上端 0 V（電場自由）の零電流解。`branch` は `"A"`, `"B"`, `"C"`, または `None`（単調解（0 V で全放出が脱出するなら `C`、そうでなければ `B`）を先に試し、高さに届かなければ `A`）。`points >= 129`, `order >= 24`。正の外向き流束を持つ `MaxwellianEmission` または `BinnedEmission` |
-| `solve_presheath(reservoir, emission, branch, *, seed=None, nodes=65, order=96, far_tau=16.0) -> PresheathSolution` | 外側領域付きの零電流解。`branch` は `"A"`, `"B_out"`, `"B_nw"`, `"C"`。遠方は準中性で、放出は正の外向き流束を持つ `MaxwellianEmission` または `BinnedEmission`。`nodes` は 9 以上の奇数、`order >= 24`、`far_tau` は 1〜50 |
-| `replacement_targets(reservoir, energy_ev, outer_depth_v=0.0) -> tuple` | 外側領域の置換先（外向き、内向き）分布（単位は `reservoir.phase` と共通）。負エネルギーには速度 0 の値、`outer_depth_v > 0` で反射軌道に一次混合を適用 |
+| `solve_presheath(reservoir, emission, branch=None, *, seed=None, nodes=33, order=96, far_tau=16.0, replacement="time") -> PresheathSolution` | 外側領域付きの零電流解。`branch` は `"A"`, `"B_out"`, `"B_nw"`, `"C"`、または `None`（[決まった順](model.md#presheath-branches) に試し、最初に解けた枝を返す。順は計算時間のためで、安定性による選択ではない）。遠方は準中性で、放出は正の外向き流束を持つ `MaxwellianEmission` または `BinnedEmission`。`seed` は `"B_out"` か `None` のときだけ渡せる。`nodes` は外側の collocation 節点数（fold 端の `B_out` では折り返し領域の、谷が正の `A`・`B_nw`・正則な端の `B_out` では外側全体の）で 9 以上の奇数、`order >= 24` は軌道積分の求積次数、`far_tau` は外側を解く距離 $`\tau`$ の上限で 1〜50、`replacement` は外側領域の置換則で `"time"`（滞在時間に比例）または `"distance"`（距離に比例）（[置換則](model.md#置換則)） |
+| `replacement_targets(reservoir, energy_ev) -> tuple` | 外側領域の置換先（外向き、内向き）の分布（単位は `reservoir.phase` と共通）。遠方の法線エネルギー `energy_ev` [eV] が負のところは遠方の速度 0 の値 |
 
 ### 戻り値クラスと例外
 
@@ -293,13 +293,26 @@ print("presheath:", outer.branch, f"phi_band={outer.band_potential_v:.3f} V, phi
 - **`FiniteColumnSolution`**：
   - `branch`, `z_m`（壁 0 m → 上端 $`H`$）, `potential_v`, `field_v_m`, `escaping_flux_m2_s`, `minimum_height_m`, `monotone_max_height_m`（単調解で届く最大高さ。`A` 解でも入る。有限上限がない場合は `inf`）
 - **`PresheathSolution`**：
-  - `branch`, `wall_potential_v`, `band_potential_v`, `minimum_potential_v`（`B_nw` では `None`）
-  - 外側領域：`outer_tau`（準中性接合点 $`\tau = 0`$ 起点）, `outer_potential_v`
+  - `branch`, `replacement`（解いた置換則）, `wall_potential_v`, `band_potential_v`（準中性域の端の電位）, `minimum_potential_v`（谷の電位。`C` では壁電位、`B_nw` では `None`）
+  - 外側領域：`outer_tau`（端 $`\tau = 0`$ から、置換長 $`\ell`$ を単位とした距離。滞在時間に比例する置換では $`\ell = v_{\mathrm{ref}} t_{\mathrm{conv}}`$）, `outer_potential_v`
   - 無衝突シース：`sheath_z_m`, `sheath_potential_v`, `sheath_field_v_m`（壁から準中性域へ向かい漸近端の手前で停止）
-  - 残差・継続：`current_residual_a_m2`, `outer_neutrality_residual_m3`, `outer_well_seed`（`B_out` のみ）
+  - 置換されて戻る放出電子：`replaced_return_energy_ev`（遠方エネルギー [eV]、昇順）, `replaced_return_flux_m2_s_ev`（遠方エネルギーあたりの、壁へ戻る数流束 [m⁻² s⁻¹ eV⁻¹]）, `replaced_return_bin_flux_m2_s`（隣り合うエネルギーの間の数流束 [m⁻² s⁻¹]、要素数は 1 少ない）。外側で折り返す放出電子がない（谷が 0 V 以下の `A`、`C`）と空
+  - 残差・継続：`current_residual_a_m2`, `outer_neutrality_residual_m3`, `outer_well_seed`（fold 端の `B_out` のみ。他は `None`）
 - **`OuterWellSeed(minimum_depth_v, band_above_minimum_v, minimum_tau, escaping_flux_m2_s, turning_path=())`**：
-  - `B_out` の継続用シード。極浅い谷では近隣解の `outer.outer_well_seed` を次の `solve_presheath(..., seed=...)` へ渡すのが有効です。`turning_path` は谷を 0、準中性域を 1 とする昇順座標と光学距離の組です。
-- **例外**：両プロファイルソルバーは引数不正で `ValueError`、数値探索失敗で `ArithmeticError` を送出します。
+  - fold 端の `B_out` の継続用シード。近い条件の解の `outer.outer_well_seed` を次の `solve_presheath(..., seed=...)` へ渡すと、折り返し領域をその形から解き始めます。`turning_path` は谷を 0、準中性域の端を 1 とする昇順座標と $`\tau`$ の組です。
+- **例外**：両プロファイルソルバーは引数不正で `ValueError`、解が見つからないときに `ArithmeticError` を送出します。`solve_presheath` の `ArithmeticError` の文は枝ごとの理由を `"; "` でつなぎ、物理条件による棄却（[受理の条件](model.md#presheath-branches)）と収束しなかったものを区別して書きます。主な文は次のとおりです。
+
+| 文（抜粋） | 意味 |
+| --- | --- |
+| `the local closure gives no seed for ...` | シースと外側を一緒に解く初期値を作れない |
+| `the coupled outer collocation did not converge` | シースと外側の連立が収束しない |
+| `the outer potential settles at ... instead of returning to the far 0 V` | 外側が遠方の別の中性電位に落ち着く |
+| `the outer potential falls below 0 V ...` | ドリフトのある遠方分布で、外側の電位が負のまま下がるか、0 V を越えた後に 0 V より下がる |
+| `the outer neutral root vanishes ...` | 外側の中性根が途中で消える（イオンの流入がほぼ音速など） |
+| `the outer potential dips below 0 V: an outer valley (B_out)` | `B_nw` を求めたが外側に谷がある |
+| `the outer potential rises from the ... edge` | `A` 以外で外側の電位が端から上がる |
+| `the fold edge lies on the outer valley (the A solution)` | fold 端の `B_out` の端が谷に重なった（$`R > 1`$ で `A` と同じ解） |
+| `the outer neutral potential jumps at the ... edge` / `... jumps between nodes` | 外側の電位が端で跳ぶか、節点ごとに別の中性根へ移る（区間の中点で準中性が崩れる） |
 
 ---
 

@@ -15,6 +15,7 @@ program test_fixed_reservoir
   type(outer_well_seed) :: seed
   integer(i32) :: status
   character(len=512) :: message
+  integer :: peak
 
   call reservoir_moments()
   call emission_reconstruction()
@@ -71,50 +72,64 @@ program test_fixed_reservoir
   call near(outer%minimum_potential_v, -0.4277029965725846_dp, 1e-10_dp, 'A valley')
   call near(outer%wall_potential_v, 8.71427921453527_dp, 1e-11_dp, 'A wall')
   call near(outer%band_potential_v, -0.42473849836507516_dp, 1e-10_dp, 'A band')
-  call check(all(outer%outer_potential_v(2:) > outer%outer_potential_v(:size(outer%outer_potential_v) - 1)), &
-      'A outer region rises to 0 V')
+  ! Slow emission is replaced first, so the outer potential overshoots 0 V before it returns.
+  peak = maxloc(outer%outer_potential_v, 1)
+  call check(outer%outer_potential_v(1) == outer%band_potential_v .and. outer%outer_potential_v(peak) > 0.02_dp .and. &
+      all(outer%outer_potential_v(2:peak) > outer%outer_potential_v(:peak - 1)) .and. &
+      abs(outer%outer_potential_v(size(outer%outer_potential_v))) < 1e-3_dp, 'A outer region overshoots 0 V and returns')
+  call check(size(outer%replaced_return_energy_ev) == 0, 'no emitted electron turns outside a valley below 0 V')
+  ! auto tries A first where the branch criterion gives A.
+  call solver%solve_presheath(input, 'auto', outer, status, message)
+  call ok('presheath auto (A)')
+  call check(trim(outer%branch) == 'A', 'auto solves A first')
+  call near(outer%wall_potential_v, 8.71427921453527_dp, 1e-11_dp, 'auto A wall')
   input = wind(4.0_dp, maxwellian_flux(0.3e-6_dp/qe))
   call solver%solve_presheath(input, 'C', outer, status, message)
   call ok('presheath C')
   call near(outer%wall_potential_v, -0.9489244751645355_dp, 1e-12_dp, 'C wall')
   call near(outer%band_potential_v, -0.3376902979240259_dp, 1e-10_dp, 'C band')
   call check(all(outer%sheath_field_v_m < 0.0_dp) .and. abs(outer%current_residual_a_m2) < 1e-12_dp, 'C field and current')
-  solver%presheath_nodes = 33
+  ! auto tries C first where all of the emission escapes at 0 V.
+  call solver%solve_presheath(input, 'auto', outer, status, message)
+  call ok('presheath auto (C)')
+  call check(trim(outer%branch) == 'C', 'auto solves C first')
+  call near(outer%wall_potential_v, -0.9489244751645355_dp, 1e-12_dp, 'auto C wall')
+  ! An outer valley whose edge is the fold of the outer neutral curve, continued from a nearby seed.
   input = wind(4.0_dp, maxwellian_flux(36e-6_dp/qe))
-  seed%minimum_depth_v = 0.14867_dp
-  seed%band_above_minimum_v = 0.00536_dp
-  seed%minimum_tau = 0.03918_dp
-  seed%escaping_flux_m2_s = 3.2016e12_dp
+  seed%minimum_depth_v = 0.1487_dp
+  seed%band_above_minimum_v = 0.0054_dp
+  seed%minimum_tau = 0.0038_dp
+  seed%escaping_flux_m2_s = 3201544196060.6504_dp
   call solver%solve_presheath(input, 'B_out', outer, status, message, seed)
   call ok('presheath B_out')
-  call near(outer%band_potential_v, -0.14331440685409574_dp, 1e-10_dp, 'B_out band')
-  call near(outer%minimum_potential_v, -0.1486717683776294_dp, 1e-10_dp, 'B_out valley')
-  call near(outer%wall_potential_v, 9.203733481782196_dp, 1e-11_dp, 'B_out wall')
+  call near(outer%band_potential_v, -0.1433187975213038_dp, 1e-10_dp, 'B_out band')
+  call near(outer%minimum_potential_v, -0.14871031261222087_dp, 1e-10_dp, 'B_out valley')
+  call near(outer%wall_potential_v, 9.203733525091017_dp, 1e-11_dp, 'B_out wall')
+  call near(outer%seed%minimum_tau, 0.0038404821757204674_dp, 1e-8_dp, 'B_out valley distance')
   call check(abs(outer%current_residual_a_m2) < 1e-12_dp .and. outer%outer_neutrality_residual_m3 < 20.0_dp, &
       'B_out residuals')
+  call check(abs(outer%outer_potential_v(size(outer%outer_potential_v))) < 2e-4_dp, 'B_out returns to 0 V')
   call check(all(outer%sheath_z_m(2:) > outer%sheath_z_m(:size(outer%sheath_z_m) - 1)), 'B_out sheath heights')
   call near(outer%sheath_potential_v(1), outer%wall_potential_v, 1e-12_dp, 'B_out sheath starts at the wall')
-  call check(size(outer%turning_energy_ev) > 2 .and. all(outer%turning_energy_ev(2:) >= &
-      outer%turning_energy_ev(:size(outer%turning_energy_ev) - 1)), 'B_out turning table ascends')
+  call replaced_table('B_out')
   call solver%solve_presheath(input, 'A', outer, status, message, seed)
   call check(status == SHEATH_INVALID_ARGUMENT, 'only B_out takes a seed')
-  solver%presheath_order = 24
-  solver%far_tau = 4.0_dp
+  ! At 2.75 eV the outer potential falls from a positive edge, dips just below 0 V and returns: the edge is regular.
+  solver%far_tau = 12.0_dp
   input = wind(2.75_dp, maxwellian_flux(36e-6_dp/qe))
+  call solver%solve_presheath(input, 'B_out', outer, status, message)
+  call ok('presheath B_out with a regular edge')
+  call check(outer%has_minimum .and. outer%seed%minimum_tau == 0.0_dp, 'regular edge has a valley and no seed')
+  call near(outer%wall_potential_v, 9.856842775281791_dp, 1e-10_dp, 'regular-edge B_out wall')
+  call near(outer%band_potential_v, 0.3063026187837556_dp, 1e-9_dp, 'regular-edge B_out band')
+  call near(outer%minimum_potential_v, -0.014328807619697147_dp, 1e-9_dp, 'regular-edge B_out valley')
+  call near(outer%minimum_potential_v, minval(outer%outer_potential_v), 0.0_dp, 'regular-edge valley is the outer minimum')
+  call near(outer%wall_field_v_m, 8.118374232893014_dp, 1e-9_dp, 'regular-edge B_out field')
+  call check(abs(outer%current_residual_a_m2) < 1e-12_dp, 'regular-edge B_out current')
+  call replaced_table('regular-edge B_out')
   call solver%solve_presheath(input, 'B_nw', outer, status, message)
-  call ok('presheath B_nw')
-  call check(.not. outer%has_minimum, 'B_nw has no valley')
-  call near(outer%wall_potential_v, 9.86141698788762_dp, 1e-11_dp, 'B_nw wall')
-  call near(outer%band_potential_v, 0.33037942707081647_dp, 1e-9_dp, 'B_nw band')
-  call near(outer%wall_field_v_m, 8.118300756741135_dp, 1e-9_dp, 'B_nw field')
-  call check(all(outer%outer_potential_v(2:) < outer%outer_potential_v(:size(outer%outer_potential_v) - 1)) .and. &
-      abs(outer%current_residual_a_m2) < 1e-12_dp, 'B_nw outer region falls to 0 V with zero current')
-  call solver%solve_presheath(input, 'B_nw', outer, status, message, wall_guess_v=1.0003_dp*outer%wall_potential_v)
-  call ok('presheath B_nw from a nearby wall')
-  call near(outer%wall_potential_v, 9.86141698788762_dp, 1e-11_dp, 'B_nw wall from a nearby wall')
-  call solver%solve_presheath(input, 'B_nw', outer, status, message, wall_guess_v=0.95_dp*9.86141698788762_dp)
-  call ok('presheath B_nw from a recentred wall bracket')
-  call near(outer%wall_potential_v, 9.86141698788762_dp, 1e-11_dp, 'B_nw wall from a recentred wall bracket')
+  call check(status == SHEATH_NO_PHYSICAL_SOLUTION .and. index(message, 'dips below 0 V') > 0, &
+      'no B_nw where the outer potential dips below 0 V')
   input = wind(4.0_dp, maxwellian_flux(36e-6_dp/qe))
   input%ion_density_m3 = 21e6_dp
   call solver%solve_presheath(input, 'C', outer, status, message)
@@ -122,6 +137,7 @@ program test_fixed_reservoir
 
   call binned_cross_check()
   call grazing_incidence()
+  call distance_replacement()
   print *, 'Fixed-reservoir moments, branch criterion, finite column and presheath checks passed.'
 
 contains
@@ -248,20 +264,18 @@ contains
     call near(outer%band_potential_v, -0.39293045242278546_dp, 1e-9_dp, 'binned A band')
     call near(outer%wall_field_v_m, 8.134135314945151_dp, 1e-8_dp, 'binned A field')
     input = wind(4.0_dp, mix)
-    seed%minimum_depth_v = 0.1486717683776294_dp
-    seed%band_above_minimum_v = 0.0053573615235336545_dp
-    seed%minimum_tau = 0.039183881687720676_dp
-    seed%escaping_flux_m2_s = 3201590235392.651_dp
-    call binned%solve_presheath(input, 'B_out', outer, status, message, seed)
+    call binned%solve_presheath(input, 'B_out', outer, status, message)
     call ok('binned B_out')
-    call near(outer%wall_potential_v, 9.42757881427189_dp, 1e-10_dp, 'binned B_out wall')
-    call near(outer%minimum_potential_v, -0.11570430477937535_dp, 1e-8_dp, 'binned B_out valley')
-    call near(outer%band_potential_v, -0.10847760721223029_dp, 1e-8_dp, 'binned B_out band')
-    call near(outer%wall_field_v_m, 8.139538727692143_dp, 1e-8_dp, 'binned B_out field')
+    call near(outer%wall_potential_v, 9.427581807026067_dp, 1e-10_dp, 'binned B_out wall')
+    call near(outer%minimum_potential_v, -0.11604150164175568_dp, 1e-8_dp, 'binned B_out valley')
+    call near(outer%band_potential_v, -0.10832386131919437_dp, 1e-8_dp, 'binned B_out band')
+    call near(outer%wall_field_v_m, 8.139538676761786_dp, 1e-8_dp, 'binned B_out field')
+    call replaced_table('binned B_out')
   end subroutine binned_cross_check
 
-  !> Valley above a negative wall at 5 degrees and a neutral edge just below the far potential without drift
-  !! (Python values). No monotone column reaches the height at 5 degrees, so the default branch goes on to A.
+  !> Valley above a negative wall at 6 degrees and a neutral edge just below the far potential without drift
+  !! (Python values). At 5 degrees the ion flow enters near the sound speed and the outer neutral root vanishes. No
+  !! monotone column reaches the height at 5 degrees, so the default branch goes on to A.
   subroutine grazing_incidence()
     type(fixed_reservoir_solver) :: low
     type(presheath_result) :: inner
@@ -270,13 +284,17 @@ contains
     low%far_tau = 10.0_dp
     low%column_points = 513
     low%height_m = 300.0_dp
-    input = grazing(5.0_dp, 1.0_dp)
     low%closure = 'presheath'
+    input = grazing(6.0_dp, 1.0_dp)
     call low%solve_presheath(input, 'A', inner, status, message)
     call ok('grazing presheath A')
-    call near(inner%wall_potential_v, -6.529060886104745_dp, 1e-8_dp, 'grazing A wall')
-    call near(inner%minimum_potential_v, -7.741688486676227_dp, 1e-8_dp, 'grazing A valley')
-    call near(inner%band_potential_v, -3.784183123067673_dp, 1e-8_dp, 'grazing A band')
+    call near(inner%wall_potential_v, -4.82137215631303_dp, 1e-8_dp, 'grazing A wall')
+    call near(inner%minimum_potential_v, -6.1389807479092875_dp, 1e-8_dp, 'grazing A valley')
+    call near(inner%band_potential_v, -2.5586796766963973_dp, 1e-8_dp, 'grazing A band')
+    input = grazing(5.0_dp, 1.0_dp)
+    call low%solve_presheath(input, 'A', inner, status, message)
+    call check(status == SHEATH_NO_PHYSICAL_SOLUTION .and. index(message, 'root vanishes') > 0, &
+        'near-sonic grazing presheath has no outer root')
     low%closure = 'finite_column'
     call low%solve_finite_column(input, column, status, message)
     call ok('grazing column')
@@ -338,13 +356,82 @@ contains
     call check(all(column%z_m(2:) > column%z_m(:n - 1)), 'extended column heights increase')
     call near(column%wall_potential_v, -0.4142427856479105_dp, 1e-7_dp, 'extended column wall')
     call near(column%minimum_potential_v, -1.7442851579105254_dp, 1e-7_dp, 'extended column valley')
+    call positive_edge()
   end subroutine column_height_limit
 
-  type(fixed_reservoir_input) function still_wind(elevation_deg) result(r)
+  !> At 30 degrees the neutral edge is positive above a negative valley. Slow emission is replaced first, so the outer
+  !! potential rises past the edge before it falls to the far 0 V; at 39 degrees the valley is just below 0 V. At 60
+  !! degrees the valley is positive: emission crossing it turns in the outer region and returns partly replaced, so
+  !! the sheath and the outer profile are solved together (values from Python solve_presheath).
+  subroutine positive_edge()
+    type(fixed_reservoir_solver) :: still
+    type(presheath_result) :: edge
+    integer :: n
+    still%closure = 'presheath'
+    still%presheath_order = 48
+    still%far_tau = 10.0_dp
+    call still%solve_presheath(still_wind(30.0_dp), 'A', edge, status, message)
+    call ok('presheath A with a positive edge')
+    call check(trim(edge%replacement) == 'time', 'replacement in time by default')
+    call near(edge%wall_potential_v, 1.595709550423557_dp, 1e-10_dp, 'positive-edge wall')
+    call near(edge%minimum_potential_v, -0.789557874795763_dp, 1e-10_dp, 'positive-edge valley')
+    call near(edge%band_potential_v, 0.16524374095760486_dp, 1e-10_dp, 'positive edge')
+    n = size(edge%outer_potential_v)
+    call check(edge%outer_potential_v(1) == edge%band_potential_v .and. all(edge%outer_potential_v > 0.0_dp) .and. &
+        edge%outer_potential_v(n) < 2e-3_dp, 'outer potential stays positive and returns toward 0 V')
+    call near(maxval(edge%outer_potential_v), 0.8327632388484917_dp, 1e-6_dp, 'outer potential rises past the edge')
+    call check(size(edge%replaced_return_energy_ev) == 0, 'positive edge replaces no returning emission')
+    call still%solve_presheath(still_wind(39.0_dp), 'A', edge, status, message)
+    call ok('presheath A with a valley just below 0 V')
+    call near(edge%minimum_potential_v, -0.008511470963935418_dp, 1e-8_dp, 'valley just below 0 V')
+    call check(abs(edge%outer_potential_v(size(edge%outer_potential_v))) < 2e-3_dp, 'outer potential returns to 0 V')
+    call still%solve_presheath(still_wind(60.0_dp), 'A', edge, status, message)
+    call ok('presheath A with a positive valley')
+    call near(edge%wall_potential_v, 5.624473444978965_dp, 1e-8_dp, 'positive-valley wall')
+    call near(edge%minimum_potential_v, 1.5663013941252637_dp, 1e-8_dp, 'positive valley')
+    call near(edge%band_potential_v, 2.27488977512202_dp, 1e-8_dp, 'positive-valley edge')
+    call check(abs(edge%current_residual_a_m2) < 1e-12_dp .and. size(edge%outer_potential_v) == still%presheath_nodes, &
+        'positive valley: zero current on the collocation nodes')
+    n = size(edge%replaced_return_energy_ev)
+    call check(n > 2, 'positive valley returns replaced emission')
+    call near(edge%replaced_return_energy_ev(1), -edge%minimum_potential_v, 1e-12_dp, 'returns from the valley')
+    call check(edge%replaced_return_energy_ev(n) == 0.0_dp, 'returns up to the far 0 V')
+  end subroutine positive_edge
+
+  !> Replacement at a fixed rate per length. With a valley below 0 V the sheath is decoupled and keeps the values of
+  !! the replacement in time, while the outer potential falls from the edge; without a valley (B_nw) the returning
+  !! emission is replaced over its path length and the solution changes (values from Python solve_presheath).
+  subroutine distance_replacement()
+    type(fixed_reservoir_solver) :: lengths
+    type(presheath_result) :: edge
+    lengths%presheath_order = 48
+    lengths%far_tau = 10.0_dp
+    lengths%presheath_replacement = 'distance'
+    call lengths%solve_presheath(still_wind(30.0_dp), 'A', edge, status, message)
+    call ok('distance replacement: A with a positive edge')
+    call check(trim(edge%replacement) == 'distance', 'result records the distance replacement')
+    call near(edge%wall_potential_v, 1.595709550423557_dp, 1e-10_dp, 'distance: decoupled wall')
+    call near(edge%minimum_potential_v, -0.789557874795763_dp, 1e-10_dp, 'distance: decoupled valley')
+    call near(edge%band_potential_v, 0.16524374095760486_dp, 1e-10_dp, 'distance: decoupled edge')
+    call check(all(edge%outer_potential_v(2:) <= edge%outer_potential_v(:size(edge%outer_potential_v) - 1)), &
+        'distance: the outer potential falls from the edge')
+    call lengths%solve_presheath(still_wind(45.0_dp, 3.0_dp), 'B_nw', edge, status, message)
+    call ok('distance replacement: B_nw')
+    call near(edge%wall_potential_v, 6.9429242403632205_dp, 1e-8_dp, 'distance: B_nw wall')
+    call near(edge%band_potential_v, 2.4769086190124825_dp, 1e-8_dp, 'distance: B_nw edge')
+    lengths%presheath_replacement = 'length'
+    call lengths%solve_presheath(still_wind(45.0_dp, 3.0_dp), 'B_nw', edge, status, message)
+    call check(status == SHEATH_INVALID_ARGUMENT, 'an unknown replacement law is rejected')
+  end subroutine distance_replacement
+
+  type(fixed_reservoir_input) function still_wind(elevation_deg, temperature_ev) result(r)
     real(dp), intent(in) :: elevation_deg
-    real(dp) :: normal
+    real(dp), intent(in), optional :: temperature_ev
+    real(dp) :: normal, temperature
     normal = sin(elevation_deg*pi/180.0_dp)
-    r%electrons = [maxwellian_electrons(8.7e6_dp, 12.0_dp)]
+    temperature = 12.0_dp
+    if (present(temperature_ev)) temperature = temperature_ev
+    r%electrons = [maxwellian_electrons(8.7e6_dp, temperature)]
     r%ion_density_m3 = 8.7e6_dp
     r%ion_entry_speed_mps = 468e3_dp*normal
     r%emission = maxwellian_emission(64e6_dp*normal, 2.2_dp)
@@ -354,6 +441,29 @@ contains
     real(dp), intent(in) :: flux
     source = maxwellian_emission(2.0_dp*sqrt(pi)*flux/sqrt(2.0_dp*qe*2.2_dp/me), 2.2_dp)
   end function maxwellian_flux
+
+  !> The table spans the emission that turns in the outer region, from -band to -min(valley, outer potentials, 0);
+  !! its bins carry the number flux of the differential table between their energies.
+  subroutine replaced_table(label)
+    character(len=*), intent(in) :: label
+    real(dp) :: trapezoid
+    integer :: n
+    n = size(outer%replaced_return_energy_ev)
+    call check(n > 2 .and. size(outer%replaced_return_flux_m2_s_ev) == n .and. &
+        size(outer%replaced_return_bin_flux_m2_s) == n - 1, label//' replaced-return table')
+    if (n <= 2) return
+    call near(outer%replaced_return_energy_ev(1), -outer%band_potential_v, 1e-12_dp, label//' table starts at the band')
+    call near(outer%replaced_return_energy_ev(n), -min(outer%minimum_potential_v, minval(outer%outer_potential_v), &
+        0.0_dp), 1e-12_dp, label//' table ends at the lowest outer potential')
+    call check(all(outer%replaced_return_energy_ev(2:) > outer%replaced_return_energy_ev(:n - 1)) .and. &
+        all(outer%replaced_return_flux_m2_s_ev > 0.0_dp) .and. all(outer%replaced_return_bin_flux_m2_s > 0.0_dp), &
+        label//' table ascends with positive fluxes')
+    ! The bins integrate the return law exactly; the trapezoid over the table points errs by about 1e-4 next to the
+    ! square-root kinks where an orbit starts to turn at a node.
+    trapezoid = sum(0.5_dp*(outer%replaced_return_flux_m2_s_ev(2:) + outer%replaced_return_flux_m2_s_ev(:n - 1)) &
+        *(outer%replaced_return_energy_ev(2:) - outer%replaced_return_energy_ev(:n - 1)))
+    call near(sum(outer%replaced_return_bin_flux_m2_s), trapezoid, 1e-3_dp, label//' bins hold the table flux')
+  end subroutine replaced_table
 
   type(fixed_reservoir_input) function wind(temperature, source) result(r)
     real(dp), intent(in) :: temperature

@@ -1,6 +1,6 @@
 # 図と計算例
 
-このページでは、ドキュメント全体で使う模式図の一覧、Zhao モデルの代表プロファイルと解の Type マップの読み方・再生成手順、放出電流と電子温度で型を比べる対話図、および Fortran / Python の全実行例をまとめます。
+このページでは、ドキュメント全体で使う模式図の一覧、Zhao モデルの代表プロファイルと解の Type マップ、固定入射モデル（外側領域付き）の枝ごとの電位と型マップ、放出電流と電子温度で型を比べる対話図の読み方・再生成手順、および Fortran / Python の全実行例をまとめます。
 
 ---
 
@@ -13,7 +13,8 @@
 | --- | --- |
 | [境界と粒子集団](figures/sheath_overview.png) | Type A の入射・反射・放出・脱出の軌道構成 → [物理モデル：Zhao モデル](model.md#zhao-モデル) |
 | [固定入射モデルの電位](figures/fixed_reservoir_schematic.png) | 有限箱、外側領域付きの A と `B_out` で電位の谷が現れる位置の比較 → [有限箱と外側領域](model.md#有限箱と外側領域) |
-| [外側領域での電子の置き換え](figures/presheath_replacement.png) | 固定入射モデル `A` の外側領域で、道のり $`\tau`$ ごとの法線速度分布と置換先の分布 → [有限箱と外側領域](model.md#有限箱と外側領域) |
+| [外側領域付きモデルの枝ごとの電位](figures/presheath_branches.png) | `solve_presheath` の 7 つの零電流解（`A` の 3 形、`B_out` の 2 種の端、`B_nw`、`C`）と、同じ条件を距離に比例する置換で解いた解 → [枝](model.md#presheath-branches)、条件は [第 3 節](#presheath-maps) |
+| [外側領域での電子の置き換え](figures/presheath_replacement.png)（[距離に比例する置換](figures/presheath_replacement_distance.png)） | 固定入射モデル `A` の外側領域で、距離 $`\tau`$ ごとの法線速度分布と置換先の分布。滞在時間に比例する置換と距離に比例する置換の 2 枚 → [外側領域付きモデル](model.md#presheath-replacement) |
 | [計算領域と外部シースの結合](figures/matching_plane_coupling.png) | matching plane を境にした領域分担と観測窓ごとの弱連成ループ → [シミュレータとの結合](coupling.md#構成) |
 | [接合面の候補選択](figures/matching_selection_schematic.png) | 電場・電流残差による目標決定と、緩和・上限付きでの同 Type 候補選択 → [電場と電流を合わせる候補選択](coupling.md#combined-matching) |
 | [二つのモデルの未知数](figures/interpretation_model_families.png) | Type A の電位で、背景電子の規格化と準中性域の電位のどちらを解くかを比較 → [仮定と解釈 第 3 節](interpretation.md#式と未知数) |
@@ -33,7 +34,7 @@ python examples/plot_schematics.py
 python examples/plot_interpretation.py
 ```
 
-外側領域での電子の置き換えの図は模式図ではなく、`solve_presheath` で解いた `A` 解（太陽高度 60°、$`n = 8.7`$ cm⁻³、$`T_e = 12`$ eV、電子ドリフト 1000 km/s、温かいイオン $`T_i = 12`$ eV・圧力係数 3、光電子 $`n_{\mathrm{pe,ref}}\sin\alpha = 64 \sin 60^\circ`$ cm⁻³・2.2 eV）から描いています。次を実行すると解き直して図と外側領域の電位データ（[presheath_replacement.json](figures/data/presheath_replacement.json)）を書き出します。`--reuse` を付けると保存済みの JSON から図だけを描き直します。図の文字には日本語フォント（BIZ UDPGothic、Noto Sans JP、Yu Gothic などのいずれか）が必要です。
+外側領域での電子の置き換えの図と枝ごとの電位の図（[第 3 節](#presheath-maps)）は模式図ではなく、計算した解から描いています。置き換えの図は `solve_presheath` で解いた `A` 解（太陽高度 60°、$`n = 8.7`$ cm⁻³、$`T_e = 12`$ eV、電子ドリフト 1000 km/s、温かいイオン $`T_i = 12`$ eV・圧力係数 3、光電子 $`n_{\mathrm{pe,ref}}\sin\alpha = 64 \sin 60^\circ`$ cm⁻³・2.2 eV）を、滞在時間に比例する置換（`presheath_replacement.png`）と距離に比例する置換（`presheath_replacement_distance.png`）の両方で解いて描いています。谷が 0 V 以下なので、シースは両則で同じです。次を実行すると解き直して 2 枚の図と外側領域の電位データ（[presheath_replacement.json](figures/data/presheath_replacement.json)。`outer` の下に置換則ごとの `tau` と `potential_v`）を書き出します。`--reuse` を付けると保存済みの JSON から図だけを描き直します。図の文字には日本語フォント（BIZ UDPGothic、Noto Sans JP、Yu Gothic などのいずれか）が必要です。
 
 ```bash
 python examples/plot_replacement.py
@@ -152,9 +153,76 @@ python examples/plot_readme_figures.py
 
 ---
 
+<a id="presheath-maps"></a>
+
+## 3. 外側領域付きモデルの枝と型マップ
+
+### 枝ごとの電位
+
+[![外側領域付きモデルの 7 つの零電流解。左はシース、右は外側領域の電位。](figures/presheath_branches.png)](figures/presheath_branches.png)
+
+| 例 | 条件 | 壁電位 | 準中性域の端 | 谷 | 距離に比例する置換（破線） |
+| --- | --- | ---: | ---: | ---: | --- |
+| `A`（谷も端も負） | 月面の既定・電子ドリフトあり・太陽高度 60° | +1.130 V | −1.912 V | −2.762 V | 壁・端・谷は同じ。外側は単調に 0 V へ |
+| `A`（谷は負、端は正） | 月面の既定・ドリフトなし・30° | +1.596 V | +0.165 V | −0.790 V | 壁・端・谷は同じ。外側は単調に 0 V へ |
+| `A`（谷も正） | 月面の既定・ドリフトなし・60° | +5.624 V | +2.275 V | +1.566 V | `A` は見つからず `B_nw`（壁 +5.113 V、端 +0.706 V） |
+| fold 端の `B_out` | 一様な流れ・$`T_e`$ = 4 eV・36 µA/m² | +9.204 V | −0.143 V | −0.149 V | 壁は 0.1 µV 以内、端・谷は 0.1 mV 以内で同じ。外側は谷から単調に 0 V へ |
+| 正則な端の `B_out` | 一様な流れ・$`T_e`$ = 2.75 eV・36 µA/m² | +9.857 V | +0.306 V | −0.014 V | `B_nw`（壁 +9.861 V、端 +0.330 V） |
+| `B_nw` | 月面の既定・ドリフトなし・45°・$`T_e`$ = 3 eV | +6.768 V | +2.195 V | — | 壁 +6.943 V、端 +2.477 V |
+| `C` | 一様な流れ・$`T_e`$ = 4 eV・0.3 µA/m² | −0.949 V | −0.338 V | 壁 | 壁・端は同じ。外側は単調に 0 V へ |
+
+- **月面の既定**：`ZhaoParams` の既定値（イオン密度 8.7 cm⁻³、$`T_e`$ = 12 eV、冷たいイオン 468 km/s × $`\sin\alpha`$、光電子 64 cm⁻³ × $`\sin\alpha`$・2.2 eV）。ドリフトありは電子ドリフト = イオンの法線速度。
+- **一様な流れ**：密度 20 cm⁻³、電子ドリフトとイオン速度 400 km/s、イオン温度 10 eV、2.2 eV の半 Maxwell 放出（[仮定と解釈](interpretation.md#確認条件) の境目確認用の条件）。
+- **実線と破線**：実線は既定の滞在時間に比例する置換、破線は同じ入力を距離に比例する置換で解いた解です（[置換則](model.md#置換則)）。同じ枝が見つからない場合は、`branch` を省略して決まった順に試した最初の枝を描いています。
+
+次を実行すると 7 例を 2 つの置換則で解き直し（7 並列で約 4 分。距離に比例する置換で谷が正の `A` を試して棄却する分が長い）、図と電位データ（[presheath_branches.json](figures/data/presheath_branches.json)。`distance` の下に距離に比例する置換の解）を書き出します。`--reuse` を付けると保存済みの JSON から図だけを描き直します。図の文字には日本語フォントが必要です。
+
+```bash
+python examples/plot_presheath_branches.py --workers 7
+```
+
+### 型マップ
+
+[![外側領域付きモデル（滞在時間に比例する置換）の型マップ。左列は電子ドリフトなし、右列はドリフトあり。上から太陽高度と放出の強さ、太陽高度と電子温度、放出の強さと電子温度の格子。](figures/presheath_type_maps.png)](figures/presheath_type_maps.png)
+
+既定の滞在時間に比例する置換で解いた型マップです。月面の既定の入力を基準に、太陽高度 $`\alpha`$（10〜90°、17 点）、放出の強さ $`r = n_{\mathrm{pe,ref}}/n_i`$（0.5〜16、16 点）、電子温度 $`T_e`$（2〜32 eV、17 点）の 2 つずつを動かした 6 枚の地図です。各格子点で `classify_branch` と `C`・`A`・`B_out`・`B_nw` を、枝ごとに初期値なしで独立に解いています（合計 1666 点 × 5）。
+
+- **色**：見つかった解の枝です。`A` は谷が 0 V 以下か正か、`B_out` は端が fold か正則かで色を分けています。複数の枝が解けた点は共存の色、どの枝も解けなかった点は灰色で、全枝が物理条件で棄却された点（濃い灰色）と収束しない枝が残った点（薄い灰色）を分けています。破線は分岐判定の $`R = 1`$ です。
+- **ドリフトあり（右列）**：ほぼ全域が `C`・`A`・`B_out` のどれか 1 つで埋まり、`A` と fold 端の `B_out` の境は $`R = 1`$ の線と格子の精度で一致します。低温側は正則な端の `B_out` です。
+- **ドリフトなし（左列）**：太陽高度が高い側の `A` は谷が正です。$`T_e \lesssim 5`$ eV では `B_nw` になり、放出が弱い側にはどの枝も見つからない広い範囲があります（[仮定と解釈 10.1 節](interpretation.md#未解決)）。
+- 有限個の格子点を独立に解いた結果で、灰色の点で解が存在しないことは示していません。
+
+同じ格子を距離に比例する置換で解くと、次のようになります（[置換則](model.md#置換則)）。
+
+[![外側領域付きモデル（距離に比例する置換）の型マップ。並びは滞在時間に比例する置換の型マップと同じ。](figures/presheath_type_maps_distance.png)](figures/presheath_type_maps_distance.png)
+
+- **ドリフトあり（右列）**：`C`・`A`・fold 端の `B_out` の範囲はほぼ同じで、正則な端の `B_out` の範囲（低温側）が `B_nw` になります。
+- **ドリフトなし（左列）**：谷が正の `A` の範囲の大部分が `B_nw` になります。谷が正の `A` が見つかるのは $`T_e`$ = 3.4〜9.5 eV の 36 点だけで、どれも `B_nw` と共存します。滞在時間比例で収束しない枝が残った境目の点のうち 52 点は `B_nw` で埋まり、逆に谷が正の `A` だった 40 点は収束しない枝が残ります。谷が 0 V 以下で端が正の `A` のうち 10 点（外側の山が大きい点）は、外側の中性根が途中で消えて解がありません。
+- 両方の地図で、どの枝も見つからない点は 246 点（滞在時間比例）と 235 点（距離比例）です。
+
+| ファイル | 内容 |
+| --- | --- |
+| [presheath_type_maps.csv](figures/data/presheath_type_maps.csv)、[presheath_type_maps_distance.csv](figures/data/presheath_type_maps_distance.csv) | 滞在時間比例と距離比例の型マップのデータ。格子点ごとの地図の名前（`family`）・座標（`x`, `y`）、分岐判定の `outcome` と `ratio`、枝ごとの状態（`C`, `A`, `B_out`, `B_nw`：0 が解あり、2 が物理条件で棄却、3 が収束しない）、`A` の谷の電位 `a_minimum_v`、`B_out` が fold 端か（`b_out_fold`） |
+
+再計算には Fortran の実行例 [presheath_point](../example/presheath_point.f90) を使います。[examples/presheath_type_maps.py](../examples/presheath_type_maps.py) が release ビルドで作り、格子点と枝ごとに並列に走らせて CSV と図を書き出します。計算ノードの 56 並列で約 33 分（滞在時間比例）と約 23 分（距離比例）かかりました（1 回の求解の上限は `--timeout` 秒、既定 400）。`--replacement distance` で距離比例の型マップ（`presheath_type_maps_distance.*`）を書き出します。`--reuse` を付けると保存済みの CSV から図だけを描き直します。
+
+```bash
+python examples/presheath_type_maps.py --workers 8
+python examples/presheath_type_maps.py --workers 8 --replacement distance
+```
+
+1 点だけ解くときは、次のように実行例を直接呼びます（引数はイオン密度 [m⁻³]、$`T_e`$ [eV]、電子ドリフト [m/s]、イオン速度 [m/s]、$`T_i`$ [eV]、放出の密度 [m⁻³]、放出の温度 [eV]、枝または `R`、省略可能な置換則 `time`（既定）または `distance`）。
+
+```bash
+fpm run --example presheath_point --profile release -- 8.7e6 12 405300 405300 0 55.4e6 2.2 auto
+fpm run --example presheath_point --profile release -- 8.7e6 12 405300 405300 0 55.4e6 2.2 auto distance
+```
+
+---
+
 <a id="type-explorer"></a>
 
-## 3. 放出電流と電子温度で型を見る
+## 4. 放出電流と電子温度で型を見る
 
 放出電流 $`J`$ と背景電子の温度 $`T_e`$ を変えると、解の型と表面から遠方までの電位がどう変わるかを、固定入射モデル（外側領域付き）と Zhao モデルで比べます。サイト版では地図のクリックかスライダーで点を選べます。
 
@@ -166,7 +234,7 @@ python examples/plot_readme_figures.py
 | イオン | 陽子、法線入射 400 km/s、等温の圧力 $`T_i = 10`$ eV（圧力係数 1） |
 | 背景電子 | 単一の Maxwell 分布、$`T_e = 1`$〜100 eV の 34 点。壁向きのドリフトは固定入射モデルで 400 km/s、Zhao モデルで 0（正のドリフトでは A・C が成り立たないため。[物理モデル](model.md#ドリフトのある-ac-と上流の帯)） |
 | 放出電子 | 半 Maxwell 源、2.2 eV、$`J = 0.1`$〜100 µA/m² |
-| 高さの換算（固定入射モデル） | 外側領域の光学距離 $`\tau`$ に交換長として月半径 1737.4 km を掛ける |
+| 高さの換算（固定入射モデル） | 既定の滞在時間に比例する置換で解き、外側領域の距離 $`\tau`$ に置換長 $`\ell = v_{\mathrm{ref}} t_{\mathrm{conv}}`$ を掛ける。入れ替わる時間 $`t_{\mathrm{conv}}`$ は月半径 ÷ 400 km/s ≈ 4.3 s、$`v_{\mathrm{ref}} = \sqrt{2eT_e/m_e}`$ なので、$`\ell`$ は $`T_e`$ とともに伸びる（12 eV で約 8900 km） |
 
 半 Maxwell 源では、どの密度も放出電流 $`J`$ と壁電位 $`W`$ の組み合わせ $`J e^{-W/T_{\mathrm{em}}}`$ だけで決まります。そのため A・B の解は $`J = 100`$ µA/m² で一度解けば、小さい電流の解は同じ電位曲線を、壁を $`T_{\mathrm{em}} \ln(100\,\mu\mathrm{A\,m^{-2}}/J)`$ だけ下げた位置で切ったものになります。壁が谷底（B では準中性域の端）まで下がると、その型は終わります。C の解は電流ごとに解いており、対話図は最も近い計算点の解を表示します。
 
@@ -174,10 +242,10 @@ python examples/plot_readme_figures.py
 
 <div class="sm-widget" data-widget="type-explorer" data-model="fixed"></div>
 
-- A と B の境は放出電流によらず、電子温度だけで決まります。計算点では 4.75 eV 以上が A、3.5〜4.5 eV が `B_out`、1.5〜3.25 eV が `B_nw` で、A と `B_out` の境は谷底の位相空間密度比 $`R = 1`$ となる 4.64 eV です。$`R`$ が放出電流によらないこと（[物理モデル 3.1 節](model.md#fixed-reservoir)）と同じ理由です。
+- A と B の境は放出電流によらず、電子温度だけで決まります。計算点では 4.75 eV 以上が A、3.5〜4.5 eV が fold 端の `B_out`、1.5〜3.25 eV が正則な端の `B_out`（外側に 0 V の数〜数十 mV 下の浅い谷）で、A と `B_out` の境は谷底の位相空間密度比 $`R = 1`$ となる 4.64 eV です。$`R`$ が放出電流によらないこと（[物理モデル 3.1 節](model.md#fixed-reservoir)）と同じ理由です。
 - A・B の中では、放出電流は月面の電位を動かすだけで、準中性域と谷は変わりません（灰色の線）。4.5 µA/m² では 14 eV 以上で月面が負になります。
-- 電流を下げて壁が谷底（B では準中性域の端）まで下がると C に替わります。その電流は 1.5 eV の 0.44 µA/m² から 100 eV の 2.7 µA/m² へ上がります。
-- 1.5〜3.25 eV では、C の解が見つかる電流と `B_nw` の縁の間に、どちらの解も見つからない帯が残ります。1 eV ではどの型も見つかりませんでした。
+- 電流を下げて壁が谷底（B では準中性域の端）まで下がると C に替わります。その電流は 1.5 eV の 0.43 µA/m² から 100 eV の 2.7 µA/m² へ上がります。
+- 2.5〜3.25 eV では、C の解が見つかる電流と `B_out` の縁の間に、どちらの解も見つからない帯が残ります。この間の電流では、C の外側の電位が途中で下がって棄却されるか（ドリフトのある遠方分布では、負のまま下がる解と 0 V を越えた後に 0 V より下がる解を扱わないため。[受理の条件](model.md#presheath-branches)）、負の電位の準中性域の端がなくなります。1.5〜2 eV では C が見つからず、1 eV ではどの型も見つかりませんでした。
 
 ### Zhao モデル
 
@@ -193,13 +261,13 @@ python examples/plot_readme_figures.py
 python examples/branch_explorer_data.py --workers 8
 ```
 
-[examples/branch_explorer_data.py](../examples/branch_explorer_data.py) が両モデルを解き、[explorer_fixed.json](figures/data/explorer_fixed.json) と [explorer_zhao.json](figures/data/explorer_zhao.json) を書き出します（手元の PC で固定入射モデルが 7 並列で約 20 分、Zhao モデルが 5 並列で約 50 分）。`--model fixed` か `--model zhao` で片方だけ、`--temps 4,10` で一部の温度だけを解けます。
+[examples/branch_explorer_data.py](../examples/branch_explorer_data.py) が両モデルを解き、[explorer_fixed.json](figures/data/explorer_fixed.json) と [explorer_zhao.json](figures/data/explorer_zhao.json) を書き出します（固定入射モデルは計算ノードの 56 並列で約 6 分、Zhao モデルは手元の PC の 5 並列で約 50 分）。`--model fixed` か `--model zhao` で片方だけ、`--temps 4,10` で一部の温度だけを解けます。
 
 ---
 
 <a id="実行例の一覧"></a>
 
-## 4. 実行例の一覧
+## 5. 実行例の一覧
 
 すべてリポジトリ直下から実行できます。
 
@@ -218,6 +286,7 @@ python examples/branch_explorer_data.py --workers 8
 | [fixed_matching_plane](../example/fixed_matching_plane.f90) | 固定入射モデルを外部解にした `matching_plane` と同じ流れ。引数 `finite_column` または `presheath`（既定） | [固定入射モデルを外部解にする](coupling.md#fixed-reservoir-coupling) |
 | [fixed_combined_matching](../example/fixed_combined_matching.f90) | 固定入射モデルで面電位の格子上の候補を集め、電場と電流で選ぶ。引数 `finite_column`（既定）または `presheath` | [方式 B（壁電位を指定した候補）](coupling.md#fixed-combined) |
 | [readme_data](../example/readme_data.f90) | 代表プロファイルと Type マップの CSV データを生成 | [図を再生成する](#図を再生成する) |
+| [presheath_point](../example/presheath_point.f90) | 固定入射モデル（外側領域付き）の 1 点を、分岐判定か指定した枝（`auto` も可）で解いて 1 行で出力 | [型マップ](#presheath-maps) |
 
 ### Python（`python examples/<名前>.py`）
 
@@ -229,5 +298,7 @@ python examples/branch_explorer_data.py --workers 8
 | [plot_readme_figures.py](../examples/plot_readme_figures.py) | 保存済み CSV からプロファイル図と Type マップを描画 | [図を再生成する](#図を再生成する) |
 | [plot_schematics.py](../examples/plot_schematics.py) | 固定入射モデルと候補選択の模式図（PNG）を生成 | [模式図の一覧](#模式図) |
 | [plot_interpretation.py](../examples/plot_interpretation.py) | 「仮定と解釈」の模式図（PNG）を生成 | [模式図の一覧](#模式図) |
-| [plot_replacement.py](../examples/plot_replacement.py) | `solve_presheath` の `A` を解き、外側領域での電子の置き換えの図（PNG）と電位データ（JSON）を生成 | [模式図の一覧](#模式図) |
+| [plot_replacement.py](../examples/plot_replacement.py) | `solve_presheath` の `A` を 2 つの置換則で解き、外側領域での電子の置き換えの図（PNG 2 枚）と電位データ（JSON）を生成 | [模式図の一覧](#模式図) |
 | [branch_explorer_data.py](../examples/branch_explorer_data.py) | 固定入射モデルと Zhao モデルを放出電流と電子温度の格子で解き、型の対話図のデータ（JSON）を生成 | [放出電流と電子温度で型を見る](#type-explorer) |
+| [plot_presheath_branches.py](../examples/plot_presheath_branches.py) | `solve_presheath` の 7 つの零電流解を 2 つの置換則で解き、枝ごとの電位の図（PNG）とデータ（JSON）を生成 | [枝ごとの電位](#presheath-maps) |
+| [presheath_type_maps.py](../examples/presheath_type_maps.py) | Fortran の `presheath_point` を格子点ごとに走らせ、外側領域付きモデルの型マップ（PNG）とデータ（CSV）を置換則ごとに生成 | [型マップ](#presheath-maps) |

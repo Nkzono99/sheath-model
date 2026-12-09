@@ -330,7 +330,7 @@ end program combined_matching_example
 [固定入射モデル](model.md#fixed-reservoir) は、遠方の電子分布と密度を固定したまま外部シースを解きます。Zhao モデルのように $`N_e`$ を調整しないため、上流の電子分布を観測値などで決めたい場合に使います。閉じ方は `fixed_reservoir_solver%closure` で選びます。
 
 - `'finite_column'`：面から高さ `height_m` に 0 V の上端を置く有限箱（枝 `A` / `B` / `C`）
-- `'presheath'`：無衝突シースの外に電子置換のある準中性の外側領域（枝 `A` / `B_out` / `B_nw` / `C`）
+- `'presheath'`：無衝突シースの外に電子置換のある準中性の外側領域（枝 `A` / `B_out` / `B_nw` / `C`）。置換則（滞在時間か距離に比例）は `presheath_replacement` で選びます（[置換則](model.md#置換則)）
 
 基本ワークフロー（[第 2 節](#結合の流れ)）と放出源の作り方（[第 4 節](#流出スペクトルから放出源を作る)）は同じです。初期化から更新・checkpoint 往復までのサンプルが [example/fixed_matching_plane.f90](../example/fixed_matching_plane.f90) にあります（引数で閉じ方を選びます。既定は `presheath`）。
 
@@ -357,11 +357,11 @@ fpm run --example fixed_matching_plane -- finite_column
 | 成分 | 単位・意味 |
 | --- | --- |
 | `closure`, `branch` | 閉じ方（`'finite_column'` / `'presheath'`）と枝（5 文字） |
-| `electron_path_minimum_v` | 面と遠方の間で電子が越える最低電位 [V]（`A` と `B_out` は谷、他は `0`） |
+| `electron_path_minimum_v` | 面と遠方の間で電子が越える最低電位 [V]。外側領域付きでは 0 V、外側領域の最低電位、`A`・`B_out` の谷のうち最も低いもの（谷が正の `A` では 0 V）。有限箱では `A` の谷、他は 0 V |
 | `electrons(:)`, `electron_mass_kg` | 遠方の電子成分と電子質量（Zhao モデルの $`N_e`$・温度・ドリフトの代わり） |
-| `electron_reflection_potential_v` | 面を出た電子のうち、そのまま戻る電子の最も低い折り返し電位 [V]（`B_out`・`B_nw` は準中性接合点の帯、他は経路の最低電位） |
+| `electron_reflection_potential_v` | 面を出た電子のうち、そのまま戻る電子の最も低い折り返し電位 [V]（外側領域付きの `A` は谷、`B_out`・`B_nw` は準中性域の端、他は経路の最低電位） |
 | `emitted_reflected_flux_m2_s` | 戻る放出電子 `emitted_return_flux_m2_s` のうち、変化せずに戻る分 [m⁻² s⁻¹] |
-| `replaced_return_energy_edges_ev(:)`, `replaced_return_flux_m2_s(:)` | 外側領域で置換されて面へ戻る電子の遠方エネルギー $`E`$ の bin 境界 [eV] と bin ごとの数流束 [m⁻² s⁻¹]。面での法線エネルギーは $`K = E + \phi_{\mathrm{loc}}`$。置換がなければ空 |
+| `replaced_return_energy_edges_ev(:)`, `replaced_return_flux_m2_s(:)` | 外側領域で置換されて面へ戻る電子の遠方エネルギー $`E`$ の bin 境界 [eV] と bin ごとの数流束 [m⁻² s⁻¹]。境界は解の `replaced_return_energy_ev`、流束は `replaced_return_bin_flux_m2_s` そのもの。面での法線エネルギーは $`K = E + \phi_{\mathrm{loc}}`$。置換がなければ空 |
 
 上流の帯の成分（`upstream_negative_band_v` など）はありません。`plane_electron_inward_flux_m2_s(conditions, phi_loc_v, electron_mass_kg)` は電子成分ごとの到達流束の和で、`electron_mass_kg` が 0 以下なら条件に保存した質量を使います。注入では各成分の壁向き半分を $`K_\infty \ge K_{\mathrm{acc},e}`$ に制限して標本化します。
 
@@ -377,7 +377,7 @@ fpm run --example fixed_matching_plane -- finite_column
 | $`K_{\mathrm{refl}} < K < K_{\mathrm{esc}}`$ | 外側領域で折り返して置換される。計算領域から除き（外部モデルが吸収）、代わりに `replaced_return_*` の表のスペクトルで注入する |
 | $`K \ge K_{\mathrm{esc}}`$ | 遠方へ脱出する。計算領域から除く |
 
-置換が起きるのは外側領域付きの `B_out` と `B_nw` だけです。他の枝では $`K_{\mathrm{refl}} = K_{\mathrm{esc}}`$ となり、[第 3 節](#粒子の注入反射除去) の 2 区分と同じです。流出の集計（[第 4 節](#流出スペクトルから放出源を作る)）では、除く電子も含めてすべての外向き通過を反射処理の前に数えます。
+置換が起きるのは外側領域付きの谷が正の `A`、`B_out`、`B_nw` だけです。他の枝では $`K_{\mathrm{refl}} = K_{\mathrm{esc}}`$ となり、[第 3 節](#粒子の注入反射除去) の 2 区分と同じです。流出の集計（[第 4 節](#流出スペクトルから放出源を作る)）では、除く電子も含めてすべての外向き通過を反射処理の前に数えます。
 
 ```fortran
 k_refl = plane_electron_reflection_threshold_ev(plane, phi_loc_v)
@@ -394,10 +394,10 @@ end if
 型束縛手続きと失敗時の扱いは [第 5 節](#外部解を更新する) と同じです（`initialize(reservoir, solver, ...)`、`read_state(unit, reservoir, solver, ...)`）。
 
 - **`branch`**：`'auto'`（既定）または閉じ方の枝の 1 つ。明示した枝だけを試します。
-- **初回の試行順（`auto`）**：`initial_order` に枝名を空白区切りで渡せます（例：`'B_out B_nw A C'`）。省略時は、有限箱では `solve_finite_column` の既定の探索（0 V で全放出が脱出するなら `C`、そうでなければ `B` の単調解を試し、箱の高さに届かなければ谷のある `A`）、外側領域では 0 V でも全放出が脱出するなら `C` から（次に [分岐判定](model.md#fixed-reservoir) が `A` なら `A`、それ以外は `B_nw`・`B_out`・`A`）、それ以外は分岐判定の結果に応じて `A` または `B_out` から試します。
-- **更新**：現在の枝を先頭に、それと連続につながる枝を次に試し、残りを続けます。負の面では `A`（谷が面の上）と `C`（面が最低点）は $`E(H^+) = 0`$ でつながる 1 つの零電流の族なので、負の面の `A` は `C` を、`C` は `A`（外側領域では次に `B_nw`）を 2 番目に試します。`B_out` は前回の谷を、`B_nw` は前回の面電位を初期値に使います。
+- **初回の試行順（`auto`）**：`initial_order` に枝名を空白区切りで渡せます（例：`'B_out B_nw A C'`）。省略時は、有限箱では `solve_finite_column` の既定の探索（0 V で全放出が脱出するなら `C`、そうでなければ `B` の単調解を試し、箱の高さに届かなければ谷のある `A`）、外側領域では `solve_presheath` の `'auto'` と同じ順（[試す順](model.md#presheath-branches)）です。
+- **更新**：現在の枝を先頭に、それと連続につながる枝を次に試し、残りを続けます。負の面では `A`（谷が面の上）と `C`（面が最低点）は $`E(H^+) = 0`$ でつながる 1 つの零電流の族なので、負の面の `A` は `C` を、`C` は `A`（外側領域では次に `B_nw`）を 2 番目に試します。fold 端の `B_out` は前回の解の `seed` から解き始め、それで収束しなければ初期値なしで解き直します。
 - **零電流の反復と面の電場**：方式 A は面の電場を使いません。観測窓の放出源が数 % 変わるだけで面の解は `A` と `C` の間を移ります（例では 4 % で面電位が約 0.19 V 動く）。計算領域が緩和する前の窓で更新すると、面の電場が内側と食い違ったまま（例：`C` で $`E(H^+) \approx -0.14`$ V/m に対し $`E(H^-) \approx +0.09`$ V/m）でも、その状態の放出が同じ根を返して反復が留まることがあります。最初の更新は内側の電場が落ち着いてから行うか、電場も合わせる [方式 B](#fixed-combined) を使ってください。
-- **checkpoint**：`read_state` は保存した放出源で保存した枝だけを解き直します（`B_out` は保存した谷から）。`closure` は渡した `solver` と一致する必要があります。
+- **checkpoint**：`read_state` は保存した放出源で保存した枝だけを解き直します（fold 端の `B_out` は保存した `seed` から）。`closure` と、外側領域では `presheath_replacement` が、渡した `solver` と一致する必要があります。状態ファイルの版は 3 で、ほかの版のファイルは読みません。
 
 <a id="fixed-init-from-wall"></a>
 
@@ -429,9 +429,9 @@ call outer%initialize_from_wall(reservoir, solver, plane_height_m, status, messa
 | 面より低い点を通る（`A` で谷が面より下、`C`） | `C` | 最低点を越えた表面の放出電子と、面を下向きに通過して面より下で折り返した遠方の電子。bin 化した源として作る |
 
 - 成功すると枝の方針は `auto` になり、保持する放出源・根・条件は面の問題のものです。以後の `update`・`write_state`・`read_state` は `initialize` の後と同じに使えます（checkpoint の形式も同じ）。
-- `B_out`・`B_nw` の外側領域と置換されて戻る電子の表（`replaced_return_*`）は、表面の解と同じものになります。置換された電子は面を下向きに通って表面へ吸収され、面を再び上向きには横切りません。
+- 外側領域と置換されて戻る電子の表（`replaced_return_*`。谷が正の `A`、`B_out`、`B_nw`）は、表面の解と同じものになります。置換された電子は面を下向きに通って表面へ吸収され、面を再び上向きには横切りません。
 - 失敗した場合（表面の解・面の解が得られない、面がシースの外、根が一致しない）は初期化されません（`conditions()%valid` が偽）。
-- 計算時間の目安（release・1 コア、遠方 10 eV・面 8.5 m の例）：有限箱（`column_points = 2049`）で約 0.9 s、外側領域は既定設定で `A`・`B_out` 約 11 s、`B_nw` 約 25 s です（`presheath_order = 24`・`far_tau = 10` ならいずれも 3 s 前後）。外側領域の更新は既定設定で 6〜7 s ですが、どの枝も解を持たない窓では `B_out` の collocation だけで約 270 s かかります。
+- 計算時間の目安（release・1 コア）：有限箱（`column_points = 2049`、遠方 10 eV・面 8.5 m の例）で約 0.9 s です。外側領域は表面と面の零電流解を 1 回ずつ解くので、その 2 回分かかります（枝ごとの時間は [ソルバーの目安](fortran-api.md#fixed-reservoir-solver)）。どの枝も解を持たない窓では、全枝の失敗を待つ分だけ長くなります。
 
 <a id="fixed-combined"></a>
 
@@ -451,10 +451,10 @@ call select_combined_matching_conditions(candidates, previous, inner_field_v_m, 
 | `finite_column` | 面電位が正なら `B`、負なら `C` と、谷の深さの走査で見つかった `A` の全根 |
 | `presheath` | 負なら `C` と `A`、0 V 以上なら `A`・`B_out`（`A` が見つからないときだけ）・`B_nw` |
 
-- `reservoir` は最新の放出源を `emission` に持つ入力、`solver%closure` が閉じ方を決めます。`seed`（`outer_well_seed`）は外側領域の `B_out` を近い谷から継続するときに渡します（有限箱では指定不可）。
+- `reservoir` は最新の放出源を `emission` に持つ入力、`solver%closure` が閉じ方を決めます。`seed`（`outer_well_seed`）は外側領域の fold 端の `B_out` を近い谷から継続するときに渡します（有限箱では指定不可）。
 - 候補がなければ長さ 0 の配列と、`SHEATH_NO_PHYSICAL_SOLUTION` または `SHEATH_NUMERICAL_FAILURE` を返します。有限の走査のため、格子より狭い有効な深さの窓や近接した 2 根は見落とすことがあります（[ソルバーの注意](fortran-api.md#fixed-reservoir-solver)）。
 - `select_combined_matching_conditions` は `previous` と `closure` が異なる候補を使いません。
-- 1 電位あたりの計算時間（release・1 コア）は、有限箱（`column_points = 1025`）で 0.3〜0.5 s、外側領域（`presheath_order = 48`）で約 1.2 s です。
+- 1 電位あたりの計算時間（release・1 コア）は、有限箱（`column_points = 1025`）で 0.3〜0.5 s、外側領域で枝により 1 s 未満〜約 40 s です（大半は解けない枝の失敗を待つ時間です。[ソルバーの目安](fortran-api.md#fixed-reservoir-solver)）。
 
 前の状態のまわりの電位格子で候補を集めて選ぶ例が [example/fixed_combined_matching.f90](../example/fixed_combined_matching.f90) にあります（引数 `finite_column`（既定）または `presheath`）。
 
@@ -482,7 +482,7 @@ fpm run --example fixed_combined_matching -- presheath
 | 責務 | 実装・確認すべき事項 |
 | --- | --- |
 | **幾何と単位換算** | 面の位置・法線・面積を定義し、シミュレータ規格化単位と SI / eV を相互換算する |
-| **入射と反射** | 粒子種を上流電子・イオン・放出電子に対応づけ、接線方向を含めた注入・反射・除去を実装し、入射数流束を `electron_inward_flux_m2_s`・`ion_inward_flux_m2_s` と照合する。固定入射モデルの `B_out`・`B_nw` では置換されて戻る電子も注入する（[流出電子の 3 区分](#fixed-reflection)） |
+| **入射と反射** | 粒子種を上流電子・イオン・放出電子に対応づけ、接線方向を含めた注入・反射・除去を実装し、入射数流束を `electron_inward_flux_m2_s`・`ion_inward_flux_m2_s` と照合する。固定入射モデルの谷が正の `A`、`B_out`、`B_nw` では置換されて戻る電子も注入する（[流出電子の 3 区分](#fixed-reflection)） |
 | **電位・電場** | $`\phi_H`$ の Dirichlet か $`E(H^+)`$ の Neumann かを選び、符号と基準を `plane_potential_v`・`plane_field_v_m` と揃える |
 | **流出の集計** | 由来を問わず外向き通過電子を**反射処理の前**に数え（Type A で上から戻る遅い電子も放出源に含まれる）、`emitted_*_flux_m2_s` と照合する |
 | **更新の制御** | 時間積分・更新間隔・失敗時の扱い・`relative_change()` による収束判断を管理する |

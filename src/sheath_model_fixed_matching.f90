@@ -11,11 +11,10 @@ module sheath_model_fixed_matching
       observed_outflow_source
   use sheath_model_reservoir, only: fixed_reservoir_input, reservoir_electrons, reservoir_inward_flux, &
       reservoir_speed_unit
-  use sheath_model_fixed_results, only: fixed_branch_criterion, finite_column_result, presheath_result, outer_well_seed
-  use sheath_model_fixed_reservoir, only: fixed_reservoir_solver
-  use sheath_model_fixed_orbits, only: fixed_orbits, returning
-  use sheath_model_presheath_core, only: interpolate_table
-  use sheath_model_quadrature, only: gauss_legendre_unit, sort_unique
+  use sheath_model_fixed_results, only: finite_column_result, presheath_result, outer_well_seed
+  use sheath_model_fixed_reservoir, only: fixed_reservoir_solver, presheath_branch_order
+  use sheath_model_fixed_orbits, only: fixed_orbits
+  use sheath_model_quadrature, only: sort_unique
   use sheath_model_selection, only: select_combined_candidate
   implicit none
   private
@@ -25,16 +24,16 @@ module sheath_model_fixed_matching
   public :: plane_electron_reflection_threshold_ev
   public :: matching_states_at, select_combined_matching_conditions
 
-  integer, parameter :: state_version = 1
-  integer, parameter :: return_bins = 64
+  integer, parameter :: state_version = 3
   !> Bins of the far electrons that turn below the plane in a plane source built from a surface solution.
   integer, parameter :: turning_bins = 48
 
   !> Plane potential/field, path extrema, the far reservoir and fluxes on the matching plane.
   !! Electrons leaving the plane with normal energy K at local potential phi_loc escape for
   !! K >= phi_loc - min(phi_loc, electron_path_minimum_v) and come back unchanged for
-  !! K <= phi_loc - electron_reflection_potential_v. In between (B_out and B_nw only) they turn in the outer
-  !! region and are replaced: the outer model absorbs them and returns the replaced_return_* spectrum instead.
+  !! K <= phi_loc - electron_reflection_potential_v. In between (presheath B_out, B_nw and A with a positive valley)
+  !! they turn in the outer region and are replaced: the outer model absorbs them and returns the replaced_return_*
+  !! spectrum instead.
   type :: fixed_reservoir_matching_conditions
     logical :: valid = .false.
     !> 'finite_column' or 'presheath', and the branch (A, B, C; or A, B_out, B_nw, C).
@@ -43,12 +42,13 @@ module sheath_model_fixed_matching
     !> phi_H [V] and E(H+)=-dphi/dz [V/m].
     real(dp) :: plane_potential_v = 0.0_dp
     real(dp) :: plane_field_v_m = 0.0_dp
-    !> Lowest potential an electron passes between the plane and the far reservoir besides the plane itself:
-    !! the valley for A and B_out, otherwise 0. Ions pass nothing above 0 V.
+    !> Lowest potential an electron passes between the plane and the far reservoir besides the plane itself, at
+    !! most 0 V: the valley for A and B_out (for the presheath, also an outer potential below it), otherwise 0
+    !! (presheath: the lowest outer potential). Ions pass nothing above 0 V.
     real(dp) :: electron_path_minimum_v = 0.0_dp
     real(dp) :: ion_path_maximum_v = 0.0_dp
-    !> Lowest turning potential of electrons that return unchanged (the band for B_out and B_nw, otherwise the
-    !! path minimum).
+    !> Lowest turning potential of electrons that return unchanged: the lowest sheath potential (the band for B_out
+    !! and B_nw, the valley for presheath A), otherwise the path minimum.
     real(dp) :: electron_reflection_potential_v = 0.0_dp
     !> Far reservoir electrons (full-velocity-space components) and electron mass [kg]; inward electrons at the
     !! plane are their inward half restricted to the access energy.
@@ -281,16 +281,17 @@ contains
     message = 'Matching conditions need a valid presheath root.'
     if (.not. root%valid) return
     call model%initialize(input, 24)
-    minimum = 0.0_dp
-    if (trim(root%branch) == 'A' .or. trim(root%branch) == 'B_out') minimum = root%minimum_potential_v
+    ! Escaping electrons pass every outer potential and the far 0 V; an emitted electron that turns inside the sheath,
+    ! below its lowest potential, returns unchanged.
+    minimum = min(0.0_dp, minval(root%outer_potential_v))
+    if (trim(root%branch) == 'A' .or. trim(root%branch) == 'B_out') minimum = min(minimum, root%minimum_potential_v)
     reflection = minimum
+    if (trim(root%branch) == 'A') reflection = root%minimum_potential_v
     if (trim(root%branch) == 'B_out' .or. trim(root%branch) == 'B_nw') reflection = root%band_potential_v
     call fill_conditions(model, input, 'presheath', root%branch, root%wall_potential_v, root%wall_field_v_m, &
         minimum, reflection, conditions, status, message)
     if (status /= SHEATH_OK) return
-    if (reflection > minimum) then
-      call replaced_return(model, root, -reflection, -minimum, conditions, status, message)
-    end if
+    if (size(root%replaced_return_bin_flux_m2_s) > 0) call replaced_return(root, conditions, status, message)
   end subroutine matching_from_presheath
 
   subroutine fill_conditions(model, input, closure, branch, wall, field, minimum, reflection, conditions, status, message)
@@ -337,48 +338,27 @@ contains
     message = ''
   end subroutine fill_conditions
 
-  !> Bin the replaced electrons that return to the plane in far energy between low and high [eV].
-  subroutine replaced_return(model, root, low, high, conditions, status, message)
-    type(fixed_orbits), intent(in) :: model
+  !> Bin the replaced electrons that return to the plane between the far energies of the root's table [eV].
+  subroutine replaced_return(root, conditions, status, message)
     type(presheath_result), intent(in) :: root
-    real(dp), intent(in) :: low, high
     type(fixed_reservoir_matching_conditions), intent(inout) :: conditions
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
-    real(dp), allocatable :: edges(:), flux(:)
-    real(dp) :: x(8), w(8), energy, depth, outward, inward, turn, g
-    integer :: i, j
-    depth = max(-root%minimum_potential_v, 0.0_dp)
-    if (.not. root%has_minimum) depth = 0.0_dp
-    edges = sort_unique([(low + (high - low)*real(i, dp)/real(return_bins, dp), i=0, return_bins), &
-        model%emission%breaks(root%wall_potential_v, low, high)])
-    allocate (flux(size(edges) - 1))
-    call gauss_legendre_unit(8, x, w)
-    do i = 1, size(flux)
-      flux(i) = 0.0_dp
-      do j = 1, 8
-        energy = edges(i) + (edges(i + 1) - edges(i))*x(j)
-        turn = interpolate_table(root%turning_energy_ev, root%turning_tau, energy)
-        call model%targets(energy, depth, outward, inward)
-        g = returning(model%photo(energy, root%wall_potential_v), outward, inward, turn, 0.0_dp)
-        flux(i) = flux(i) + w(j)*(edges(i + 1) - edges(i))*g
-      end do
-      flux(i) = 0.5_dp*model%speed*model%density*flux(i)
-    end do
     status = SHEATH_NUMERICAL_FAILURE
     message = 'Replaced-return spectrum is non-finite or negative.'
-    if (.not. all(ieee_is_finite(flux)) .or. any(flux < 0.0_dp)) return
-    conditions%replaced_return_energy_edges_ev = edges
-    conditions%replaced_return_flux_m2_s = flux
-    conditions%net_current_a_m2 = conditions%net_current_a_m2 + qe*sum(flux)
+    if (.not. all(ieee_is_finite(root%replaced_return_bin_flux_m2_s)) .or. &
+        any(root%replaced_return_bin_flux_m2_s < 0.0_dp)) return
+    conditions%replaced_return_energy_edges_ev = root%replaced_return_energy_ev
+    conditions%replaced_return_flux_m2_s = root%replaced_return_bin_flux_m2_s
+    conditions%net_current_a_m2 = conditions%net_current_a_m2 + qe*sum(root%replaced_return_bin_flux_m2_s)
     status = SHEATH_OK
     message = ''
   end subroutine replaced_return
 
   !> Solve the first root with reservoir%emission as the emitted source. branch is auto (default) or one branch of
   !! the closure (finite_column: A, B, C; presheath: A, B_out, B_nw, C). initial_order lists branches separated by
-  !! spaces for auto; the default is the column's monotone-first search or, for the presheath, default_order: C first
-  !! when all emission escapes at 0 V (A next when the branch criterion gives A), else A or B_out by the criterion.
+  !! spaces for auto; the default is the column's monotone-first search or, for the presheath, the order of
+  !! presheath_branch_order (that of solve_presheath with branch auto).
   subroutine initialize(self, reservoir, solver, status, message, branch, initial_order)
     class(fixed_reservoir_matching_iteration), intent(out) :: self
     type(fixed_reservoir_input), intent(in) :: reservoir
@@ -408,7 +388,7 @@ contains
       if (status /= SHEATH_OK) return
     end if
     call solve_in_order(self%solver, self%reservoir, order, no_seed, .false., self%column, self%presheath, &
-        self%matching, status, message, 0.0_dp)
+        self%matching, status, message)
     if (status /= SHEATH_OK) return
     self%current = self%matching%branch
     self%solves = 1_i32
@@ -469,7 +449,7 @@ contains
       if (status /= SHEATH_OK) return
     end if
     call solve_in_order(surface_solver, reservoir, order, no_seed, .false., column, presheath, surface, status, &
-        message, 0.0_dp)
+        message)
     if (status /= SHEATH_OK) then
       message = 'Surface solve: '//trim(message)
       return
@@ -492,7 +472,7 @@ contains
 
     self%solver = solver
     call solve_in_order(solver, self%reservoir, branch, presheath%seed, trim(branch) == 'B_out', self%column, &
-        self%presheath, self%matching, status, message, merge(plane, 0.0_dp, trim(branch) == 'B_nw'))
+        self%presheath, self%matching, status, message)
     if (status /= SHEATH_OK) then
       message = 'Plane solve: '//trim(message)
       self%matching = empty
@@ -539,8 +519,7 @@ contains
     trial = self%reservoir
     trial%emission = source
     call solve_in_order(self%solver, trial, order, self%presheath%seed, trim(self%current) == 'B_out', column, &
-        presheath, matching, status, message, merge(self%matching%plane_potential_v, 0.0_dp, &
-        trim(self%current) == 'B_nw'))
+        presheath, matching, status, message)
     if (status /= SHEATH_OK) return
     self%change = max(relative_difference(matching%emitted_outward_flux_m2_s, self%matching%emitted_outward_flux_m2_s), &
         relative_difference(source%mean_normal_energy(), self%reservoir%emission%mean_normal_energy()))
@@ -586,9 +565,10 @@ contains
     message = 'Could not write the matching iteration state.'
     n = 0
     if (allocated(self%presheath%seed%path_coordinate)) n = size(self%presheath%seed%path_coordinate)
-    write (unit, iostat=iostat) state_version, self%solver%closure, self%policy, self%current, self%solves, self%change, &
-        self%matching%plane_potential_v, self%presheath%seed%minimum_depth_v, self%presheath%seed%band_above_minimum_v, &
-        self%presheath%seed%minimum_tau, self%presheath%seed%escaping_flux_m2_s, n
+    write (unit, iostat=iostat) state_version, self%solver%closure, self%solver%presheath_replacement, self%policy, &
+        self%current, self%solves, self%change, &
+        self%presheath%seed%minimum_depth_v, self%presheath%seed%band_above_minimum_v, self%presheath%seed%minimum_tau, &
+        self%presheath%seed%escaping_flux_m2_s, n
     if (iostat /= 0) return
     if (n > 0) then
       write (unit, iostat=iostat) self%presheath%seed%path_coordinate, self%presheath%seed%path_tau
@@ -612,15 +592,16 @@ contains
     type(outer_well_seed) :: seed
     type(emission_source) :: saved_source
     character(len=13) :: closure
+    character(len=8) :: replacement
     character(len=5) :: branch
     integer :: version, iostat, n
     integer(i32) :: solves
-    real(dp) :: change, wall
+    real(dp) :: change
 
     status = SHEATH_INVALID_ARGUMENT
     message = 'Could not read a fixed-reservoir matching state of a supported version.'
-    read (unit, iostat=iostat) version, closure, self%policy, self%current, solves, change, wall, seed%minimum_depth_v, &
-        seed%band_above_minimum_v, seed%minimum_tau, seed%escaping_flux_m2_s, n
+    read (unit, iostat=iostat) version, closure, replacement, self%policy, self%current, solves, change, &
+        seed%minimum_depth_v, seed%band_above_minimum_v, seed%minimum_tau, seed%escaping_flux_m2_s, n
     if (iostat /= 0 .or. version /= state_version .or. n < 0) return
     if (n > 0) then
       allocate (seed%path_coordinate(n), seed%path_tau(n))
@@ -632,15 +613,16 @@ contains
     call validate_emission(saved_source, status, message)
     if (status /= SHEATH_OK) return
     status = SHEATH_INVALID_ARGUMENT
-    message = 'Saved matching state has another closure or an invalid branch.'
+    message = 'Saved matching state has another closure, replacement law or an invalid branch.'
     if (closure /= solver%closure) return
+    if (trim(closure) == 'presheath' .and. replacement /= solver%presheath_replacement) return
     if (.not. allowed(closure, self%current, .false.) .or. .not. allowed(closure, self%policy, .true.)) return
     self%reservoir = reservoir
     self%reservoir%emission = saved_source
     self%solver = solver
     branch = self%current
     call solve_in_order(self%solver, self%reservoir, branch, seed, branch == 'B_out', self%column, self%presheath, &
-        self%matching, status, message, wall)
+        self%matching, status, message)
     if (status /= SHEATH_OK) then
       message = 'Saved matching state does not reproduce a root for this reservoir: '//trim(message)
       return
@@ -742,8 +724,7 @@ contains
   end subroutine plane_source_from_surface
 
   !> Try branches in order and return the first root with valid conditions.
-  subroutine solve_in_order(solver, input, order, seed, use_seed, column, presheath, matching, status, message, &
-      wall_guess)
+  subroutine solve_in_order(solver, input, order, seed, use_seed, column, presheath, matching, status, message)
     type(fixed_reservoir_solver), intent(in) :: solver
     type(fixed_reservoir_input), intent(in) :: input
     character(len=*), intent(in) :: order
@@ -754,7 +735,6 @@ contains
     type(fixed_reservoir_matching_conditions), intent(out) :: matching
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
-    real(dp), intent(in) :: wall_guess
     character(len=5) :: words(8)
     character(len=256) :: attempt
     integer :: count, i
@@ -767,13 +747,12 @@ contains
         call solver%solve_finite_column(input, column, status, attempt, branch=words(i))
         if (status == SHEATH_OK) call evaluate_matching_conditions(input, column, matching, status, attempt)
       else
+        status = SHEATH_NUMERICAL_FAILURE
+        ! A seed continues a fold-edge outer valley; without one, or when it no longer converges, B_out starts over.
         if (use_seed .and. trim(words(i)) == 'B_out' .and. seed%minimum_depth_v > 0.0_dp) then
           call solver%solve_presheath(input, words(i), presheath, status, attempt, seed)
-        else if (trim(words(i)) == 'B_nw' .and. wall_guess > 0.0_dp) then
-          call solver%solve_presheath(input, words(i), presheath, status, attempt, wall_guess_v=wall_guess)
-        else
-          call solver%solve_presheath(input, words(i), presheath, status, attempt)
         end if
+        if (status /= SHEATH_OK) call solver%solve_presheath(input, words(i), presheath, status, attempt)
         if (status == SHEATH_OK) call evaluate_matching_conditions(input, presheath, matching, status, attempt)
       end if
       if (status == SHEATH_OK) then
@@ -785,35 +764,21 @@ contains
     end do
   end subroutine solve_in_order
 
-  !> Default auto order: the column's own search (auto), or for the presheath C first when every emitted electron
-  !! escapes at 0 V (then A when the branch criterion gives A, else B_nw, B_out, A), else A or B_out by the branch
-  !! criterion, then the rest.
+  !> Default auto order: the column's own search (auto), or presheath_branch_order for the presheath.
   subroutine default_order(solver, input, order, status, message)
     type(fixed_reservoir_solver), intent(in) :: solver
     type(fixed_reservoir_input), intent(in) :: input
     character(len=*), intent(out) :: order
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
-    type(fixed_branch_criterion) :: criterion
-    type(fixed_orbits) :: model
-    if (trim(solver%closure) == 'finite_column') then
-      order = 'auto'
-      status = SHEATH_OK
-      message = ''
-      return
-    end if
-    call solver%classify_branch(input, criterion, status, message)
+    character(len=5) :: words(4)
+    order = 'auto'
+    status = SHEATH_OK
+    message = ''
+    if (trim(solver%closure) == 'finite_column') return
+    call presheath_branch_order(solver, input, words, status, message)
     if (status /= SHEATH_OK) return
-    call model%initialize(input, 24)
-    if (model%escape(0.0_dp) >= model%source .and. trim(criterion%outcome) == 'A') then
-      order = 'C A B_nw B_out'
-    else if (model%escape(0.0_dp) >= model%source) then
-      order = 'C B_nw B_out A'
-    else if (trim(criterion%outcome) == 'A') then
-      order = 'A B_out B_nw C'
-    else
-      order = 'B_out B_nw A C'
-    end if
+    order = trim(words(1))//' '//trim(words(2))//' '//trim(words(3))//' '//trim(words(4))
   end subroutine default_order
 
   !> Current branch first, then the branch it joins continuously, then the rest. Below 0 V, A and C are one
