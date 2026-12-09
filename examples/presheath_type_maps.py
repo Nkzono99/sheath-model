@@ -3,9 +3,10 @@
 Every grid point is solved for each branch (C, A, B_out, B_nw) independently and without an initial guess by the
 Fortran example ``presheath_point`` (built here in release mode), together with the branch criterion R. Inputs follow
 ZhaoParams: 8.7 cm^-3, cold ions at 468 km/s sin(alpha), 2.2 eV emission of density r n_i sin(alpha); the electron
-drift is zero or the normal ion speed. The results go to ``docs/figures/data/presheath_type_maps.csv`` and the figure
-to ``docs/figures/presheath_type_maps.png``. Pass ``--reuse`` to redraw from the stored CSV. The labels need a
-Japanese font (BIZ UDPGothic, Noto Sans JP, Yu Gothic, ...).
+drift is zero or the normal ion speed. ``--replacement`` chooses the replacement law of the outer region (time, the
+default, or distance). The results go to ``docs/figures/data/presheath_type_maps.csv`` and the figure to
+``docs/figures/presheath_type_maps.png`` (``presheath_type_maps_distance.*`` for distance). Pass ``--reuse`` to redraw
+from the stored CSV. The labels need a Japanese font (BIZ UDPGothic, Noto Sans JP, Yu Gothic, ...).
 """
 
 import argparse
@@ -100,7 +101,7 @@ def parse(line):
     return values
 
 
-def solve_maps(workers, timeout):
+def solve_maps(workers, timeout, replacement):
     build = ["fpm", "run", "--example", "presheath_point", "--profile", "release", "--runner", "echo"]
     program = subprocess.run(build, cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()[-1]
     tasks = [(f"{axes}_{drift}", x, y, args, branch)
@@ -110,8 +111,8 @@ def solve_maps(workers, timeout):
     def run(task):
         name, x, y, args, branch = task
         try:
-            done = subprocess.run([str(ROOT / program), *(f"{a:.17g}" for a in args), branch], capture_output=True,
-                                  text=True, timeout=timeout)
+            done = subprocess.run([str(ROOT / program), *(f"{a:.17g}" for a in args), branch, replacement],
+                                  capture_output=True, text=True, timeout=timeout)
             lines = done.stdout.strip().splitlines()
             result = parse(lines[-1]) if lines else {"status": 3}
         except subprocess.TimeoutExpired:
@@ -162,7 +163,7 @@ def edges(values, log):
     return np.exp(e) if log else e
 
 
-def draw(rows, output):
+def draw(rows, output, replacement):
     available = {font.name for font in font_manager.fontManager.ttflist}
     family = next((name for name in JAPANESE_FONTS if name in available), None)
     if family is None:
@@ -171,7 +172,8 @@ def draw(rows, output):
     table = {(row["family"], float(row["x"]), float(row["y"])): row for row in rows}
     fig, axes = plt.subplots(3, 2, figsize=(12.4, 14.2))
     fig.subplots_adjust(left=0.07, right=0.985, top=0.9, bottom=0.125, hspace=0.34, wspace=0.16)
-    fig.text(0.07, 0.968, "外側領域付きモデル：どの枝の零電流解があるか", size=17, weight="bold", color=INK)
+    law = "滞在時間に比例する置換" if replacement == "time" else "距離に比例する置換"
+    fig.text(0.07, 0.968, f"外側領域付きモデル（{law}）：どの枝の零電流解があるか", size=17, weight="bold", color=INK)
     fig.text(0.07, 0.932, "各格子点で C・A・B_out・B_nw を初期値なしで独立に解いた結果。☆ は ZhaoParams の既定値\n"
              "$n_i$ = 8.7 cm$^{-3}$、冷たいイオン、468 km/s の太陽風（法線成分 sin α）、"
              "2.2 eV の放出（密度 $r\\,n_i \\sin\\alpha$）", size=10.5, color=MUTED, linespacing=1.5)
@@ -240,10 +242,12 @@ def main():
     parser.add_argument("--reuse", action="store_true", help="redraw from the stored CSV without solving")
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--timeout", type=float, default=400.0, help="seconds per branch solve before giving up")
+    parser.add_argument("--replacement", choices=("time", "distance"), default="time")
     args = parser.parse_args()
-    data = args.output / "data" / "presheath_type_maps.csv"
+    name = "presheath_type_maps" + ("" if args.replacement == "time" else "_distance")
+    data = args.output / "data" / f"{name}.csv"
     if not args.reuse:
-        rows = rows_of(solve_maps(args.workers, args.timeout))
+        rows = rows_of(solve_maps(args.workers, args.timeout, args.replacement))
         data.parent.mkdir(parents=True, exist_ok=True)
         with data.open("w", newline="") as stream:
             writer = csv.DictWriter(stream, COLUMNS)
@@ -251,7 +255,7 @@ def main():
             writer.writerows(rows)
     with data.open() as stream:
         rows = list(csv.DictReader(stream))
-    print(draw(rows, args.output / "presheath_type_maps.png"))
+    print(draw(rows, args.output / f"{name}.png", args.replacement))
 
 
 if __name__ == "__main__":

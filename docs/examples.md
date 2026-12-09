@@ -166,7 +166,7 @@ python examples/plot_readme_figures.py
 | `A`（谷も端も負） | 月面の既定・電子ドリフトあり・太陽高度 60° | +1.130 V | −1.912 V | −2.762 V | 壁・端・谷は同じ。外側は単調に 0 V へ |
 | `A`（谷は負、端は正） | 月面の既定・ドリフトなし・30° | +1.596 V | +0.165 V | −0.790 V | 壁・端・谷は同じ。外側は単調に 0 V へ |
 | `A`（谷も正） | 月面の既定・ドリフトなし・60° | +5.624 V | +2.275 V | +1.566 V | `A` は見つからず `B_nw`（壁 +5.113 V、端 +0.706 V） |
-| fold 端の `B_out` | 一様な流れ・$`T_e`$ = 4 eV・36 µA/m² | +9.204 V | −0.143 V | −0.149 V | 壁は 0.1 µV、端・谷は 0.1 mV 以内で同じ。外側は谷から単調に 0 V へ |
+| fold 端の `B_out` | 一様な流れ・$`T_e`$ = 4 eV・36 µA/m² | +9.204 V | −0.143 V | −0.149 V | 壁は 0.1 µV 以内、端・谷は 0.1 mV 以内で同じ。外側は谷から単調に 0 V へ |
 | 正則な端の `B_out` | 一様な流れ・$`T_e`$ = 2.75 eV・36 µA/m² | +9.857 V | +0.306 V | −0.014 V | `B_nw`（壁 +9.861 V、端 +0.330 V） |
 | `B_nw` | 月面の既定・ドリフトなし・45°・$`T_e`$ = 3 eV | +6.768 V | +2.195 V | — | 壁 +6.943 V、端 +2.477 V |
 | `C` | 一様な流れ・$`T_e`$ = 4 eV・0.3 µA/m² | −0.949 V | −0.338 V | 壁 | 壁・端は同じ。外側は単調に 0 V へ |
@@ -183,23 +183,32 @@ python examples/plot_presheath_branches.py --workers 7
 
 ### 型マップ
 
-[![外側領域付きモデルの型マップ。左列は電子ドリフトなし、右列はドリフトあり。上から太陽高度と放出の強さ、太陽高度と電子温度、放出の強さと電子温度の格子。](figures/presheath_type_maps.png)](figures/presheath_type_maps.png)
+[![外側領域付きモデル（滞在時間に比例する置換）の型マップ。左列は電子ドリフトなし、右列はドリフトあり。上から太陽高度と放出の強さ、太陽高度と電子温度、放出の強さと電子温度の格子。](figures/presheath_type_maps.png)](figures/presheath_type_maps.png)
 
-月面の既定の入力を基準に、太陽高度 $`\alpha`$（10〜90°、17 点）、放出の強さ $`r = n_{\mathrm{pe,ref}}/n_i`$（0.5〜16、16 点）、電子温度 $`T_e`$（2〜32 eV、17 点）の 2 つずつを動かした 6 枚の地図です。各格子点で `classify_branch` と `C`・`A`・`B_out`・`B_nw` を、枝ごとに初期値なしで独立に解いています（合計 1666 点 × 5）。
+既定の滞在時間に比例する置換で解いた型マップです。月面の既定の入力を基準に、太陽高度 $`\alpha`$（10〜90°、17 点）、放出の強さ $`r = n_{\mathrm{pe,ref}}/n_i`$（0.5〜16、16 点）、電子温度 $`T_e`$（2〜32 eV、17 点）の 2 つずつを動かした 6 枚の地図です。各格子点で `classify_branch` と `C`・`A`・`B_out`・`B_nw` を、枝ごとに初期値なしで独立に解いています（合計 1666 点 × 5）。
 
 - **色**：見つかった解の枝です。`A` は谷が 0 V 以下か正か、`B_out` は端が fold か正則かで色を分けています。複数の枝が解けた点は共存の色、どの枝も解けなかった点は灰色で、全枝が物理条件で棄却された点（濃い灰色）と収束しない枝が残った点（薄い灰色）を分けています。破線は分岐判定の $`R = 1`$ です。
 - **ドリフトあり（右列）**：ほぼ全域が `C`・`A`・`B_out` のどれか 1 つで埋まり、`A` と fold 端の `B_out` の境は $`R = 1`$ の線と格子の精度で一致します。低温側は正則な端の `B_out` です。
 - **ドリフトなし（左列）**：太陽高度が高い側の `A` は谷が正です。$`T_e \lesssim 5`$ eV では `B_nw` になり、放出が弱い側にはどの枝も見つからない広い範囲があります（[仮定と解釈 10.1 節](interpretation.md#未解決)）。
 - 有限個の格子点を独立に解いた結果で、灰色の点で解が存在しないことは示していません。
 
+同じ格子を距離に比例する置換で解くと、次のようになります（[置換則](model.md#置換則)）。
+
+[![外側領域付きモデル（距離に比例する置換）の型マップ。並びは滞在時間に比例する置換の型マップと同じ。](figures/presheath_type_maps_distance.png)](figures/presheath_type_maps_distance.png)
+
+- **ドリフトあり（右列）**：`C`・`A`・fold 端の `B_out` の範囲はほぼ同じで、正則な端の `B_out` の範囲（低温側）が `B_nw` になります。
+- **ドリフトなし（左列）**：谷が正の `A` の範囲の大部分が `B_nw` になります。谷が正の `A` が見つかるのは $`T_e`$ = 3.4〜9.5 eV の 36 点だけで、どれも `B_nw` と共存します。滞在時間比例で収束しない枝が残った境目の点のうち 52 点は `B_nw` で埋まり、逆に谷が正の `A` だった 40 点は収束しない枝が残ります。谷が 0 V 以下で端が正の `A` のうち 10 点（外側の山が大きい点）は、外側の中性根が途中で消えて解がありません。
+- 両方の地図で、どの枝も見つからない点は 246 点（滞在時間比例）と 235 点（距離比例）です。
+
 | ファイル | 内容 |
 | --- | --- |
-| [presheath_type_maps.csv](figures/data/presheath_type_maps.csv) | 格子点ごとの地図の名前（`family`）・座標（`x`, `y`）、分岐判定の `outcome` と `ratio`、枝ごとの状態（`C`, `A`, `B_out`, `B_nw`：0 が解あり、2 が物理条件で棄却、3 が収束しない）、`A` の谷の電位 `a_minimum_v`、`B_out` が fold 端か（`b_out_fold`） |
+| [presheath_type_maps.csv](figures/data/presheath_type_maps.csv)、[presheath_type_maps_distance.csv](figures/data/presheath_type_maps_distance.csv) | 滞在時間比例と距離比例の型マップのデータ。格子点ごとの地図の名前（`family`）・座標（`x`, `y`）、分岐判定の `outcome` と `ratio`、枝ごとの状態（`C`, `A`, `B_out`, `B_nw`：0 が解あり、2 が物理条件で棄却、3 が収束しない）、`A` の谷の電位 `a_minimum_v`、`B_out` が fold 端か（`b_out_fold`） |
 
-再計算には Fortran の実行例 [presheath_point](../example/presheath_point.f90) を使います。[examples/presheath_type_maps.py](../examples/presheath_type_maps.py) が release ビルドで作り、格子点と枝ごとに並列に走らせて CSV と図を書き出します。計算ノードの 56 並列で約 33 分かかりました（1 回の求解の上限は `--timeout` 秒、既定 400）。`--reuse` を付けると保存済みの CSV から図だけを描き直します。
+再計算には Fortran の実行例 [presheath_point](../example/presheath_point.f90) を使います。[examples/presheath_type_maps.py](../examples/presheath_type_maps.py) が release ビルドで作り、格子点と枝ごとに並列に走らせて CSV と図を書き出します。計算ノードの 56 並列で約 33 分（滞在時間比例）と約 23 分（距離比例）かかりました（1 回の求解の上限は `--timeout` 秒、既定 400）。`--replacement distance` で距離比例の型マップ（`presheath_type_maps_distance.*`）を書き出します。`--reuse` を付けると保存済みの CSV から図だけを描き直します。
 
 ```bash
 python examples/presheath_type_maps.py --workers 8
+python examples/presheath_type_maps.py --workers 8 --replacement distance
 ```
 
 1 点だけ解くときは、次のように実行例を直接呼びます（引数はイオン密度 [m⁻³]、$`T_e`$ [eV]、電子ドリフト [m/s]、イオン速度 [m/s]、$`T_i`$ [eV]、放出の密度 [m⁻³]、放出の温度 [eV]、枝または `R`、省略可能な置換則 `time`（既定）または `distance`）。
@@ -292,4 +301,4 @@ python examples/branch_explorer_data.py --workers 8
 | [plot_replacement.py](../examples/plot_replacement.py) | `solve_presheath` の `A` を 2 つの置換則で解き、外側領域での電子の置き換えの図（PNG 2 枚）と電位データ（JSON）を生成 | [模式図の一覧](#模式図) |
 | [branch_explorer_data.py](../examples/branch_explorer_data.py) | 固定入射モデルと Zhao モデルを放出電流と電子温度の格子で解き、型の対話図のデータ（JSON）を生成 | [放出電流と電子温度で型を見る](#type-explorer) |
 | [plot_presheath_branches.py](../examples/plot_presheath_branches.py) | `solve_presheath` の 7 つの零電流解を 2 つの置換則で解き、枝ごとの電位の図（PNG）とデータ（JSON）を生成 | [枝ごとの電位](#presheath-maps) |
-| [presheath_type_maps.py](../examples/presheath_type_maps.py) | Fortran の `presheath_point` を格子点ごとに走らせ、外側領域付きモデルの型マップ（PNG）とデータ（CSV）を生成 | [型マップ](#presheath-maps) |
+| [presheath_type_maps.py](../examples/presheath_type_maps.py) | Fortran の `presheath_point` を格子点ごとに走らせ、外側領域付きモデルの型マップ（PNG）とデータ（CSV）を置換則ごとに生成 | [型マップ](#presheath-maps) |
