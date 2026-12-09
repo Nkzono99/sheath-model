@@ -311,6 +311,7 @@ print("presheath:", outer.branch, f"phi_band={outer.band_potential_v:.3f} V, phi
 | `the outer neutral root vanishes ...` | 外側の中性根が途中で消える（イオンの流入がほぼ音速など） |
 | `the outer potential dips below 0 V: an outer valley (B_out)` | `B_nw` を求めたが外側に谷がある |
 | `the outer potential rises from the ... edge` | `A` 以外で外側の電位が端から上がる |
+| `the fold edge lies on the outer valley (the A solution)` | fold 端の `B_out` の端が谷に重なった（$`R > 1`$ で `A` と同じ解） |
 
 ---
 
