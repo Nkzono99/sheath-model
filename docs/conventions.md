@@ -110,7 +110,7 @@ Python API は失敗を例外で通知します。
 | 例外 | 発生する場面 |
 | --- | --- |
 | `SearchFailure` | `SheathSolver` による Zhao モデルの探索失敗。診断オブジェクトを `exc.diagnostics` に保持する |
-| `ArithmeticError` | 固定入射モデルのプロファイルソルバー（`solve_finite_column`, `solve_presheath`）での数値探索失敗 |
+| `ArithmeticError` | 固定入射モデルのプロファイルソルバー（`solve_finite_column`, `solve_presheath`）で解が見つからない（物理条件による棄却と数値探索の失敗の両方。理由は文に書く。[Python API](python-api.md#fixed-reservoir)） |
 | `ValueError` / `TypeError` | 引数の値域外・型不一致・物理制約違反 |
 
 ---

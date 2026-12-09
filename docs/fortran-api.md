@@ -497,7 +497,7 @@ program fixed_reservoir_example
   solver%height_m = 56.5_dp
   call solver%solve_finite_column(reservoir, column, status, message)
   if (status /= SHEATH_OK) stop 1
-  call solver%solve_presheath(reservoir, 'B_out', outer, status, message)
+  call solver%solve_presheath(reservoir, 'auto', outer, status, message)
   if (status /= SHEATH_OK) stop 1
   print '(a,a,f8.4,a)', 'finite column ', column%branch, column%wall_potential_v, ' V'
   print '(a,a,f8.4,a)', 'presheath ', trim(outer%branch), outer%wall_potential_v, ' V'
@@ -534,20 +534,20 @@ end program fixed_reservoir_example
 | `closure` | `'presheath'` | `'presheath'`（外側領域付き）または `'finite_column'`（有限箱）。求解メソッドは閉じ方を問わず呼べ、結合 API がこの値で閉じ方を選ぶ |
 | `height_m` | `0.0` | 有限箱の高さ $`H`$ [m]。有限箱の求解では正が必要 |
 | `column_points`, `column_order` | `2049`, `80` | 有限箱の電位点数（129 以上）と求積次数（24 以上） |
-| `presheath_nodes`, `presheath_order`, `far_tau` | `65`, `96`, `16.0` | 外側領域の collocation 節点数（9 以上の奇数）、求積次数（24 以上）、遠方の光学距離（1〜50） |
+| `presheath_nodes`, `presheath_order`, `far_tau` | `33`, `96`, `16.0` | 外側領域の collocation 節点数（9 以上の奇数。fold 端の `B_out` では折り返し領域の、谷が正の `A`・`B_nw`・正則な端の `B_out` では外側全体の節点）、軌道積分の求積次数（24 以上）、外側を解く距離 $`\tau`$ の上限（1〜50） |
 | `ratio_tolerance`, `scan_points` | `1e-7`, `96` | 分岐判定の比の許容値（正）と谷の深さの走査点数（8 以上） |
 
 | メソッド | 動作 |
 | --- | --- |
 | `solver%classify_branch(input, criterion, status, message)` | 仮の中性谷底での分岐判定（[判定の定義](model.md#fixed-reservoir)）→ `fixed_branch_criterion` |
 | `solver%solve_finite_column(input, column, status, message [, branch])` | 有限箱の零電流解 → `finite_column_result`。`branch` は `'auto'`（既定：0 V で全放出が脱出するなら `C`、そうでなければ `B` の単調解を先に試し、高さに届かなければ谷のある `A`）、`'A'`、`'B'`、`'C'` |
-| `solver%solve_presheath(input, branch, solution, status, message [, seed, wall_guess_v])` | 外側領域付きの零電流解 → `presheath_result`。`branch` は `'A'`、`'B_out'`、`'B_nw'`、`'C'`。`seed` は近い条件の `B_out` 解の `solution%seed`（`B_out` のみ）、`wall_guess_v` は `B_nw` で最初に試す壁電位 [V]（その ±0.1% で根を挟めなければ、割線の根へ中心を移して 2 回まで挟み直し（推測の 20% 以内）、それでも駄目なら既定の走査） |
+| `solver%solve_presheath(input, branch, solution, status, message [, seed])` | 外側領域付きの零電流解 → `presheath_result`。`branch` は `'A'`、`'B_out'`、`'B_nw'`、`'C'`、または `'auto'`（[決まった順](model.md#presheath-branches) に試し、最初に解けた枝を返す。順は計算時間のためで、安定性による選択ではない）。`seed` は近い条件の fold 端の `B_out` 解の `solution%seed` で、`'B_out'` と `'auto'`（`B_out` を試すとき）に使う。`'auto'` で全枝が失敗したときの `message` は枝ごとの理由を縦棒で区切ってつなぎ、`status` はいずれかの枝が数値的に失敗していれば `SHEATH_NUMERICAL_FAILURE`、そうでなければ `SHEATH_NO_PHYSICAL_SOLUTION` |
 | `solver%solve_finite_column_at_wall(input, wall_potential_v, columns, status, message)` | 壁電位を指定した有限箱の解をすべて返す（`allocatable` 配列）。壁電位の符号に応じた単調解（正なら B、負なら C）と、谷の深さの走査で見つかった A の全根（深さの昇順） |
 | `solver%solve_presheath_at_wall(input, wall_potential_v, solutions, status, message [, branch, seed])` | 壁電位を指定した外側領域付きの解（`allocatable` 配列）。`branch` 既定 `'auto'` は、負の壁電位で `C`・`A`、0 V 以上で `A`・`B_out`・`B_nw` を試す（`B_out` は `A` が見つからないときだけ）。`seed` は `B_out` の継続に使う |
 
 - **壁電位を指定した解**：零電流の条件を外し、壁電流を `current_residual_a_m2` に出力します（[壁電位を指定した解](model.md#fixed-reservoir-at-wall)）。見つからない枝は飛ばし、配列が空のときは、いずれかの枝が数値的に失敗していれば `SHEATH_NUMERICAL_FAILURE`、そうでなければ `SHEATH_NO_PHYSICAL_SOLUTION` です。配列は失敗時も長さ 0 で確保されます。
 - **走査の限界**：有限箱の A は谷の深さを有限個の点で走査します。無効な軌道の格子点に挟まれた格子より狭い有効な深さの窓や、走査で分解できないほど近い 2 根は見落とすことがあります。
-- **計算時間の目安**（release ビルド・1 コア）：壁電位 1 点あたり、有限箱（`column_points = 1025`）で 0.3〜0.5 s、外側領域（`presheath_order = 48`）で約 1.2 s です。外側領域は零電流の解 1 回と同程度、`B_nw` は約 0.06 s です。
+- **計算時間の目安**（release ビルド・1 コア、既定設定）：有限箱は壁電位 1 点あたり（`column_points = 1025`）0.3〜0.5 s です。外側領域の零電流解（`'auto'`）は、谷が 0 V 以下の `A`、`C`、fold 端の `B_out`、正則な端の `B_out` で約 1 s、`B_nw` で約 3 s、谷が正の `A` で約 100 s です。壁電位を指定した解（`'auto'`）は 1 点あたり、谷が 0 V 以下の `A` と `C` で 1 s 未満、fold 端の `B_out` で約 3 s、`B_nw` で約 5 s、正則な端の `B_out` で約 12 s、谷が正の `A` で約 40 s です。`presheath_order = 48` にしても、谷が 0 V 以下の `A` と `C` が 3〜4 割速くなるだけです。
 
 <a id="fixed-reservoir-results"></a>
 
@@ -576,14 +576,14 @@ end program fixed_reservoir_example
 | 成分 | 単位・意味 |
 | --- | --- |
 | `valid`, `branch` | 有効な解か、枝（`'A'` / `'B_out'` / `'B_nw'` / `'C'`、5 文字） |
-| `wall_potential_v`, `band_potential_v` | 壁電位と準中性接合点（帯）の電位 [V] |
-| `has_minimum`, `minimum_potential_v` | 谷があるか（`B_nw` は `.false.`）と谷の電位 [V] |
+| `wall_potential_v`, `band_potential_v` | 壁電位と準中性域の端の電位 [V] |
+| `has_minimum`, `minimum_potential_v` | 谷があるか（`B_nw` は `.false.`）と谷の電位（`C` では壁電位）[V] |
 | `wall_field_v_m` | 壁の電場 [V/m] |
 | `current_residual_a_m2`, `outer_neutrality_residual_m3` | 壁電流（`finite_column_result` と同じ符号）と外側領域の準中性残差 [m⁻³] |
-| `outer_tau(:)`, `outer_potential_v(:)` | 外側領域の光学距離（接合点 $`\tau = 0`$ 起点）と電位 |
-| `sheath_z_m(:)`, `sheath_potential_v(:)`, `sheath_field_v_m(:)` | 無衝突シースのプロファイル（壁から接合点へ、漸近端の手前で停止） |
-| `turning_energy_ev(:)`, `turning_tau(:)` | `B_out`・`B_nw` で外側領域で折り返して置換される電子の遠方エネルギー（昇順）[eV] と折り返し位置 $`\tau`$ |
-| `seed` | `B_out` の継続用 `outer_well_seed` |
+| `outer_tau(:)`, `outer_potential_v(:)` | 外側領域の距離 $`\tau`$（端 $`\tau = 0`$ から、置換長 $`\ell = v_{\mathrm{ref}} t_{\mathrm{conv}}`$ を単位とする）と電位 [V] |
+| `sheath_z_m(:)`, `sheath_potential_v(:)`, `sheath_field_v_m(:)` | 無衝突シースのプロファイル（壁から準中性域の端へ、漸近端の手前で停止） |
+| `replaced_return_energy_ev(:)`, `replaced_return_flux_m2_s_ev(:)`, `replaced_return_bin_flux_m2_s(:)` | 外側領域で折り返し、置換されて壁へ戻る放出電子の表：遠方エネルギー（昇順）[eV]、遠方エネルギーあたりの数流束 [m⁻² s⁻¹ eV⁻¹]、隣り合うエネルギーの間の数流束 [m⁻² s⁻¹]（要素数は 1 少ない）。谷が正の `A`、`B_out`、`B_nw` で設定され、他の枝では長さ 0 |
+| `seed` | fold 端の `B_out` の継続用 `outer_well_seed`。他の枝では成分が 0（`minimum_tau = 0`） |
 
 **`outer_well_seed`**：成分は `minimum_depth_v`、`band_above_minimum_v`、`minimum_tau`、`escaping_flux_m2_s` と、任意の経路 `path_coordinate(:)`（0 = 谷 から 1 = 帯 へ厳密に増加）・`path_tau(:)` です（Python の `OuterWellSeed` と同じ量）。通常は前回の結果の `seed` をそのまま渡します。
 
