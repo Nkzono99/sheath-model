@@ -430,6 +430,16 @@ class BranchModelsTest(unittest.TestCase):
             electrons = quad(legs, 0, 40, points=points, epsabs=0, epsrel=1e-10, limit=400)[0]
             self.assertLess(abs(electrons - reservoir.ion_density(phi))/density, 1e-7)
 
+    def test_fold_edge_on_the_valley_is_the_a_solution(self):
+        # Above R = 1 (4.7 eV) the turning region closes onto the A solution, with the edge on the valley to the
+        # solver tolerance; it is not returned as B_out.
+        emission = MaxwellianEmission(36e-6/QE, 2.2)
+        reservoir = wind(4.7)
+        depth = classify_branch(reservoir, emission).neutral_depth_v
+        flux = reservoir.inward_flux(depth) - reservoir.ion_flux_m2_s
+        with self.assertRaisesRegex(ArithmeticError, "lies on the outer valley"):
+            solve_presheath(reservoir, emission, "B_out", seed=OuterWellSeed(depth, 0.035*depth, 0.0021, flux))
+
     def test_outer_valley_without_a_fold_edge(self):
         # At 2.75 eV the outer potential falls from a positive edge, dips just below 0 V and returns: the edge is
         # regular, not the fold of the outer neutral curve, and the far electrons below the dip turn beyond it.

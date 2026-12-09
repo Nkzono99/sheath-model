@@ -669,6 +669,12 @@ contains
     call solve_turning_region(model, seed, nodes, region, ok, message, fixed_wall)
     if (.not. ok) return
     depth = region%seed%minimum_depth_v
+    ! Beyond R = 1 the turning region closes onto the A solution: an edge on the valley to the solver tolerance.
+    if (region%seed%band_above_minimum_v <= 1e-9_dp*depth) then
+      status = SHEATH_NO_PHYSICAL_SOLUTION
+      message = 'The fold edge lies on the outer valley (the A solution).'
+      return
+    end if
     wall = region%wall
     band = region%seed%band_above_minimum_v - depth
     call check_wall(model, wall, band, status, message)

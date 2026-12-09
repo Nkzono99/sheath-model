@@ -218,6 +218,9 @@ class _Presheath(FixedReservoirOrbits):
         """B_out whose edge is the fold of the outer neutral curve."""
         region = solve_turning_region(self, seed, nodes)
         depth = region.seed.minimum_depth_v
+        # Beyond R = 1 the turning region closes onto the A solution: an edge on the valley to the solver tolerance.
+        if region.seed.band_above_minimum_v <= 1e-9*depth:
+            raise ArithmeticError("the fold edge lies on the outer valley (the A solution)")
         wall = region.wall
         band = region.seed.band_above_minimum_v - depth
         self.check_wall(wall, band)
