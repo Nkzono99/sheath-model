@@ -41,6 +41,7 @@ module sheath_model_outer_kinetics
     procedure :: wall_flux
     procedure :: return_table
     procedure :: node_density
+    procedure :: node_fluxes
   end type outer_returns
 
 contains
@@ -319,5 +320,91 @@ contains
     end do
     value = value + model%passing(-potential, self%top, 1) + model%passing(-potential, self%top, -1)
   end function node_density
+
+  !> Net electron flux toward the wall at every node, 1/2 int (inward - outward) dE over the far energies the node
+  !! reaches, per far ion density and speed unit. The flux needs no speed weight, so one set of far-energy panels
+  !! between the cut energies serves every node; -potential of each node is a cut, so a panel lies wholly above or
+  !! below it. Per energy the segment exponents are summed once and every node takes its legs from the sums.
+  subroutine node_fluxes(self, model, flux)
+    class(outer_returns), intent(in) :: self
+    type(fixed_orbits), intent(in) :: model
+    real(dp), allocatable, intent(out) :: flux(:)
+    real(dp), allocatable :: times(:), prefix(:)
+    integer, allocatable :: left(:), right(:)
+    real(dp) :: width, angle, energy, weight, outward_target, inward_target, photo, before, after, decay, start, &
+        turned, outward, inward, speed, theta, wind_in, wind_out
+    integer :: n, i, j, k, last
+    logical :: far
+    n = size(self%potential)
+    allocate (flux(n), times(n), prefix(n + 1), left(n), right(n))
+    flux = 0.0_dp
+    do i = 1, size(self%cuts) - 1
+      width = self%cuts(i + 1) - self%cuts(i)
+      if (width <= 0.0_dp) cycle
+      do j = 1, panel_order
+        angle = 0.5_dp*pi*self%px(j)
+        energy = self%cuts(i) + width*sin(angle)**2
+        weight = width*pi*sin(angle)*cos(angle)*self%pw(j)
+        times = segment_exponent(energy, self%low, self%high, self%dtau, model%clock, model%distance)
+        prefix(1) = 0.0_dp
+        do k = 1, n
+          prefix(k + 1) = prefix(k) + times(k)
+        end do
+        ! Last turning segment before each node (0: the sheath edge) and the first one at or after it (n + 1: far).
+        last = 0
+        do k = 1, n
+          left(k) = last
+          if (energy + self%low(k) < 0.0_dp) last = k
+        end do
+        last = n + 1
+        do k = n, 1, -1
+          if (energy + self%low(k) < 0.0_dp) last = k
+          right(k) = last
+        end do
+        call model%targets(energy, outward_target, inward_target)
+        photo = model%photo(energy, self%wall)
+        do k = 1, n
+          if (self%cuts(i) < -self%potential(k) - 1e-12_dp*(1.0_dp + abs(self%potential(k)))) cycle
+          before = prefix(k) - prefix(max(left(k), 1))
+          far = right(k) > n
+          if (far) then
+            after = 0.0_dp
+            decay = 0.0_dp
+          else
+            after = prefix(right(k) + 1) - prefix(k)
+            decay = exp(-(before + after))
+          end if
+          if (left(k) == 0 .and. energy >= -self%floor) then
+            start = photo
+          else if (far) then
+            start = inward_target
+          else
+            start = (inward_target + outward_target*decay)/(1.0_dp + decay)
+          end if
+          outward = outward_target + (start - outward_target)*exp(-before)
+          if (far) then
+            inward = inward_target
+          else
+            turned = outward_target + (start - outward_target)*decay
+            inward = inward_target + (turned - inward_target)*exp(-after)
+          end if
+          flux(k) = flux(k) + 0.5_dp*weight*(inward - outward)
+        end do
+      end do
+    end do
+    ! Above the cut energies every orbit runs from the wall to the far reservoir: only the emission relaxes.
+    do j = 1, size(model%tail_q)
+      speed = model%tail_q(j)
+      energy = self%top + speed*speed
+      photo = model%photo(energy, self%wall)
+      wind_in = model%wind(energy, 1)
+      wind_out = model%wind(energy, -1)
+      theta = 0.0_dp
+      do k = 1, n
+        flux(k) = flux(k) + model%tail_w(j)*speed*(wind_in - wind_out - (photo - wind_out)*exp(-theta))
+        theta = theta + segment_exponent(energy, self%low(k), self%high(k), self%dtau(k), model%clock, model%distance)
+      end do
+    end do
+  end subroutine node_fluxes
 
 end module sheath_model_outer_kinetics

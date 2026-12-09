@@ -471,6 +471,36 @@ class BranchModelsTest(unittest.TestCase):
                          + quad(outward, 0, 40, points=points, epsabs=0, epsrel=1e-11, limit=200)[0])
             self.assertLess(abs(electrons - reservoir.ion_density(phi))/density, 1e-7)
 
+    def test_outer_current_follows_the_replacement_source(self):
+        # The collisionless sheath carries the wall current to the edge. The replacement creates and removes electrons
+        # but not ions, so the current changes across the outer region toward e (n u_d - ion flux) of the far
+        # reservoir. With replacement in time the Krook term integrates over velocity to d(flux toward the wall)/dz =
+        # (n_e - n_R)/t_conv, n_e = n_i at the neutral nodes and n_R the density of the targets at the local
+        # potential; per tau that is clock (n_i - n_R) in units of the far density and speed.
+        drift_free = still(30.0)
+        current_free = (wind(5), MaxwellianEmission(36e-6/QE, 2.2))
+        for (reservoir, emission), far in ((drift_free, -1.0), (current_free, 0.0)):
+            solution = solve_presheath(reservoir, emission, "A", order=48, far_tau=10)
+            ion = QE*reservoir.ion_flux_m2_s
+            current = solution.outer_current_a_m2
+            self.assertEqual(current.shape, solution.outer_tau.shape)
+            self.assertLess(abs(current[0] - solution.current_residual_a_m2), 1e-9*ion)
+            self.assertLess(abs(current[-1]/ion - far), 2e-3)
+            unit = QE*reservoir.speed_unit*reservoir.ion_density_m3
+            flux = current/unit + reservoir.ion_flux_m2_s/(reservoir.speed_unit*reservoir.ion_density_m3)
+            middle = (solution.outer_potential_v[1:] + solution.outer_potential_v[:-1])/2
+            clock = np.sqrt(reservoir.electrons[0].temperature_ev)
+            targets = []
+            for phi in middle:
+                bottom = np.sqrt(max(phi, 0.0))
+                passing = quad(lambda v: reservoir.phase(np.sqrt(v*v - phi)) + reservoir.phase(-np.sqrt(v*v - phi)),
+                               bottom, 40, epsabs=0, epsrel=1e-11, limit=200)[0]
+                targets.append(passing + 2*reservoir.phase(0.0)*bottom)
+            source = clock*(reservoir.ion_density(middle) - np.array(targets))/reservoir.ion_density_m3
+            slope = np.diff(flux)/np.diff(solution.outer_tau)
+            # Each slope is a secant over a nonuniform step, first-order accurate at the step midpoint.
+            self.assertLess(np.max(np.abs(slope - source)[1:]), 2e-3*np.max(np.abs(source)))
+
     def test_distance_replacement_returns_emission_by_path_length(self):
         # Without a valley (B_nw, 45 degrees, 3 eV) emitted electrons with -band <= E < 0 turn in the outer region
         # and come back replaced over twice the distance to their turning point.

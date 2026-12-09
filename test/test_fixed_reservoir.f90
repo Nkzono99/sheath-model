@@ -381,6 +381,11 @@ contains
         edge%outer_potential_v(n) < 2e-3_dp, 'outer potential stays positive and returns toward 0 V')
     call near(maxval(edge%outer_potential_v), 0.8327632388484917_dp, 1e-6_dp, 'outer potential rises past the edge')
     call check(size(edge%replaced_return_energy_ev) == 0, 'positive edge replaces no returning emission')
+    ! Without drift the far current is the ion current; the outer region creates all of it.
+    call check(n == 251 .and. size(edge%outer_current_a_m2) == n .and. abs(edge%outer_current_a_m2(1)) < 1e-15_dp, &
+        'outer current starts at the zero wall current')
+    call near(edge%outer_current_a_m2(60), -6.380424409662037e-08_dp, 1e-10_dp, 'outer current at the hill')
+    call near(edge%outer_current_a_m2(n), -3.2570719366110334e-07_dp, 1e-10_dp, 'outer current toward the far value')
     call still%solve_presheath(still_wind(39.0_dp), 'A', edge, status, message)
     call ok('presheath A with a valley just below 0 V')
     call near(edge%minimum_potential_v, -0.008511470963935418_dp, 1e-8_dp, 'valley just below 0 V')
@@ -393,6 +398,8 @@ contains
     call check(abs(edge%current_residual_a_m2) < 1e-12_dp .and. size(edge%outer_potential_v) == still%presheath_nodes, &
         'positive valley: zero current on the collocation nodes')
     n = size(edge%replaced_return_energy_ev)
+    call near(edge%outer_current_a_m2(6), -1.5376343452244253e-08_dp, 1e-10_dp, 'positive-valley outer current')
+    call near(edge%outer_current_a_m2(33), -5.644755818755963e-07_dp, 1e-10_dp, 'positive-valley far current')
     call check(n > 2, 'positive valley returns replaced emission')
     call near(edge%replaced_return_energy_ev(1), -edge%minimum_potential_v, 1e-12_dp, 'returns from the valley')
     call check(edge%replaced_return_energy_ev(n) == 0.0_dp, 'returns up to the far 0 V')
@@ -415,6 +422,8 @@ contains
     call near(edge%band_potential_v, 0.16524374095760486_dp, 1e-10_dp, 'distance: decoupled edge')
     call check(all(edge%outer_potential_v(2:) <= edge%outer_potential_v(:size(edge%outer_potential_v) - 1)), &
         'distance: the outer potential falls from the edge')
+    call near(edge%outer_current_a_m2(size(edge%outer_current_a_m2)), -3.2615631100382013e-07_dp, 1e-10_dp, &
+        'distance: outer current toward the far value')
     call lengths%solve_presheath(still_wind(45.0_dp, 3.0_dp), 'B_nw', edge, status, message)
     call ok('distance replacement: B_nw')
     call near(edge%wall_potential_v, 6.9429242403632205_dp, 1e-8_dp, 'distance: B_nw wall')

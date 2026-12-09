@@ -1229,8 +1229,9 @@ contains
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
     type(outer_returns), intent(in), optional :: returns
-    real(dp), allocatable :: energy(:), phase(:), interval(:)
-    real(dp) :: end_potential, unit
+    type(outer_returns) :: profile
+    real(dp), allocatable :: energy(:), phase(:), interval(:), fluxes(:)
+    real(dp) :: end_potential, unit, floor
     end_potential = outer(size(outer))
     if (abs(end_potential) > 0.01_dp*model%clock**2) then
       ! The far reservoir can have another neutral potential, which the outer region then settles at.
@@ -1249,6 +1250,11 @@ contains
     result%minimum_potential_v = minimum
     result%outer_tau = taus
     result%outer_potential_v = outer
+    ! Emission above -floor leaves the sheath: the valley for A and the wall for C, the edge otherwise.
+    floor = merge(minimum, band, branch == 'A' .or. branch == 'C')
+    call profile_returns(model, taus, outer, max(1.0_dp, 0.25_dp*taus(size(taus))), wall, floor, profile)
+    call profile%node_fluxes(model, fluxes)
+    result%outer_current_a_m2 = (fluxes - model%ion_flux)*qe*unit
     result%current_residual_a_m2 = current*qe*unit
     result%outer_neutrality_residual_m3 = error*model%density
     result%wall_field_v_m = result%sheath_field_v_m(1)

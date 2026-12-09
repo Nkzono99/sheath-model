@@ -170,6 +170,49 @@ class OuterProfile(_EdgeReturn):
     def edge_return(self, energy):
         return self.legs(energy, 0)[1]
 
+    def node_fluxes(self):
+        """Net electron flux toward the wall at every node, 1/2 int (inward - outward) dE over the far energies the
+        node reaches, per far ion density and speed unit.
+
+        The flux needs no speed weight, so one set of far-energy panels between the cut energies serves every node;
+        -potential of each node is a cut, so a panel lies wholly above or below it.
+        """
+        orbits = self.orbits
+        energy, weight = self._panels(self.cuts)
+        lower = np.repeat(self.cuts[:-1], self.px.size)
+        reach = lower[:, None] >= -self.potential[None, :] - 1e-12*(1 + np.abs(self.potential[None, :]))
+        times, crossed = segment_exponents(energy[:, None], self.low, self.high, self.dtau, orbits.clock,
+                                           orbits.distance)
+        index = np.arange(self.segments)
+        blocked = ~crossed
+        # Last turning segment before each node and first one at or after it (segments and nodes share indices).
+        last = np.maximum.accumulate(np.where(blocked, index, -1), axis=1)
+        left = np.concatenate([np.full((energy.size, 1), -1), last[:, :-1]], axis=1)
+        right = np.minimum.accumulate(np.where(blocked, index, self.segments)[:, ::-1], axis=1)[:, ::-1]
+        prefix = np.concatenate([np.zeros((energy.size, 1)), np.cumsum(times, axis=1)], axis=1)
+        here = prefix[:, :-1]
+        before = here - np.take_along_axis(prefix, np.maximum(left, 0), axis=1)
+        far = right >= self.segments
+        after = np.where(far, 0.0, np.take_along_axis(prefix, np.minimum(right + 1, self.segments), axis=1) - here)
+        outward_target, inward_target = (t[:, None] for t in orbits.targets(energy))
+        decay = np.where(far, 0.0, np.exp(-(before + after)))
+        cycle = (inward_target + outward_target*decay)/(1 + decay)
+        from_wall = (left < 0) & (energy[:, None] >= -self.floor)
+        start = np.where(from_wall, orbits.photo(energy, self.wall)[:, None], np.where(far, inward_target, cycle))
+        outward = outward_target + (start - outward_target)*np.exp(-before)
+        turned = outward_target + (start - outward_target)*decay
+        inward = np.where(far, inward_target, inward_target + (turned - inward_target)*np.exp(-after))
+        flux = 0.5*np.sum(np.where(reach, weight[:, None]*(inward - outward), 0.0), axis=0)
+        # Above the cut energies every orbit runs from the wall to the far reservoir: only the emission relaxes.
+        speed = orbits.tail_q
+        tail = self.top + speed*speed
+        theta = np.cumsum(segment_exponents(tail[:, None], self.low, self.high, self.dtau, orbits.clock,
+                                            orbits.distance)[0], axis=1)
+        theta = np.concatenate([np.zeros((tail.size, 1)), theta[:, :-1]], axis=1)
+        wind_in, wind_out = orbits.wind(tail, 1), orbits.wind(tail, -1)
+        relaxing = (orbits.photo(tail, self.wall) - wind_out)[:, None]*np.exp(-theta)
+        return flux + (orbits.tail_weights*speed) @ ((wind_in - wind_out)[:, None] - relaxing)
+
     def node_density(self, node):
         """Electron density at an outer node."""
         orbits = self.orbits

@@ -20,6 +20,12 @@ class PresheathSolution:
 
     replacement is the replacement law of the outer region the solution was solved with ("time" or "distance").
 
+    outer_current_a_m2 is the normal current density at each outer node [A/m^2], with the sign of
+    current_residual_a_m2 (electrons toward the wall positive): e (electron flux toward the wall - ion flux). The
+    collisionless sheath carries the wall current to the edge (tau = 0); the replacement creates and removes
+    electrons but not ions, so the current changes across the outer region toward the far value
+    e (n_e u_d - ion flux) of the far reservoir with electron drift u_d toward the wall.
+
     replaced_return_* tabulate the emitted electrons that turn in the outer region and return replaced: far energies
     [eV], the number flux they bring back to the wall per unit far energy [m^-2 s^-1 eV^-1] and the number flux
     [m^-2 s^-1] between consecutive energies. All are empty when every emitted electron either turns inside the
@@ -33,6 +39,7 @@ class PresheathSolution:
     minimum_potential_v: float | None
     outer_tau: np.ndarray
     outer_potential_v: np.ndarray
+    outer_current_a_m2: np.ndarray
     sheath_z_m: np.ndarray
     sheath_potential_v: np.ndarray
     sheath_field_v_m: np.ndarray
@@ -489,8 +496,13 @@ class _Presheath(FixedReservoirOrbits):
                                   "returning to the far 0 V")
         energy, phase, bins = returns.return_table() if returns is not None else (np.empty(0),)*3
         unit = self.speed*self.density
-        return PresheathSolution(branch, self.replacement, wall, band, minimum, np.asarray(taus), np.asarray(outer),
-                                 *inner, current*QE*unit, error*self.density, energy, 0.5*phase*unit, bins*unit, seed)
+        taus, outer = np.asarray(taus, dtype=float), np.asarray(outer, dtype=float)
+        # Emission above -floor leaves the sheath: the valley for A and the wall for C, the edge otherwise.
+        floor = minimum if branch in ("A", "C") else band
+        fluxes = OuterProfile(self, taus, outer, max(1.0, 0.25*taus[-1]), wall, floor).node_fluxes()
+        return PresheathSolution(branch, self.replacement, wall, band, minimum, taus, outer,
+                                 (fluxes - self.ion_flux)*QE*unit, *inner, current*QE*unit, error*self.density,
+                                 energy, 0.5*phase*unit, bins*unit, seed)
 
 
 def _sign_change(function, grid):
