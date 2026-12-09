@@ -10,8 +10,8 @@ pressure of 10 eV) and a 2.2 eV half-Maxwellian emission, for 1-100 eV electrons
 For a half-Maxwellian source every density depends on the current J and the wall potential W only
 through J exp(-W/T_em), so one A or B solution at the largest current gives all smaller currents: the
 same potential curve with the wall cut T_em ln(J_max/J) lower. Type C is solved at each current.
-Writes docs/figures/data/explorer_fixed.json and explorer_zhao.json (on a desktop PC about 20 minutes for
-fixed on 7 workers and 50 minutes for zhao on 5).
+Writes docs/figures/data/explorer_fixed.json and explorer_zhao.json (fixed took about 6 minutes on 56 workers of a
+compute node, zhao about 50 minutes on 5 workers of a desktop PC).
 
     python examples/branch_explorer_data.py [--workers 8] [--model fixed|zhao|both] [--temps 2,6,30]
 """
@@ -40,7 +40,9 @@ J_MIN = 0.1
 EMISSION_T = 2.2
 WIND = {"density_m3": 20e6, "speed_mps": 400e3, "ion_temperature_ev": 10.0, "ion_pressure_factor": 1.0}
 FIXED_DRIFT = 400e3
-EXCHANGE_LENGTH_M = 1.7374e6  # outer replacement length for the plotted heights: one lunar radius
+# Replacement time for the plotted heights: a lunar radius over the wind speed. The outer distance tau is in
+# replacement lengths l = sqrt(2 e T_e / m_e) * t_conv, so l grows with the electron temperature.
+REPLACEMENT_TIME_S = 1.7374e6 / WIND["speed_mps"]
 C_SAMPLES = 6
 C_BISECTIONS = 5  # the upper end of Type C to about 1/32 of a sample spacing in log current
 
@@ -118,6 +120,8 @@ def fixed_main(te, branches, seed=None):
                 row["errors"].append(f"{branch} without seed: {retry}")
                 continue
         row.update(kind=branch, **fixed_curve(solution))
+        if branch == "B_out":  # a fold edge comes with a continuation seed, a regular one without
+            row["edge"] = "regular" if solution.outer_well_seed is None else "fold"
         # The wall can be lowered until it reaches the valley (A) or the quasi-neutral edge (B).
         row["floor"] = solution.minimum_potential_v if branch == "A" else solution.band_potential_v
         if branch == "B_out":
@@ -286,7 +290,7 @@ def main():
             rows = run_fixed(pool, temps)
             write(args.output / "explorer_fixed.json", {
                 "model": "fixed", "inputs": {**common, "electron_drift_mps": FIXED_DRIFT,
-                                             "exchange_length_m": EXCHANGE_LENGTH_M}, "rows": rows})
+                                             "replacement_time_s": REPLACEMENT_TIME_S}, "rows": rows})
         if args.model in ("zhao", "both"):
             rows = run_zhao(pool, temps)
             write(args.output / "explorer_zhao.json", {

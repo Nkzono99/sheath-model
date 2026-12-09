@@ -8,7 +8,7 @@
  *                      local normal velocity distribution at a chosen height.
  *   branch-ratio       Fixed-reservoir local test: the neutral valley and the phase-space density
  *                      ratio R for a drifting Maxwellian wind and half-Maxwellian emission.
- *   outer-replacement  Fixed-reservoir A: outgoing electrons replaced along the optical path tau.
+ *   outer-replacement  Fixed-reservoir A: outgoing electrons replaced at a fixed rate in time along tau.
  *   type-explorer      Type over emission current and electron temperature, with the whole potential
  *                      profile (data-model="fixed" or "zhao"; examples/branch_explorer_data.py).
  *
@@ -245,11 +245,17 @@
     });
   }
 
-  /** Outer region of a fixed-reservoir A solution (examples/plot_replacement.py, class Replacement). */
+  /**
+   * Outer region of a fixed-reservoir A solution (examples/plot_replacement.py, class Replacement).
+   * Outgoing far electrons that turned at tau_turn and emitted electrons that left the edge at tau = 0 relax toward
+   * the far outgoing distribution as exp(-theta), theta = int sqrt(T_e) dtau / w the time spent on the way: slow
+   * electrons are replaced first. Orbits below the far 0 V are closed and hold the far zero-speed value.
+   */
   function makeReplacement(data) {
     const v = data.inputs;
     const n = v.density_m3;
     const T = v.electron_temperature_ev;
+    const clock = Math.sqrt(T);
     const drift = v.electron_drift_mps / UNIT;
     const tau = data.outer_tau;
     const psi = data.outer_potential_v.map((phi) => -phi);
@@ -261,20 +267,46 @@
     const photo = (k) => (k >= 0 ? ((2 * v.emission_flux_m2_s) / (v.emission_temperature_ev * UNIT))
       * Math.exp(-k / v.emission_temperature_ev) : 0);
     const depthAt = (t) => (t >= tau[tau.length - 1] ? 0 : interp(t, tau, psi));
+    // Replacement exponent from start to end at far energy E: the potential is linear between the nodes, where the
+    // time over a piece is its length over the mean speed.
+    function residence(energy, start, end) {
+      let theta = 0;
+      let a = start;
+      let sa = Math.sqrt(Math.max(energy - depthAt(a), 0));
+      for (let i = 0; i <= tau.length && a < end; i++) {
+        const b = i < tau.length ? Math.min(tau[i], end) : end;
+        if (b <= a) continue;
+        const sb = Math.sqrt(Math.max(energy - depthAt(b), 0));
+        theta += (2 * clock * (b - a)) / Math.max(sa + sb, 1e-150);
+        a = b;
+        sa = sb;
+      }
+      return theta;
+    }
     return {
       data, depth, depthAt,
       parts(t, w) {
         const local = depthAt(t);
         const energy = local + w * w;
-        const s = Math.sqrt(energy);
+        const s = Math.sqrt(Math.max(energy, 0));
         if (w < 0) return { blue: wind(s), green: 0, yellow: 0, orange: 0, target: wind(s) };
         const target = wind(-s);
+        if (energy < 0) return { blue: 0, green: 0, yellow: target, orange: 0, target };
         if (energy < depth) {
-          const keep = Math.exp(-(t - interp(energy, psiUp, tauUp)));
+          const keep = Math.exp(-residence(energy, Math.min(interp(energy, psiUp, tauUp), t), t));
           return { blue: 0, green: wind(s) * keep, yellow: target * (1 - keep), orange: 0, target };
         }
-        const keep = Math.exp(-t);
+        const keep = Math.exp(-residence(energy, 0, t));
         return { blue: 0, green: 0, yellow: target * (1 - keep), orange: photo(energy + wall) * keep, target };
+      },
+      /** Fraction of the escaping emitted flux not yet replaced at t (the flux is conserved along an orbit). */
+      emissionLeft(t) {
+        const local = depthAt(t);
+        const cut = Math.sqrt(Math.max(depth - local, 0));
+        const ws = [cut, ...linspace(0, 1, 600).map((x) => cut + 1e-9 * Math.pow(4e10, x))];
+        const flux = ws.map((w) => w * photo(local + w * w + wall));
+        const left = ws.map((w, i) => flux[i] * Math.exp(-residence(local + w * w, 0, t)));
+        return trapezoid(left, ws) / trapezoid(flux, ws);
       },
     };
   }
@@ -332,8 +364,9 @@
   }
 
   /**
-   * Thin sheath (metres) and outer region (optical distance times the exchange length) added as one
-   * curve, the common quasi-neutral edge potential subtracted once.
+   * Thin sheath (metres) and outer region (tau times the replacement length) added as one curve, the
+   * common quasi-neutral edge potential subtracted once. A fold edge of B_out is approached algebraically, a
+   * regular edge and the other branches exponentially.
    */
   function compositeCurve(row, cut, length, kind) {
     const tau = row.tau;
@@ -352,7 +385,7 @@
     const y = x.map((a) => {
       let inner;
       if (a <= z[n - 1]) inner = interp(a, z, v);
-      else if (kind === "B_out") inner = band + (v[n - 1] - band) * (z[n - 1] / a) ** 2;
+      else if (kind === "B_out" && row.edge !== "regular") inner = band + (v[n - 1] - band) * (z[n - 1] / a) ** 2;
       else if (decay > 0 && decay < 1 && z[n - 1] > z[n - 2]) {
         inner = band + (v[n - 1] - band) * Math.exp((Math.log(decay) * (a - z[n - 1])) / (z[n - 1] - z[n - 2]));
       } else inner = band;
@@ -1256,21 +1289,21 @@
     const model = makeReplacement(data);
     root.classList.add("sm-ready");
     const head = el("div", { class: "sm-head" }, root);
-    el("div", { class: "sm-title" }, head, "道のり τ を動かして、外へ向かう電子が入れ替わる様子を見る");
+    el("div", { class: "sm-title" }, head, "距離 τ を動かして、外へ向かう電子が入れ替わる様子を見る");
     const controls = el("div", { class: "sm-controls" }, root);
-    const tauSlider = slider(controls, { label: "道のり τ", min: 0, max: 30, step: 0.05, value: 0.5, unit: "", digits: 2 });
+    const tauSlider = slider(controls, { label: "距離 τ", min: 0, max: 12, step: 0.01, value: 0.25, unit: "", digits: 2 });
     const play = el("button", { type: "button", class: "sm-button sm-play" }, controls, "再生");
-    const marks = [0, 0.5, 2, 6, 30];
+    const marks = [0, 0.25, 0.75, 2, 10];
     buttons(controls, marks.map((t, i) => ({ label: "①②③④⑤"[i], t })), (item) => {
       tauSlider.set(item.t);
       draw();
     }, "sm-compact");
 
     const potential = new Chart(root, {
-      height: 210, xLabel: "準中性域の端から測った道のり τ（置き換えの長さを 1 とする）", yLabel: "電位 [V]",
+      height: 210, xLabel: "準中性域の端からの距離 τ（熱速度の電子が入れ替わるまでに進む長さを 1 とする）", yLabel: "電位 [V]",
       label: "外側領域の電位", margin: { top: 12, right: 18, bottom: 44, left: 58 },
     });
-    const tauEnd = 32;
+    const tauEnd = 12;
     const taus = linspace(0, tauEnd, 600);
     const phis = taus.map((t) => -model.depthAt(t));
     function drawProfile() {
@@ -1346,7 +1379,7 @@
         th.appendChild(document.createTextNode(label));
         el("td", {}, tr, value);
       };
-      row("光電子の残り e^−τ", `${fmt(100 * Math.exp(-t), 1)} %`);
+      row("光電子流束の残り", `${fmt(100 * model.emissionLeft(t), 1)} %`);
       row("入ってくる太陽風電子", fmt(dens(blue), 3), "sm-c-bg-in");
       row("跳ね返った太陽風電子（残り）", fmt(dens(green), 3), "sm-c-bg-out");
       row("置き換わった太陽風電子", fmt(dens(yellow), 3), "sm-c-replaced");
@@ -1364,9 +1397,9 @@
       last = time;
       let t = tauSlider.read();
       // Move faster where the profile is flat.
-      t += elapsed * (t < 3 ? 0.6 : t < 8 ? 1.5 : 6);
-      if (t >= 30) {
-        t = 30;
+      t += elapsed * (t < 1 ? 0.25 : t < 3 ? 0.6 : 2);
+      if (t >= 12) {
+        t = 12;
         playing = false;
         play.textContent = "再生";
       }
@@ -1378,7 +1411,7 @@
       playing = !playing;
       play.textContent = playing ? "一時停止" : "再生";
       if (playing) {
-        if (tauSlider.read() >= 30) tauSlider.set(0);
+        if (tauSlider.read() >= 12) tauSlider.set(0);
         last = 0;
         requestAnimationFrame(animate);
       }
@@ -1403,7 +1436,8 @@
         C: ["C", "壁が最低電位（放出電子はすべて逃げる）"],
         none: ["解なし", "この計算では解が見つからない"],
       },
-      legend: ["A", "B_out", "B_nw", "C", "none"],
+      // B_nw does not occur on this grid (the low-temperature side is B_out with a regular edge).
+      legend: ["A", "B_out", "C", "none"],
     },
     zhao: {
       file: "figures/data/explorer_zhao.json",
@@ -1448,7 +1482,8 @@
     const jMin = inputs.j_min_ua;
     const jMax = inputs.j_max_ua;
     const tem = inputs.emission_temperature_ev;
-    const length = inputs.exchange_length_m;
+    // Outer distance tau in replacement lengths: the reference thermal speed times the replacement time.
+    const lengthOf = (i) => inputs.replacement_time_s * UNIT * Math.sqrt(rows[i].te);
     const tLo = rows[0].te;
     const tHi = rows[rows.length - 1].te;
     const segments = rows.map((r) => (model === "fixed" ? fixedSegments(r, jMin, jMax) : zhaoSegments(r, jMin, jMax)));
@@ -1485,7 +1520,7 @@
       label: "電位の拡大", margin: { top: 12, right: 18, bottom: 44, left: 62 },
     });
     el("p", { class: "sm-hint" }, root, model === "fixed"
-      ? "地図をクリック（ドラッグ）するかスライダーで選ぶ。灰色の背景はシース、その外は交換長を月半径とした外側の領域。細い灰色の線は同じ温度の 1・10・100 µA/m²。"
+      ? "地図をクリック（ドラッグ）するかスライダーで選ぶ。灰色の背景はシース、その外は外側の領域（電子が入れ替わる時間を、太陽風が月半径を渡る約 4.3 秒とした）。細い灰色の線は同じ温度の 1・10・100 µA/m²。"
       : "地図をクリック（ドラッグ）するかスライダーで選ぶ。同じ入力で複数の型が見つかる点では、見つかった型をすべて描く。");
 
     let row = 0;
@@ -1552,10 +1587,10 @@
       const out = [];
       if (model === "fixed") {
         const cut = r.kind && jj >= r.j_edge ? cutCurve(r, jj, jMax, tem) : null;
-        if (cut) out.push(fixedEntry(r, cut, r.kind, null));
+        if (cut) out.push(fixedEntry(r, cut, r.kind, null, lengthOf(i)));
         else if (withC) {
           const c = nearestC(r.c, jj, cTop[i]);
-          if (c) out.push(fixedEntry(c, { wall: c.wall, shift: 0, z: c.z, v: c.v }, "C", c.j));
+          if (c) out.push(fixedEntry(c, { wall: c.wall, shift: 0, z: c.z, v: c.v }, "C", c.j, lengthOf(i)));
         }
         return out;
       }
@@ -1573,7 +1608,7 @@
       return out;
     }
 
-    function fixedEntry(r, cut, key, sample) {
+    function fixedEntry(r, cut, key, sample, length) {
       const comp = compositeCurve(r, cut, length, key);
       let k = 0;
       comp.y.forEach((y, n) => { if (y < comp.y[k]) k = n; });
@@ -1584,7 +1619,7 @@
 
     function drawProfiles(found) {
       const xLo = 1e-2;
-      const xHi = model === "fixed" ? length * rows[row].tau[rows[row].tau.length - 1]
+      const xHi = model === "fixed" ? lengthOf(row) * rows[row].tau[rows[row].tau.length - 1]
         : Math.pow(10, Math.ceil(Math.log10(Math.max(10, ...rows.flatMap((r) => [r.A, r.B].filter(Boolean)
           .map((c) => c.z[c.z.length - 1]))))));
       const refs = model === "fixed" ? [1, 10, 100].map((jr) => curves(row, jr, false)[0]).filter(Boolean) : [];
@@ -1636,7 +1671,7 @@
         } else if (found[0]) {
           if (found[0].sheathEnd) {
             svgEl("text", { x: chart.x(found[0].sheathEnd) - 6, y: y1 + 14, class: "sm-annot sm-muted-text", "text-anchor": "end" }, body, "シース");
-            svgEl("text", { x: x1 - 6, y: y1 + 14, class: "sm-annot sm-muted-text", "text-anchor": "end" }, body, "外側の領域（交換長＝月半径）");
+            svgEl("text", { x: x1 - 6, y: y1 + 14, class: "sm-annot sm-muted-text", "text-anchor": "end" }, body, "外側の領域（入れ替わり時間 4.3 s）");
           }
           // Wall values listed at the upper right of the sheath side, one line per type.
           found.forEach((c, n) => {

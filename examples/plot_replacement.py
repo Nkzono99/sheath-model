@@ -2,7 +2,7 @@
 
 The script solves one ``solve_presheath`` A branch, stores its outer potential and
 inputs in ``docs/figures/data/presheath_replacement.json`` and draws the normal
-velocity distribution at several optical distances from the quasi-neutral edge.
+velocity distribution at several distances tau from the quasi-neutral edge (tau in replacement lengths).
 Pass ``--reuse`` to redraw from the stored JSON without solving again.
 """
 
@@ -34,7 +34,7 @@ GREEN = "#14B396"
 YELLOW = "#F0A50A"
 ORANGE = "#F26A30"
 JAPANESE_FONTS = ("BIZ UDPGothic", "Noto Sans JP", "Yu Gothic", "Hiragino Sans", "IPAexGothic")
-SAMPLE_TAU = (0.0, 0.5, 2.0, 6.0, 30.0)
+SAMPLE_TAU = (0.0, 0.25, 0.75, 2.0, 10.0)
 MARKS = "①②③④⑤"
 
 
@@ -116,7 +116,7 @@ class Replacement:
         return float(np.interp(tau, self.tau, self.psi, right=0.0))
 
     def residence(self, energy, start, end):
-        """Replacement exponent between optical distances start and end at far energies E.
+        """Replacement exponent between distances start and end at far energies E.
 
         The potential is linear between nodes, where the time over a piece is its length over the mean speed.
         """
@@ -149,6 +149,16 @@ class Replacement:
         yellow = yellow + np.where(out & closed, target_out, 0.0)
         target = np.where(out, target_out, self.wind(far))
         return {"psi": psi, "blue": inward, "green": green, "yellow": yellow, "orange": orange, "target": target}
+
+    def emission_left(self, tau):
+        """Fraction of the escaping emitted flux not yet replaced at tau (the flux is conserved along an orbit)."""
+        psi = self.depth_at(tau)
+        cut = math.sqrt(self.depth - psi)
+        w = cut + np.r_[0.0, np.geomspace(1e-9, 40, 20000)]
+        energy = psi + w * w
+        flux = w * self.photo(energy + self.wall)
+        left = flux * np.exp(-self.residence(energy, 0.0, tau))
+        return float(np.trapezoid(left, w) / np.trapezoid(flux, w))
 
 
 def check_neutrality(model, data):
@@ -207,7 +217,7 @@ def draw(data, output):
     top.set(xlim=(-0.8, max(SAMPLE_TAU) + 2.5), ylim=(data["edge_potential_v"] - 1.6, 2.2))
     top.set_title("外側の領域の電位", loc="left", size=12, color=INK, pad=6)
     top.set_ylabel("電位 [V]", color=MUTED)
-    top.set_xlabel("準中性域の端から測った道のり τ（置き換えの長さを 1 とする）", color=MUTED)
+    top.set_xlabel("準中性域の端からの距離 τ（熱速度の電子が入れ替わるまでに進む長さを 1 とする）", color=MUTED)
     style(top)
 
     width, gap, left = 0.168, 0.0215, 0.065
@@ -232,8 +242,8 @@ def draw(data, output):
         axis.axvline(0, color="#B9C2CA", lw=1)
         axis.text(-4.9, 0.775, "← 表面へ", size=9.5, color=MUTED, va="top")
         axis.text(4.9, 0.775, "遠方へ →", size=9.5, color=MUTED, va="top", ha="right")
-        axis.text(4.9, 0.66, f"光電子の\n残り {100 * math.exp(-t):.0f}%", size=10.5, color=INK, va="top",
-                  ha="right", linespacing=1.6)
+        axis.text(4.9, 0.66, f"光電子流束の\n残り {100 * model.emission_left(t):.0f}%", size=10.5, color=INK,
+                  va="top", ha="right", linespacing=1.6)
         axis.set_title(f"{MARKS[k]}  τ = {t:g}   電位 {potential_label(-psi)} V".replace("-", "−"), loc="left", size=11.5,
                        color=INK, pad=6)
         axis.set(xlim=(-5.2, 5.2), ylim=(0, 0.82), xticks=(-5, 0, 5))
