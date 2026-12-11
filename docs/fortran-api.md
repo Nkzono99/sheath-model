@@ -534,8 +534,8 @@ end program fixed_reservoir_example
 | `closure` | `'presheath'` | `'presheath'`（外側領域付き）または `'finite_column'`（有限箱）。求解メソッドは閉じ方を問わず呼べ、結合 API がこの値で閉じ方を選ぶ |
 | `height_m` | `0.0` | 有限箱の高さ $`H`$ [m]。有限箱の求解では正が必要 |
 | `column_points`, `column_order` | `2049`, `80` | 有限箱の電位点数（129 以上）と求積次数（24 以上） |
-| `presheath_nodes`, `presheath_order`, `far_tau` | `33`, `96`, `16.0` | 外側領域の collocation 節点数（9 以上の奇数。fold 端の `B_out` では折り返し領域の、谷が正の `A`・`B_nw`・正則な端の `B_out` では外側全体の節点）、軌道積分の求積次数（24 以上）、外側を解く距離 $`\tau`$ の上限（1〜50） |
-| `presheath_replacement` | `'time'` | 外側領域の置換則（[置換則](model.md#置換則)）：`'time'`（滞在時間に比例）または `'distance'`（距離に比例）。Python の `replacement` と同じ |
+| `presheath_nodes`, `presheath_order`, `far_tau` | `33`, `96`, `16.0` | 外側領域の collocation 節点数（9 以上の奇数。fold 端の `B_out` では折り返し領域の、谷が正の `A`・`B_nw`・正則な端の `B_out` では外側全体の節点。数を保存する置換では `A` と `C` の外側もこの点数で、fold 端の `B_out` は谷の先をさらに `presheath_nodes - 1` 点で解く）、軌道積分の求積次数（24 以上）、外側を解く距離 $`\tau`$ の上限（1〜50） |
+| `presheath_replacement` | `'time'` | 外側領域の置換則（[置換則](model.md#置換則)）：`'time'`（滞在時間に比例）、`'distance'`（距離に比例）、`'conserving'`（数を保存）のどれか（10 文字）。Python の `replacement` と同じ。`'conserving'` は遠方の分布が電流を持たない入力（電子の正味流束とイオンの流束の差が相対 $`10^{-6}`$ 以内）だけを受け付け、違えば `SHEATH_INVALID_ARGUMENT`（[数を保存する置換](model.md#数を保存する置換)） |
 | `ratio_tolerance`, `scan_points` | `1e-7`, `96` | 分岐判定の比の許容値（正）と谷の深さの走査点数（8 以上） |
 
 | メソッド | 動作 |
@@ -544,11 +544,11 @@ end program fixed_reservoir_example
 | `solver%solve_finite_column(input, column, status, message [, branch])` | 有限箱の零電流解 → `finite_column_result`。`branch` は `'auto'`（既定：0 V で全放出が脱出するなら `C`、そうでなければ `B` の単調解を先に試し、高さに届かなければ谷のある `A`）、`'A'`、`'B'`、`'C'` |
 | `solver%solve_presheath(input, branch, solution, status, message [, seed])` | 外側領域付きの零電流解 → `presheath_result`。`branch` は `'A'`、`'B_out'`、`'B_nw'`、`'C'`、または `'auto'`（[決まった順](model.md#presheath-branches) に試し、最初に解けた枝を返す。順は計算時間のためで、安定性による選択ではない）。`seed` は近い条件の fold 端の `B_out` 解の `solution%seed` で、`'B_out'` と `'auto'`（`B_out` を試すとき）に使う。`'auto'` で全枝が失敗したときの `message` は枝ごとの理由を縦棒で区切ってつなぎ、`status` はいずれかの枝が数値的に失敗していれば `SHEATH_NUMERICAL_FAILURE`、そうでなければ `SHEATH_NO_PHYSICAL_SOLUTION` |
 | `solver%solve_finite_column_at_wall(input, wall_potential_v, columns, status, message)` | 壁電位を指定した有限箱の解をすべて返す（`allocatable` 配列）。壁電位の符号に応じた単調解（正なら B、負なら C）と、谷の深さの走査で見つかった A の全根（深さの昇順） |
-| `solver%solve_presheath_at_wall(input, wall_potential_v, solutions, status, message [, branch, seed])` | 壁電位を指定した外側領域付きの解（`allocatable` 配列）。`branch` 既定 `'auto'` は、負の壁電位で `C`・`A`、0 V 以上で `A`・`B_out`・`B_nw` を試す（`B_out` は `A` が見つからないときだけ）。`seed` は `B_out` の継続に使う |
+| `solver%solve_presheath_at_wall(input, wall_potential_v, solutions, status, message [, branch, seed])` | 壁電位を指定した外側領域付きの解（`allocatable` 配列）。`branch` 既定 `'auto'` は、負の壁電位で `C`・`A`、0 V 以上で `A`・`B_out`・`B_nw` を試す（`B_out` は `A` が見つからないときだけ）。`seed` は `B_out` の継続に使う。`presheath_replacement = 'conserving'` では解かず、`SHEATH_INVALID_ARGUMENT` を返す（壁電流を遠方へ運ぶ解になり、電流を持たない遠方の分布とつながらないため） |
 
 - **壁電位を指定した解**：零電流の条件を外し、壁電流を `current_residual_a_m2` に出力します（[壁電位を指定した解](model.md#fixed-reservoir-at-wall)）。見つからない枝は飛ばし、配列が空のときは、いずれかの枝が数値的に失敗していれば `SHEATH_NUMERICAL_FAILURE`、そうでなければ `SHEATH_NO_PHYSICAL_SOLUTION` です。配列は失敗時も長さ 0 で確保されます。
 - **走査の限界**：有限箱の A は谷の深さを有限個の点で走査します。無効な軌道の格子点に挟まれた格子より狭い有効な深さの窓や、走査で分解できないほど近い 2 根は見落とすことがあります。
-- **計算時間の目安**（release ビルド・1 コア、既定設定）：有限箱は壁電位 1 点あたり（`column_points = 1025`）0.3〜0.5 s です。外側領域の零電流解（`'auto'`）は、谷が 0 V 以下の `A`、`C`、fold 端の `B_out` で約 1 s、正則な端の `B_out` で約 1.5 s、`B_nw` と谷が正の `A` で約 3 s です。壁電位を指定した解は、枝を指定すれば 1 点あたり 1〜3 s です。`'auto'` では解けない枝の失敗を待つ分だけ長くなり、fold 端の `B_out` で約 3 s、`B_nw` で約 5 s、正則な端の `B_out` で約 12 s、谷が正の `A` で約 40 s かかります。`presheath_order = 48` にしても、谷が 0 V 以下の `A` と `C` が 3〜4 割速くなるだけです。距離に比例する置換（`presheath_replacement = 'distance'`）では、谷が正の `A` の連立が収束せずに棄却されるまで時間がかかり、ドリフトなし 60° の `'auto'`（`B_nw` を返す）は約 145 s です（滞在時間に比例する置換では約 3 s）。
+- **計算時間の目安**（release ビルド・1 コア、既定設定）：有限箱は壁電位 1 点あたり（`column_points = 1025`）0.3〜0.5 s です。外側領域の零電流解（`'auto'`）は、谷が 0 V 以下の `A`、`C`、fold 端の `B_out` で約 1 s、正則な端の `B_out` で約 1.5 s、`B_nw` と谷が正の `A` で約 3 s です。壁電位を指定した解は、枝を指定すれば 1 点あたり 1〜3 s です。`'auto'` では解けない枝の失敗を待つ分だけ長くなり、fold 端の `B_out` で約 3 s、`B_nw` で約 5 s、正則な端の `B_out` で約 12 s、谷が正の `A` で約 40 s かかります。`presheath_order = 48` にしても、谷が 0 V 以下の `A` と `C` が 3〜4 割速くなるだけです。距離に比例する置換（`presheath_replacement = 'distance'`）では、谷が正の `A` の連立が収束せずに棄却されるまで時間がかかり、ドリフトなし 60° の `'auto'`（`B_nw` を返す）は約 145 s です（滞在時間に比例する置換では約 3 s）。数を保存する置換（`'conserving'`）は倍率 1 の解から外側を解き直すので、枝を指定して、端が負の `A` で約 4 s、`C` と `B_nw` で約 6 s、fold 端の `B_out` で約 25 s かかります（`B_nw` を `'auto'` で解くと約 42 s）。
 
 <a id="fixed-reservoir-results"></a>
 
@@ -577,12 +577,15 @@ end program fixed_reservoir_example
 | 成分 | 単位・意味 |
 | --- | --- |
 | `valid`, `branch` | 有効な解か、枝（`'A'` / `'B_out'` / `'B_nw'` / `'C'`、5 文字） |
-| `replacement` | 解いた置換則（`'time'` / `'distance'`、8 文字） |
+| `replacement` | 解いた置換則（`'time'` / `'distance'` / `'conserving'`、10 文字） |
 | `wall_potential_v`, `band_potential_v` | 壁電位と準中性域の端の電位 [V] |
 | `has_minimum`, `minimum_potential_v` | 谷があるか（`B_nw` は `.false.`）と谷の電位（`C` では壁電位）[V] |
 | `wall_field_v_m` | 壁の電場 [V/m] |
 | `current_residual_a_m2`, `outer_neutrality_residual_m3` | 壁電流（`finite_column_result` と同じ符号）と外側領域の準中性残差 [m⁻³] |
 | `outer_tau(:)`, `outer_potential_v(:)` | 外側領域の距離 $`\tau`$（端 $`\tau = 0`$ から、置換長 $`\ell`$ を単位とする。滞在時間に比例する置換では $`\ell = v_{\mathrm{ref}} t_{\mathrm{conv}}`$）と電位 [V] |
+| `outer_current_a_m2(:)` | 外側の各節点の法線電流密度 [A/m²]。`current_residual_a_m2` と同じ符号で、$`e`$（電子の正味流束 − イオンの流束）。`'conserving'` では全ての節点で端の値 |
+| `outer_time_share(:)`, `outer_amplitude(:)` | 隣り合う外側の節点の間ごとの、時間に比例する率の割合 $`a`$（`'time'` で 1、`'distance'` で 0）と置換先の倍率 $`\gamma`$（`'time'` と `'distance'` で 1）。要素数は `outer_tau` より 1 少ない |
+| `time_share_coefficient` | `'conserving'` の係数 $`\beta`$ [$`\mathrm{V}^{-1/2}`$]。ほかの置換則では 0 |
 | `sheath_z_m(:)`, `sheath_potential_v(:)`, `sheath_field_v_m(:)` | 無衝突シースのプロファイル（壁から準中性域の端へ、漸近端の手前で停止） |
 | `replaced_return_energy_ev(:)`, `replaced_return_flux_m2_s_ev(:)`, `replaced_return_bin_flux_m2_s(:)` | 外側領域で折り返し、置換されて壁へ戻る放出電子の表：遠方エネルギー（昇順）[eV]、遠方エネルギーあたりの数流束 [m⁻² s⁻¹ eV⁻¹]、隣り合うエネルギーの間の数流束 [m⁻² s⁻¹]（要素数は 1 少ない）。谷が正の `A`、`B_out`、`B_nw` で設定され、他の枝では長さ 0 |
 | `seed` | fold 端の `B_out` の継続用 `outer_well_seed`。他の枝では成分が 0（`minimum_tau = 0`） |

@@ -24,7 +24,7 @@ module sheath_model_fixed_matching
   public :: plane_electron_reflection_threshold_ev
   public :: matching_states_at, select_combined_matching_conditions
 
-  integer, parameter :: state_version = 3
+  integer, parameter :: state_version = 4
   !> Bins of the far electrons that turn below the plane in a plane source built from a surface solution.
   integer, parameter :: turning_bins = 48
 
@@ -592,7 +592,7 @@ contains
     type(outer_well_seed) :: seed
     type(emission_source) :: saved_source
     character(len=13) :: closure
-    character(len=8) :: replacement
+    character(len=10) :: replacement
     character(len=5) :: branch
     integer :: version, iostat, n
     integer(i32) :: solves

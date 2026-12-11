@@ -3,30 +3,100 @@
 !! The far reservoir is at 0 V and neutral. The outer coordinate tau is the distance from the neutral edge;
 !! the sheath profile starts at the wall and stops short of its asymptotic neutral edge. Along an orbit the outer
 !! region relaxes the deviation from the replacement target as exp(-theta): at a fixed rate in time,
-!! theta = int sqrt(T_ref) dtau / sqrt(E + phi) with T_ref the largest far electron (core) temperature, or at a fixed
-!! rate per length, theta = int dtau along the path (model%distance).
+!! theta = int sqrt(T_ref) dtau / sqrt(E + phi) with T_ref the largest far electron (core) temperature, at a fixed
+!! rate per length, theta = int dtau along the path, or with the conserving mix of the two and amplitudes of the
+!! replacement targets that create no net electrons at any height (model%replacement, set by set_replacement).
 module sheath_model_presheath_core
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite, ieee_value, ieee_quiet_nan
   use sheath_model_constants, only: dp, i32, eps0, qe, pi
-  use sheath_model_status, only: SHEATH_OK, SHEATH_NO_PHYSICAL_SOLUTION, SHEATH_NUMERICAL_FAILURE
+  use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT, SHEATH_NO_PHYSICAL_SOLUTION, &
+      SHEATH_NUMERICAL_FAILURE
   use sheath_model_search, only: sheath_search_options
   use sheath_model_numerics, only: solve_guarded_system
   use sheath_model_fixed_orbits, only: fixed_orbits, huge_energy
   use sheath_model_fixed_results, only: presheath_result, outer_well_seed, fixed_branch_criterion
   use sheath_model_fixed_branch, only: classify_fixed_branch
   use sheath_model_outer_kinetics, only: outer_returns, profile_returns, local_returns, segment_exponent
-  use sheath_model_outer_well, only: turning_region, solve_turning_region
+  use sheath_model_outer_well, only: turning_region, solve_turning_region, interpolate
   use sheath_model_quadrature, only: scalar_function, brent_root, cumulative_trapezoid, sort_unique
   implicit none
   private
-  public :: presheath_solve
+  public :: presheath_solve, set_replacement
 
   !> Sheath segment from the wall: heights [m], potentials [V] and fields [V/m].
   type :: sheath_profile
     real(dp), allocatable :: z(:), phi(:), field(:)
   end type sheath_profile
 
+  abstract interface
+    subroutine system_residual(x, f, valid)
+      import :: dp
+      real(dp), intent(in) :: x(:)
+      real(dp), intent(out) :: f(:)
+      logical, intent(out) :: valid
+    end subroutine system_residual
+  end interface
+
 contains
+
+  !> Set the replacement law of the outer region: 'time', 'distance' or 'conserving'. The conserving law needs a far
+  !! reservoir without current (net electron flux toward the wall equal to the ion flux within 1e-6, else
+  !! SHEATH_INVALID_ARGUMENT), since every height can carry the ion flux only if the far reservoir does, and takes
+  !! kappa [V^-1/2] of its time share a / (1 - a) = kappa sqrt(-phi) from the far reservoir.
+  !!
+  !! Where only far electrons are present at a small negative potential -psi, the incoming ones hold their far values
+  !! and the electron flux equals the ion flux, the replacement creates no net electrons if a / (1 - a) = D / H.
+  !! D = 1/2 int_0^psi (F_in - F_out) dE is the net flux of the far electrons that do not reach -psi, which the
+  !! outward electrons lack against their target, and H = c (n_i - n_F) is the clock times their density excess over
+  !! the target (the far electrons carried to -psi). D / (H sqrt(psi)) tends to kappa as psi goes to 0; it is taken
+  !! from two small depths.
+  subroutine set_replacement(model, replacement, status, message)
+    type(fixed_orbits), intent(inout) :: model
+    character(len=*), intent(in) :: replacement
+    integer(i32), intent(out) :: status
+    character(len=*), intent(out) :: message
+    real(dp) :: far_flux, psi, kappa
+    integer :: j
+    status = SHEATH_OK
+    message = ''
+    model%replacement = replacement
+    model%kappa = 0.0_dp
+    if (trim(replacement) /= 'conserving') return
+    far_flux = 0.0_dp
+    do j = 1, size(model%q)
+      far_flux = far_flux + model%qw(j)*model%q(j)*model%wind_difference(model%q(j)**2)
+    end do
+    if (.not. abs(far_flux - model%ion_flux) <= 1e-6_dp*model%ion_flux) then
+      status = SHEATH_INVALID_ARGUMENT
+      write (message, '(a,es13.6,a)') 'The conserving replacement needs a far reservoir without current: its net '// &
+          'electron flux toward the wall is ', far_flux/model%ion_flux, ' of the ion flux.'
+      return
+    end if
+    psi = 1e-3_dp*model%clock**2
+    kappa = 2.0_dp*ratio(psi) - ratio(2.0_dp*psi)
+    if (.not. ieee_is_finite(kappa) .or. .not. kappa >= 0.0_dp) then
+      status = SHEATH_NO_PHYSICAL_SOLUTION
+      message = 'The conserving replacement has no time share: just below 0 V the far electrons carried there do '// &
+          'not fall short of the ion density with a net flux toward the wall.'
+      return
+    end if
+    model%kappa = kappa
+  contains
+    real(dp) function ratio(depth)
+      real(dp), intent(in) :: depth
+      real(dp) :: root, q, lacking, target
+      integer :: m
+      root = sqrt(depth)
+      lacking = 0.0_dp
+      do m = 1, size(model%x)
+        q = root*model%x(m)
+        lacking = lacking + model%w(m)*q*model%wind_difference(q*q)
+      end do
+      lacking = root*lacking
+      target = model%passing(depth, 0.0_dp, 1) + model%passing(depth, 0.0_dp, -1)
+      ratio = lacking/(model%clock*(model%ions(-depth) - target)*root)
+    end function ratio
+  end subroutine set_replacement
 
   !> Solve one branch (A, B_out, B_nw, C). A valley at or below 0 V (A) decouples the sheath from the outer region and
   !! starts from the hypothetical neutral valley of the branch criterion; a positive valley (A), no valley (B_nw) and
@@ -56,7 +126,7 @@ contains
 
     select case (trim(branch))
     case ('C')
-      call weak_emission(model, far_tau, result, status, message, fixed_wall)
+      call weak_emission(model, far_tau, nodes, result, status, message, fixed_wall)
       return
     case ('B_nw')
       call coupled(model, 'B_nw', nodes, far_tau, result, status, message, fixed_wall)
@@ -88,7 +158,7 @@ contains
     worst = SHEATH_NO_PHYSICAL_SOLUTION
     if (trim(branch) == 'A') then
       if (found) then
-        call inside_well(model, depth, far_tau, result, status, message, fixed_wall)
+        call inside_well(model, depth, far_tau, nodes, result, status, message, fixed_wall)
         if (status == SHEATH_OK) return
         call note('Valley at or below 0 V: ')
       end if
@@ -305,8 +375,8 @@ contains
     real(dp), intent(out) :: max_error
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
-    real(dp), allocatable :: energy(:), theta(:), change(:), low(:), high(:), widths(:)
-    real(dp) :: scale, step, dtau, last, slope, floor, guess, phi, other, ceiling
+    real(dp), allocatable :: energy(:), theta(:), change(:), low(:), high(:), widths(:), shares(:)
+    real(dp) :: scale, step, dtau, last, slope, floor, guess, phi, other, ceiling, share
     integer :: n, j, k
     logical :: found, below
 
@@ -315,11 +385,12 @@ contains
     low = min(potentials(:n - 1), potentials(2:))
     high = max(potentials(:n - 1), potentials(2:))
     widths = taus(2:) - taus(:n - 1)
+    shares = model%time_share(low, high)
     allocate (theta(size(energy)), change(size(energy)))
     do j = 1, size(energy)
       theta(j) = 0.0_dp
       do k = 1, n - 1
-        theta(j) = theta(j) + segment_exponent(energy(j), low(k), high(k), widths(k), model%clock, model%distance)
+        theta(j) = theta(j) + segment_exponent(energy(j), low(k), high(k), widths(k), model%clock, shares(k))
       end do
       change(j) = model%qw(j)*model%q(j)*(model%photo(energy(j), wall) - model%wind(energy(j), -1))
     end do
@@ -363,13 +434,14 @@ contains
         cycle
       end if
       max_error = max(max_error, abs(excess(phi)))
+      share = model%time_share(min(last, phi), max(last, phi))
       do j = 1, size(energy)
-        theta(j) = theta(j) + segment_exponent(energy(j), min(last, phi), max(last, phi), dtau, model%clock, &
-            model%distance)
+        theta(j) = theta(j) + segment_exponent(energy(j), min(last, phi), max(last, phi), dtau, model%clock, share)
       end do
       low = [low, min(last, phi)]
       high = [high, max(last, phi)]
       widths = [widths, dtau]
+      shares = [shares, share]
       taus = [taus, taus(n) + dtau]
       potentials = [potentials, phi]
       n = n + 1
@@ -381,11 +453,12 @@ contains
   contains
     real(dp) function excess(p)
       real(dp), intent(in) :: p
-      real(dp) :: escaping, now
+      real(dp) :: escaping, now, trial_share
       integer :: i
       escaping = 0.0_dp
+      trial_share = model%time_share(min(last, p), max(last, p))
       do i = 1, size(energy)
-        now = theta(i) + segment_exponent(energy(i), min(last, p), max(last, p), dtau, model%clock, model%distance)
+        now = theta(i) + segment_exponent(energy(i), min(last, p), max(last, p), dtau, model%clock, trial_share)
         escaping = escaping + change(i)*exp(-now)/sqrt(energy(i) + p)
       end do
       excess = model%passing(-p, 0.0_dp, 1) + model%passing(-p, 0.0_dp, -1) + model%trapped_density(p) + escaping &
@@ -397,9 +470,10 @@ contains
     real(dp) function turned_back(p)
       real(dp), intent(in) :: p
       real(dp), allocatable :: speeds(:)
-      real(dp) :: bottom, angle, speed, weight, e, th, width
+      real(dp) :: bottom, angle, speed, weight, e, th, width, trial_share
       integer :: i, m, s
       bottom = max(0.0_dp, -p)
+      trial_share = model%time_share(min(last, p), max(last, p))
       speeds = sort_unique(sqrt(min(max([bottom, -last, depth] + p, bottom + p), depth + p)))
       turned_back = 0.0_dp
       do i = 1, size(speeds) - 1
@@ -410,10 +484,10 @@ contains
           weight = width*pi*sin(angle)*cos(angle)*model%w(m)
           e = speed*speed - p
           ! Residence exponent from the last turning point (or the edge) to here, the new segment included.
-          th = segment_exponent(e, min(last, p), max(last, p), dtau, model%clock, model%distance)
+          th = segment_exponent(e, min(last, p), max(last, p), dtau, model%clock, trial_share)
           if (e + min(last, p) >= 0.0_dp) then
             do s = size(low), 1, -1
-              th = th + segment_exponent(e, low(s), high(s), widths(s), model%clock, model%distance)
+              th = th + segment_exponent(e, low(s), high(s), widths(s), model%clock, shares(s))
               if (e + low(s) < 0.0_dp) exit
             end do
           end if
@@ -423,18 +497,162 @@ contains
     end function turned_back
   end subroutine march
 
+  !> Root of a square system from start and its largest residual. The far nodes barely feel their amplitudes, so where
+  !! the Newton iteration stalls a Levenberg-Marquardt pass is tried from its result (or from the start, if that went
+  !! far).
+  subroutine solve_square(n, start, residual, solution, norm)
+    integer, intent(in) :: n
+    real(dp), intent(in) :: start(n)
+    procedure(system_residual) :: residual
+    real(dp), intent(out) :: solution(n), norm
+    type(sheath_search_options) :: options
+    real(dp) :: other(n), other_norm
+    integer :: iterations
+    logical :: converged
+    options%residual_tolerance = 1e-12_dp
+    options%max_iterations = 60
+    options%max_backtracks = 30
+    call solve_guarded_system(n, start, residual, options, solution, norm, iterations, converged)
+    if (norm < 1e-9_dp) return
+    options%method = 'lm'
+    options%max_iterations = 30
+    if (norm < 1e-4_dp) then
+      call solve_guarded_system(n, solution, residual, options, other, other_norm, iterations, converged)
+    else
+      call solve_guarded_system(n, start, residual, options, other, other_norm, iterations, converged)
+    end if
+    if (other_norm < norm) then
+      solution = other
+      norm = other_norm
+    end if
+  end subroutine solve_square
+
+  !> Outer potentials and amplitudes on the last new nodes of tau that keep the electron flux of the node before them.
+  !! potential and amplitude enter with the nodes and intervals already solved (at least the edge) and return with
+  !! all of them. The equations are neutrality at every new node and the same electron flux there as at the last
+  !! solved node, in one quadrature. The start is interpolated from a profile (start_tau, start_potential) solved with
+  !! amplitude 1. error is the largest neutrality residual; neutrality is also checked halfway between the new nodes.
+  subroutine conserve_outer(model, tau, wall, floor, start_tau, start_potential, new, potential, amplitude, error, &
+      status, message)
+    type(fixed_orbits), intent(in) :: model
+    real(dp), intent(in) :: tau(:), wall, floor, start_tau(:), start_potential(:)
+    integer, intent(in) :: new
+    real(dp), allocatable, intent(inout) :: potential(:), amplitude(:)
+    real(dp), intent(out) :: error
+    integer(i32), intent(out) :: status
+    character(len=*), intent(out) :: message
+    type(outer_returns) :: probe
+    real(dp) :: state(2*new), solution(2*new), f(2*new), mismatch(new), tail, norm
+    real(dp) :: fixed(size(tau) - new), fixed_amplitude(size(tau) - new - 1)
+    real(dp) :: probe_tau(size(tau) + new), probe_potential(size(tau) + new), probe_amplitude(size(tau) + new - 1)
+    integer :: first, k
+    logical :: valid
+
+    ! The nodes 1..first are solved; the new ones follow.
+    first = size(tau) - new
+    tail = max(1.0_dp, 0.25_dp*tau(size(tau)))
+    fixed = potential
+    fixed_amplitude = amplitude
+    do k = 1, new
+      state(k) = interpolate(start_tau, start_potential, tau(first + k))
+    end do
+    state(new + 1:) = 1.0_dp
+    call solve_square(2*new, state, residual, solution, norm)
+    status = SHEATH_NUMERICAL_FAILURE
+    if (.not. norm < 1e-8_dp) then
+      write (message, '(a,es9.2,a)') 'The conserving outer collocation did not converge (residual ', min(norm, 1e99_dp), &
+          ').'
+      return
+    end if
+    potential = [fixed, solution(:new)]
+    amplitude = [fixed_amplitude, solution(new + 1:)]
+    probe_tau(:first) = tau(:first)
+    probe_potential(:first) = fixed
+    probe_amplitude(:first - 1) = fixed_amplitude
+    do k = 1, new
+      probe_tau(first + 2*k - 1) = 0.5_dp*(tau(first + k - 1) + tau(first + k))
+      probe_potential(first + 2*k - 1) = 0.5_dp*(potential(first + k - 1) + potential(first + k))
+      probe_tau(first + 2*k) = tau(first + k)
+      probe_potential(first + 2*k) = potential(first + k)
+      probe_amplitude(first + 2*k - 2:first + 2*k - 1) = solution(new + k)
+    end do
+    call profile_returns(model, probe_tau, probe_potential, tail, wall, floor, probe, probe_amplitude)
+    do k = 1, new
+      mismatch(k) = abs(probe%node_density(model, first + 2*k - 1) - model%ions(probe_potential(first + 2*k - 1)))
+    end do
+    if (maxval(mismatch) > 1e-2_dp) then
+      write (message, '(a,es9.2,a,es9.2,a)') 'The outer neutral potential jumps between nodes (midpoint residual ', &
+          maxval(mismatch), ' at tau=', probe_tau(first + 2*maxloc(mismatch, 1) - 1), ').'
+      return
+    end if
+    call residual(solution, f, valid)
+    error = maxval(abs(f(:new)))
+    status = SHEATH_OK
+    message = ''
+  contains
+    subroutine residual(values, f, valid)
+      real(dp), intent(in) :: values(:)
+      real(dp), intent(out) :: f(:)
+      logical, intent(out) :: valid
+      type(outer_returns) :: profile
+      real(dp), allocatable :: flux(:)
+      integer :: j
+      valid = .false.
+      f = 1e2_dp
+      if (.not. all(ieee_is_finite(values))) return
+      if (maxval(values(:new)) >= model%ion_limit) return
+      if (.not. (minval(values(new + 1:)) > 0.0_dp .and. maxval(values(new + 1:)) <= 3.0_dp)) return
+      call profile_returns(model, tau, [fixed, values(:new)], tail, wall, floor, profile, &
+          [fixed_amplitude, values(new + 1:)])
+      call profile%node_fluxes(model, flux)
+      do j = 1, new
+        f(j) = profile%node_density(model, first + j) - model%ions(values(j))
+        f(new + j) = flux(first + j) - flux(first)
+      end do
+      valid = all(ieee_is_finite(f))
+    end subroutine residual
+  end subroutine conserve_outer
+
+  !> Conserving outer profile above a sheath that no outer electron but the incoming far ones enters (A with a
+  !! negative edge, C): the wall, valley and edge stay, and the outer potential is solved on
+  !! tau = extent * (k / (nodes - 1))**3 from the profile (taus, outer) marched with amplitude 1, which the solved
+  !! nodes replace.
+  subroutine conserve_decoupled(model, wall, floor, nodes, extent, taus, outer, amplitude, error, status, message)
+    type(fixed_orbits), intent(in) :: model
+    real(dp), intent(in) :: wall, floor, extent
+    integer, intent(in) :: nodes
+    real(dp), allocatable, intent(inout) :: taus(:), outer(:)
+    real(dp), allocatable, intent(out) :: amplitude(:)
+    real(dp), intent(out) :: error
+    integer(i32), intent(out) :: status
+    character(len=*), intent(out) :: message
+    real(dp), allocatable :: potential(:)
+    real(dp) :: grid(nodes)
+    integer :: k
+    do k = 1, nodes
+      grid(k) = extent*(real(k - 1, dp)/real(nodes - 1, dp))**3
+    end do
+    potential = outer(:1)
+    allocate (amplitude(0))
+    call conserve_outer(model, grid, wall, floor, taus, outer, nodes - 1, potential, amplitude, error, status, message)
+    if (status /= SHEATH_OK) return
+    taus = grid
+    outer = potential
+  end subroutine conserve_decoupled
+
   !> Branch A with a valley at or below 0 V, near the hint from the branch criterion: the sheath decouples from the
   !! outer region, which no emitted electron turns in. With fixed_wall the wall potential is prescribed instead of the
   !! zero-current barrier.
-  subroutine inside_well(model, depth_hint, extent, result, status, message, fixed_wall)
+  subroutine inside_well(model, depth_hint, extent, nodes, result, status, message, fixed_wall)
     type(fixed_orbits), intent(in) :: model
     real(dp), intent(in) :: depth_hint, extent
+    integer, intent(in) :: nodes
     type(presheath_result), intent(out) :: result
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
     real(dp), intent(in), optional :: fixed_wall
     type(sheath_profile) :: left, right
-    real(dp), allocatable :: taus(:), outer(:)
+    real(dp), allocatable :: taus(:), outer(:), amplitude(:)
     real(dp) :: depth_left, depth_right, value_left, value_right, window_depth, window_value
     real(dp) :: d, h, band, wall, err, edge, ratio, candidate_depth, candidate_wall
     integer, parameter :: shallow_size = 30, scan_size = shallow_size + 90
@@ -483,10 +701,20 @@ contains
     if (.not. ok) return
     call check_wall(model, wall, -d, status, message)
     if (status /= SHEATH_OK) return
+    if (model%replacement == 'conserving' .and. band >= 0.0_dp) then
+      ! Bound electrons then enter the sheath, whose valley, edge and outer amplitudes must be solved together.
+      status = SHEATH_NO_PHYSICAL_SOLUTION
+      message = 'The conserving replacement does not solve an edge at or above 0 V over a valley at or below 0 V.'
+      return
+    end if
     taus = [0.0_dp]
     outer = [band]
     call march(model, d, wall, extent, taus, outer, err, status, message)
     if (status /= SHEATH_OK) return
+    if (model%replacement == 'conserving') then
+      call conserve_decoupled(model, wall, -d, nodes, extent, taus, outer, amplitude, err, status, message)
+      if (status /= SHEATH_OK) return
+    end if
     call sheath_segment(model, surface, -d, wall, 1, .false., .false., left, status, message)
     if (status /= SHEATH_OK) return
     call sheath_segment(model, upstream, -d, band, 1, .true., .false., right, status, message)
@@ -497,7 +725,8 @@ contains
     result%sheath_potential_v = [left%phi(nl:1:-1), right%phi(2:)]
     result%sheath_field_v_m = [left%field(nl:1:-1), -right%field(2:)]
     call finish(model, 'A', wall, band, .true., -d, taus, outer, &
-        valley_current(model, d, model%emission%flux_above(wall + d)), err, result, status, message)
+        valley_current(model, d, model%emission%flux_above(wall + d)), err, result, status, message, &
+        amplitude=amplitude)
   contains
     !> Wall potential for a valley at depth: prescribed, or from the zero-current barrier.
     subroutine wall_of(depth, w, good)
@@ -662,9 +891,11 @@ contains
     character(len=*), intent(out) :: message
     real(dp), intent(in), optional :: fixed_wall
     type(turning_region) :: region
+    type(outer_well_seed) :: solved
     type(sheath_profile) :: inner
-    real(dp), allocatable :: taus(:), outer(:)
+    real(dp), allocatable :: taus(:), outer(:), amplitude(:), start_tau(:), start(:)
     real(dp) :: depth, wall, band, err
+    integer :: m, k
     logical :: ok
 
     status = SHEATH_NUMERICAL_FAILURE
@@ -685,12 +916,40 @@ contains
     outer = region%potential_v
     call march(model, depth, wall, region%tau(size(region%tau)) + extent, taus, outer, err, status, message)
     if (status /= SHEATH_OK) return
+    if (model%replacement == 'conserving') then
+      ! The solution with amplitude 1 seeds the turning region and the profile beyond the valley. Beyond it the nodes
+      ! are fixed and spaced quadratically: the density of the electrons turning at the valley varies as a square
+      ! root there, and a thin interval next to it makes the neutral root ill-conditioned.
+      m = size(region%tau)
+      start_tau = taus(m:) - region%tau(m)
+      start = outer(m:)
+      solved = region%seed
+      status = SHEATH_NUMERICAL_FAILURE
+      call solve_turning_region(model, solved, nodes, region, ok, message, fixed_wall, conserve=.true.)
+      if (.not. ok) return
+      depth = region%seed%minimum_depth_v
+      if (region%seed%band_above_minimum_v <= 1e-9_dp*depth) then
+        status = SHEATH_NO_PHYSICAL_SOLUTION
+        message = 'The fold edge lies on the outer valley (the A solution).'
+        return
+      end if
+      wall = region%wall
+      band = region%seed%band_above_minimum_v - depth
+      call check_wall(model, wall, band, status, message)
+      if (status /= SHEATH_OK) return
+      taus = [region%tau, (region%tau(m) + extent*(real(k, dp)/real(nodes - 1, dp))**2, k=1, nodes - 1)]
+      outer = region%potential_v
+      amplitude = region%amplitude
+      call conserve_outer(model, taus, wall, band, region%tau(m) + start_tau, start, nodes - 1, outer, amplitude, &
+          err, status, message)
+      if (status /= SHEATH_OK) return
+    end if
     call sheath_segment(model, excess, band, wall, 1, .false., .true., inner, status, message)
     if (status /= SHEATH_OK) return
     call flip(inner, result)
     result%seed = region%seed
     call finish(model, 'B_out', wall, band, .true., -depth, taus, outer, region%current, &
-        max(err, region%neutrality_error), result, status, message, region%returns)
+        max(err, region%neutrality_error), result, status, message, region%returns, amplitude)
   contains
     real(dp) function excess(h)
       real(dp), intent(in) :: h
@@ -702,7 +961,9 @@ contains
   !! The unknowns are the outer potentials at tau = extent * (k / (nodes - 1))**3, the wall potential (unless
   !! fixed_wall prescribes it) and for A the valley potential; the equations are neutrality at every node, zero wall
   !! current (unless prescribed) and for A a field-free edge (zero Sagdeev area above the valley). Seeds come from the
-  !! local closure with eta = 1, 0.5 and 0.
+  !! local closure with eta = 1, 0.5 and 0. With the conserving replacement the solution with amplitude 1 is refined
+  !! with the amplitudes of the intervals as further unknowns, from the same electron flux at every node as at the
+  !! edge, where the wall equation sets it.
   subroutine coupled(model, branch, nodes, extent, result, status, message, fixed_wall)
     type(fixed_orbits), intent(in) :: model
     character(len=*), intent(in) :: branch
@@ -716,10 +977,10 @@ contains
     type(outer_returns) :: profile
     real(dp), parameter :: etas(3) = [1.0_dp, 0.5_dp, 0.0_dp]
     real(dp) :: tau(nodes), start(nodes), seeds(3, 3), tail, norm, bump, wall, floor
-    real(dp), allocatable :: state(:), solution(:)
+    real(dp), allocatable :: state(:), solution(:), refined(:)
     character(len=len(message)) :: failure
     integer(i32) :: failure_status
-    integer :: n, i, k, count, seed_count, iterations
+    integer :: n, i, k, m, count, seed_count, iterations
     logical :: valley, prescribed, converged, ok
 
     prescribed = present(fixed_wall)
@@ -770,7 +1031,20 @@ contains
         if (valley) state = [state, seeds(3, i)]
         call solve_guarded_system(n, state, residual, options, solution, norm, iterations, converged)
         if (.not. (norm < 1e-9_dp)) cycle
-        call accept(solution, status, message)
+        if (model%replacement == 'conserving') then
+          state = [solution, (1.0_dp, m=1, count - 1)]
+          if (.not. allocated(refined)) allocate (refined(size(state)))
+          call solve_square(size(state), state, residual, refined, norm)
+          if (.not. norm < 1e-8_dp) then
+            write (failure, '(a,es9.2,a)') 'The conserving outer collocation did not converge (residual ', &
+                min(norm, 1e99_dp), ').'
+            failure_status = SHEATH_NUMERICAL_FAILURE
+            cycle
+          end if
+          call accept(refined, status, message)
+        else
+          call accept(solution, status, message)
+        end if
         if (status == SHEATH_OK) return
         failure = message
         failure_status = status
@@ -789,7 +1063,7 @@ contains
         wall = values(count + 1)
       end if
       if (valley) then
-        floor = values(size(values))
+        floor = values(n)
       else
         floor = p(1)
       end if
@@ -807,16 +1081,24 @@ contains
       call unpack(values, p, wall, floor)
       if (.not. (0.0_dp < floor .and. floor <= p(1) .and. p(1) < wall .and. wall < model%ion_limit)) return
       if (maxval(p) >= model%ion_limit .or. (valley .and. floor >= p(1))) return
-      call profile_returns(model, tau, p, tail, wall, floor, profile)
+      ! A state longer than the n unknowns of the plain laws carries the amplitudes of the intervals.
+      if (size(values) > n) then
+        if (.not. (minval(values(n + 1:)) > 0.0_dp .and. maxval(values(n + 1:)) <= 3.0_dp)) return
+        call profile_returns(model, tau, p, tail, wall, floor, profile, values(n + 1:))
+      else
+        call profile_returns(model, tau, p, tail, wall, floor, profile)
+      end if
       call equations(profile, p, wall, floor, f)
       valid = all(ieee_is_finite(f))
     end subroutine residual
 
-    !> Neutrality at the nodes, then the wall current (unless prescribed) and the edge condition of A.
+    !> Neutrality at the nodes, then the wall current (unless prescribed) and the edge condition of A; with amplitudes,
+    !! the same electron flux at every node as at the edge.
     subroutine equations(profile, p, wall, floor, f)
       type(outer_returns), intent(in) :: profile
       real(dp), intent(in) :: p(count), wall, floor
       real(dp), intent(out) :: f(:)
+      real(dp), allocatable :: flux(:)
       real(dp) :: span
       integer :: j, m
       do j = 1, count
@@ -835,6 +1117,10 @@ contains
               span*model%x(m)**2)
         end do
       end if
+      if (profile%scaled) then
+        call profile%node_fluxes(model, flux)
+        f(n + 1:) = flux(2:) - flux(1)
+      end if
     end subroutine equations
 
     !> Accept a converged state; profile, wall and floor of the host hold it for the sheath segments.
@@ -844,10 +1130,12 @@ contains
       character(len=*), intent(out) :: text
       type(outer_returns) :: probe
       type(sheath_profile) :: left, right
+      real(dp), allocatable :: amplitude(:)
       real(dp) :: p(count), dip, mismatch(count - 1), current, error, minimum
-      real(dp) :: f(n), probe_tau(2*count - 1), probe_p(2*count - 1)
+      real(dp) :: f(size(values)), probe_tau(2*count - 1), probe_p(2*count - 1), probe_amplitude(2*count - 2)
       integer :: nl, nr, k
       call unpack(values, p, wall, floor)
+      if (size(values) > n) amplitude = values(n + 1:)
       dip = minval(p)
       st = SHEATH_NO_PHYSICAL_SOLUTION
       if (trim(branch) /= 'A' .and. p(2) > p(1)) then
@@ -866,7 +1154,13 @@ contains
       probe_p(1 :: 2) = p
       probe_tau(2 :: 2) = 0.5_dp*(tau(:count - 1) + tau(2:))
       probe_p(2 :: 2) = 0.5_dp*(p(:count - 1) + p(2:))
-      call profile_returns(model, probe_tau, probe_p, tail, wall, floor, probe)
+      if (allocated(amplitude)) then
+        probe_amplitude(1 :: 2) = amplitude
+        probe_amplitude(2 :: 2) = amplitude
+        call profile_returns(model, probe_tau, probe_p, tail, wall, floor, probe, probe_amplitude)
+      else
+        call profile_returns(model, probe_tau, probe_p, tail, wall, floor, probe)
+      end if
       do k = 1, count - 1
         mismatch(k) = abs(probe%node_density(model, 2*k) - model%ions(probe_p(2*k)))
       end do
@@ -881,7 +1175,7 @@ contains
             maxval(mismatch), ' at tau=', probe_tau(2*maxloc(mismatch, 1)), ').'
         return
       end if
-      call profile_returns(model, tau, p, tail, wall, floor, profile)
+      call profile_returns(model, tau, p, tail, wall, floor, profile, amplitude)
       f = 0.0_dp
       call equations(profile, p, wall, floor, f)
       current = profile%wall_flux(model) - model%emission%flux_above(wall - floor) - model%ion_flux
@@ -906,7 +1200,7 @@ contains
         minimum = dip
       end if
       call finish(model, branch, wall, p(1), trim(branch) /= 'B_nw', minimum, tau, p, current, error, result, st, &
-          text, profile)
+          text, profile, amplitude)
     end subroutine accept
 
     real(dp) function wall_excess(h)
@@ -1049,15 +1343,16 @@ contains
   !! field vanishes there; an electron-rich layer at the wall (a plane just above a valley) lies inside the sheath
   !! and only lowers the wall field. When it would need an imaginary wall field, the first integral is negative and
   !! the valley lies above the wall (branch A).
-  subroutine weak_emission(model, extent, result, status, message, fixed_wall)
+  subroutine weak_emission(model, extent, nodes, result, status, message, fixed_wall)
     type(fixed_orbits), intent(in) :: model
     real(dp), intent(in) :: extent
+    integer, intent(in) :: nodes
     type(presheath_result), intent(out) :: result
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
     real(dp), intent(in), optional :: fixed_wall
     type(sheath_profile) :: inner
-    real(dp), allocatable :: taus(:), outer(:)
+    real(dp), allocatable :: taus(:), outer(:), amplitude(:)
     real(dp) :: top, d, edge, err
     integer :: n
     logical :: ok
@@ -1084,13 +1379,18 @@ contains
     outer = [-edge]
     call march(model, d, -d, extent, taus, outer, err, status, message)
     if (status /= SHEATH_OK) return
+    if (model%replacement == 'conserving') then
+      call conserve_decoupled(model, -d, -d, nodes, extent, taus, outer, amplitude, err, status, message)
+      if (status /= SHEATH_OK) return
+    end if
     call sheath_segment(model, inner_excess, -edge, -d, -1, .false., .true., inner, status, message)
     if (status /= SHEATH_OK) return
     n = size(inner%z)
     result%sheath_z_m = inner%z(n) - inner%z(n:1:-1)
     result%sheath_potential_v = inner%phi(n:1:-1)
     result%sheath_field_v_m = -inner%field(n:1:-1)
-    call finish(model, 'C', -d, -edge, .true., -d, taus, outer, balance(d), err, result, status, message)
+    call finish(model, 'C', -d, -edge, .true., -d, taus, outer, balance(d), err, result, status, message, &
+        amplitude=amplitude)
   contains
     real(dp) function balance(depth)
       real(dp), intent(in) :: depth
@@ -1218,9 +1518,10 @@ contains
   end subroutine sheath_segment
 
   !> Fill the result; the outer potential must return to the far 0 V. With returns, the emitted electrons that turn
-  !! in the outer region and return replaced are tabulated.
+  !! in the outer region and return replaced are tabulated. amplitude holds the amplitudes of the replacement targets
+  !! on the intervals between the outer nodes when they were solved (an unallocated actual argument is absent).
   subroutine finish(model, branch, wall, band, has_minimum, minimum, taus, outer, current, error, result, status, &
-      message, returns)
+      message, returns, amplitude)
     type(fixed_orbits), intent(in) :: model
     character(len=*), intent(in) :: branch
     real(dp), intent(in) :: wall, band, minimum, taus(:), outer(:), current, error
@@ -1229,8 +1530,12 @@ contains
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
     type(outer_returns), intent(in), optional :: returns
-    real(dp), allocatable :: energy(:), phase(:), interval(:)
-    real(dp) :: end_potential, unit
+    real(dp), intent(in), optional :: amplitude(:)
+    type(outer_returns) :: profile
+    real(dp), allocatable :: energy(:), phase(:), interval(:), fluxes(:)
+    real(dp) :: end_potential, unit, floor
+    integer :: n, k
+    n = size(outer)
     end_potential = outer(size(outer))
     if (abs(end_potential) > 0.01_dp*model%clock**2) then
       ! The far reservoir can have another neutral potential, which the outer region then settles at.
@@ -1242,13 +1547,25 @@ contains
     unit = model%speed*model%density
     result%valid = .true.
     result%branch = branch
-    result%replacement = merge('distance', 'time    ', model%distance)
+    result%replacement = model%replacement
     result%wall_potential_v = wall
     result%band_potential_v = band
     result%has_minimum = has_minimum
     result%minimum_potential_v = minimum
     result%outer_tau = taus
     result%outer_potential_v = outer
+    ! Emission above -floor leaves the sheath: the valley for A and the wall for C, the edge otherwise.
+    floor = merge(minimum, band, branch == 'A' .or. branch == 'C')
+    call profile_returns(model, taus, outer, max(1.0_dp, 0.25_dp*taus(size(taus))), wall, floor, profile, amplitude)
+    call profile%node_fluxes(model, fluxes)
+    result%outer_current_a_m2 = (fluxes - model%ion_flux)*qe*unit
+    result%outer_time_share = model%time_share(min(outer(:n - 1), outer(2:)), max(outer(:n - 1), outer(2:)))
+    if (present(amplitude)) then
+      result%outer_amplitude = amplitude
+    else
+      result%outer_amplitude = [(1.0_dp, k=1, n - 1)]
+    end if
+    result%time_share_coefficient = model%kappa
     result%current_residual_a_m2 = current*qe*unit
     result%outer_neutrality_residual_m3 = error*model%density
     result%wall_field_v_m = result%sheath_field_v_m(1)

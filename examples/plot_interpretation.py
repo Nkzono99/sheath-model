@@ -1,4 +1,4 @@
-"""Draw the qualitative diagrams for docs/interpretation.md."""
+"""Draw the qualitative diagrams for docs/interpretation.md and the replacement diagram of docs/model.md."""
 
 import argparse
 from pathlib import Path
@@ -7,7 +7,8 @@ from plot_schematics import BLUE, GRID, INK, MUTED, ORANGE, OUTER, save, smooth_
 
 import matplotlib.pyplot as plt
 from matplotlib import font_manager
-from matplotlib.patches import Circle, Patch
+from matplotlib.lines import Line2D
+from matplotlib.patches import Circle, Patch, Rectangle
 import numpy as np
 
 
@@ -205,24 +206,205 @@ def lunar_connection(output):
     save(fig, output, "interpretation_lunar_connection")
 
 
+def far_electrons(energy, inward, temperature, drift):
+    """Far Maxwellian drifting toward the wall, by far normal energy [eV]; peak 1, speeds in sqrt(eV)."""
+    speed = np.sqrt(np.maximum(energy, 0.0))
+    return np.exp(-((speed - drift if inward else speed + drift) ** 2) / temperature)
+
+
+def area(values, grid):
+    return float(np.sum(0.5 * (values[1:] + values[:-1]) * np.diff(grid)))
+
+
+def velocity_axis(axis, limit, top, note):
+    """One height of the outer region: v_z < 0 moves toward the wall, v_z > 0 away from it."""
+    axis.set(xlim=(-limit, limit), ylim=(0, top), xticks=[], yticks=[])
+    axis.spines[["top", "right", "left"]].set_visible(False)
+    axis.spines["bottom"].set_color(INK)
+    axis.axvline(0, color=GRID, lw=1, zorder=0)
+    axis.set_title(note, loc="left", color=INK, fontsize=10, pad=6, linespacing=1.35)
+
+
+def shade(axis, speed, actual, target):
+    """Blue where the replacement removes electrons (above the target), orange where it adds them."""
+    axis.fill_between(speed, target, actual, where=actual >= target, color=BLUE, alpha=0.32, lw=0)
+    axis.fill_between(speed, target, actual, where=actual <= target, color=ORANGE, alpha=0.32, lw=0)
+
+
+def conserving_replacement(output):
+    electron, charge = 9.1093837e-31, 1.602176634e-19
+    emitted = 2.2  # photoelectron temperature [eV]
+    energies = np.linspace(0.0, 400.0, 400_001)
+
+    fig = plt.figure(figsize=(11.8, 6.5))
+    fig.text(0.045, 0.94, "数を保存する置換：率の割合と置換先の倍率", size=20, weight="bold", color=INK)
+    fig.text(0.985, 0.947, "模式図", ha="right", size=10, color=MUTED)
+    side = fig.add_gridspec(2, 1, left=0.045, right=0.25, top=0.795, bottom=0.36, hspace=0.5,
+                            height_ratios=(1.0, 0.62))
+    panels = fig.add_gridspec(2, 2, left=0.315, right=0.985, top=0.765, bottom=0.215, wspace=0.13, hspace=0.42)
+    place, current = fig.add_subplot(side[0]), fig.add_subplot(side[1])
+    below = (fig.add_subplot(panels[0, 0]), fig.add_subplot(panels[1, 0]))
+    above = (fig.add_subplot(panels[0, 1]), fig.add_subplot(panels[1, 1]))
+    fig.text(0.045, 0.845, "外側領域のどの高さでも", size=13, weight="bold", color=INK)
+    fig.text(0.315, 0.845, r"電位が負の高さ：2 つの率を割合 $a$ で混ぜる", size=13, weight="bold", color=INK)
+    fig.text(0.662, 0.845, r"電位が正の高さ：置換先に倍率 $\gamma$ を掛ける", size=13, weight="bold", color=INK)
+
+    # One height of the outer region: the replacement removes and supplies electrons; ions pass through.
+    place.set(xlim=(0, 1), ylim=(0, 1), xticks=[], yticks=[])
+    place.spines[:].set_visible(False)
+    place.axvspan(0.22, 1.0, color=OUTER, zorder=0)
+    place.axvline(0, color=INK, lw=1)
+    place.axvline(0.22, color=GRID, lw=1)
+    place.add_patch(Rectangle((0.52, 0.2), 0.14, 0.6, facecolor="white", edgecolor=MUTED, lw=1.0, zorder=1))
+    place.text(0.11, 0.08, "シース", ha="center", va="center", size=9.5, color=MUTED)
+    place.text(0.985, 0.93, "外側領域", ha="right", va="center", size=9.5, color=MUTED)
+    place.annotate("", (0.59, 0.99), (0.59, 0.66), arrowprops={"arrowstyle": "->", "color": BLUE, "lw": 2.2})
+    place.annotate("", (0.59, 0.36), (0.59, 0.02), arrowprops={"arrowstyle": "->", "color": ORANGE, "lw": 2.2})
+    place.text(0.5, 0.86, "消える電子", ha="right", va="center", size=10.5, color=BLUE)
+    place.text(0.7, 0.12, "入る電子", ha="left", va="center", size=10.5, color=ORANGE)
+    place.text(0.59, 0.51, "＝", ha="center", va="center", size=13, color=INK, zorder=3)
+    place.annotate("", (0.03, 0.4), (0.47, 0.4), arrowprops={"arrowstyle": "->", "color": MUTED, "lw": 1.4})
+    place.text(0.03, 0.47, "イオン\n（置き換えない）", va="bottom", size=9.5, color=MUTED, linespacing=1.3)
+    place.text(0, -0.05, "壁", transform=place.get_xaxis_transform(), va="top", color=MUTED, size=10)
+    place.text(1, -0.05, "遠方", transform=place.get_xaxis_transform(), ha="right", va="top", color=MUTED, size=10)
+
+    current.set(xlim=(0, 1), ylim=(-0.55, 1.75), xticks=[], yticks=[])
+    current.set_title("外側を流れる電流", loc="left", color=INK, fontsize=10.5, pad=6)
+    current.spines[:].set_visible(False)
+    current.axvline(0, color=INK, lw=1)
+    current.axvline(0.22, color=GRID, lw=1)
+    height = np.linspace(0.22, 1.0, 120)
+    step = (height - 0.22) / 0.78
+    current.plot(height, 4.2 * step * np.exp(-4.2 * step) / np.exp(-1.0), color=MUTED, lw=2.0)
+    current.plot([0.0, 1.0], [0, 0], color=ORANGE, lw=2.4)
+    current.text(0.985, 1.38, "距離に比例する置換\nイオン電流の 1% まで", ha="right", va="center", size=9.5,
+                 color=MUTED, linespacing=1.3)
+    current.text(0.985, -0.33, "数を保存する置換：0", ha="right", va="center", size=9.5, color=ORANGE)
+
+    fig.legend(handles=[Line2D([], [], color=INK, lw=2.2, label="準中性域の端での電子の分布"),
+                        Line2D([], [], color=MUTED, lw=1.6, ls="--", label=r"置換先 $f_R$"),
+                        Line2D([], [], color=INK, lw=1.1, ls=":", label=r"$\gamma f_R$（見やすく $\gamma$ = 0.85）"),
+                        Patch(facecolor=BLUE, alpha=0.32, label="置換先より多い：置換が消す"),
+                        Patch(facecolor=ORANGE, alpha=0.32, label="置換先より少ない：置換が足す")],
+               loc="lower left", bbox_to_anchor=(0.036, 0.06), frameon=False, fontsize=10, handlelength=1.8,
+               labelspacing=0.5)
+
+    # Below 0 V (A, lunar defaults at 60 degrees): the edge at -psi, the valley as the barrier.
+    temperature, depth, barrier = 12.0, 1.912, 2.762
+    drift = np.sqrt(0.5 * electron * (468e3 * np.sin(np.radians(60.0))) ** 2 / charge)
+    reflected = energies[energies <= barrier]
+    # Zero current at the wall fixes the escaping emitted electrons: their value at the barrier energy.
+    escaping = (area(far_electrons(energies, False, temperature, drift), energies)
+                - area(far_electrons(reflected, True, temperature, drift), reflected)) / emitted
+    speed = np.linspace(0.0, 30.0, 60_001)
+    energy = speed * speed + depth
+    actual = np.where(energy < barrier, far_electrons(energy, True, temperature, drift),
+                      escaping * np.exp(-(energy - barrier) / emitted))
+    target = far_electrons(energy, False, temperature, drift)
+    incoming = far_electrons(energy, True, temperature, drift)
+    more = area(actual - target, speed) / area(target, speed)
+    less = -area(speed * (actual - target), speed) / area(speed * target, speed)
+    for axis, weight, top, note in (
+        (below[0], np.ones_like(speed), 2.95,
+         "時間に比例する率は $f$ の差に働く\n" + f"置換先より {100 * more:.0f}% 多い → 電子を消す"),
+        (below[1], speed, 3.1,
+         "距離に比例する率は $|v_z|\\,f$ の差に働く\n" + f"置換先より {100 * less:.0f}% 少ない → 電子を足す"),
+    ):
+        velocity_axis(axis, 9.0, top, note)
+        axis.plot(-speed, weight * incoming, color=INK, lw=2.2)
+        axis.plot(speed, weight * target, color=MUTED, lw=1.6, ls="--")
+        axis.plot(speed, weight * actual, color=INK, lw=2.2)
+        shade(axis, speed, weight * actual, weight * target)
+    below[0].text(-8.7, 1.22, "入ってくる電子\n（遠方の分布のまま）", size=9.5, color=INK, linespacing=1.3)
+    below[0].annotate("跳ね返った遠方の電子", (0.45, 0.93), (-8.7, 2.5), size=9.5, color=INK,
+                      arrowprops={"arrowstyle": "-", "color": MUTED})
+    below[0].annotate("谷を越えた放出電子", (1.45, 1.6), (3.0, 2.45), size=9.5, color=INK,
+                      arrowprops={"arrowstyle": "-", "color": MUTED})
+    below[0].annotate("壁に入って戻らない\n速い電子の分", (4.2, 0.1), (3.1, 1.0), size=9.5, color=INK, linespacing=1.3,
+                      arrowprops={"arrowstyle": "-", "color": MUTED})
+    below[0].set_ylabel("$f$", color=MUTED, rotation=0, labelpad=9, va="center")
+    below[1].set_ylabel("$|v_z|\\,f$", color=MUTED, labelpad=4)
+
+    # Above 0 V (B_nw, uniform flow at 2.75 eV): the wall absorbs every far electron.
+    temperature, band = 2.75, 0.330
+    drift = np.sqrt(0.5 * electron * 400e3 ** 2 / charge)
+    rest = float(far_electrons(np.array(0.0), True, temperature, drift))
+    escaping = area(far_electrons(energies, False, temperature, drift), energies) / emitted
+    edge = np.sqrt(band)
+    speed = np.linspace(edge, 30.0, 60_001)
+    energy = speed * speed - band
+    actual = escaping * np.exp(-energy / emitted)
+    target = far_electrons(energy, False, temperature, drift)
+    incoming = far_electrons(energy, True, temperature, drift)
+    closed = np.linspace(-edge, edge, 401)
+    bound = escaping * np.exp(-(closed * closed - band) / emitted)
+    filled = area(np.abs(closed) * (rest - bound), closed) / area(speed * target, speed)
+    lowered = 0.85
+    for axis, weight, inner, top, note in (
+        (above[0], np.ones_like(speed), np.ones_like(closed), 1.6,
+         "閉じた軌道（$E < 0$）の放出電子は\n置換先（遠方の速度 0 の値）より少ない"),
+        (above[1], speed, np.abs(closed), 1.42,
+         "$\\gamma = 1$：外へ向かう電子は足す分 ＝ 消す分\n" + f"閉じた軌道を埋める分（外向き流束の {100 * filled:.0f}%）が余る"),
+    ):
+        velocity_axis(axis, 5.0, top, note)
+        axis.axvspan(-edge, edge, color="#F1F3F5", zorder=0, lw=0)
+        axis.plot(-speed, weight * incoming, color=INK, lw=2.2)
+        axis.plot(closed, inner * rest, color=MUTED, lw=1.6, ls="--")
+        axis.plot(speed, weight * target, color=MUTED, lw=1.6, ls="--")
+        axis.plot(closed, inner * lowered * rest, color=INK, lw=1.1, ls=":")
+        axis.plot(speed, weight * lowered * target, color=INK, lw=1.1, ls=":")
+        axis.plot(closed, inner * bound, color=INK, lw=2.2)
+        axis.plot(speed, weight * actual, color=INK, lw=2.2)
+        shade(axis, closed, inner * bound, inner * rest)
+        shade(axis, speed, weight * actual, weight * target)
+    above[0].text(0, 1.46, "閉じた軌道", ha="center", va="center", size=9.5, color=MUTED)
+    above[0].text(-4.9, 1.12, "入ってくる電子\n（遠方の分布のまま）", size=9.5, color=INK, linespacing=1.3)
+    above[0].annotate("壁から来た放出電子", (1.6, float(np.interp(1.6, speed, actual))), (1.75, 0.9), size=9.5,
+                      color=INK, arrowprops={"arrowstyle": "-", "color": MUTED})
+
+    for axis in (below[1], above[1]):
+        axis.text(0, -0.06, "← 壁へ", transform=axis.transAxes, va="top", size=9.5, color=MUTED)
+        axis.text(0.5, -0.06, "法線速度 $v_z$", transform=axis.transAxes, ha="center", va="top", size=9.5,
+                  color=MUTED)
+        axis.text(1, -0.06, "遠方へ →", transform=axis.transAxes, ha="right", va="top", size=9.5, color=MUTED)
+
+    fig.text(0.315, 0.118, "割合 $a$ で混ぜると、足す分と消す分が釣り合う", size=11, weight="bold", color=INK)
+    fig.text(0.315, 0.078, r"$a/(1-a) = \beta\sqrt{-\phi}$　　この例の端では $a$ = 5.8%", size=10.5, color=INK)
+    fig.text(0.662, 0.118, r"置換先を $\gamma$ 倍に下げると釣り合う", size=11, weight="bold", color=INK)
+    fig.text(0.662, 0.078, r"この例の端の区間では $\gamma$ = 0.969", size=10.5, color=INK)
+    fig.text(0.985, 0.022,
+             "分布は置換が進む前の準中性域の端の値。中央：A（月面の既定・太陽高度 60°、端 −1.91 V）、"
+             "右：B_nw（一様な流れ・$T_e$ = 2.75 eV、端 +0.33 V）", ha="right", size=9.5, color=MUTED)
+    save(fig, output, "interpretation_conserving_replacement")
+
+
+def use_japanese_font():
+    available = {font.name for font in font_manager.fontManager.ttflist}
+    for font in ("BIZ UDPGothic", "Noto Sans JP", "Noto Sans CJK JP", "Yu Gothic", "Hiragino Sans", "IPAexGothic"):
+        if font in available:
+            plt.rcParams["font.family"] = [font, "DejaVu Sans"]
+            return
+    raise RuntimeError("Install a Japanese font such as BIZ UDPGothic, Noto Sans JP, or Yu Gothic.")
+
+
+FIGURES = {
+    "model_families": model_families,
+    "branch_ratio": branch_ratio,
+    "finite_column": finite_column_layers,
+    "lunar_connection": lunar_connection,
+    "conserving_replacement": conserving_replacement,
+}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=Path(__file__).resolve().parents[1] / "docs/figures")
-    output = parser.parse_args().output
-    output.mkdir(parents=True, exist_ok=True)
-
-    available = {font.name for font in font_manager.fontManager.ttflist}
-    for font in ("BIZ UDPGothic", "Noto Sans JP", "Yu Gothic", "Hiragino Sans", "IPAexGothic"):
-        if font in available:
-            plt.rcParams["font.family"] = [font, "DejaVu Sans"]
-            break
-    else:
-        raise RuntimeError("Install a Japanese font such as BIZ UDPGothic, Noto Sans JP, or Yu Gothic.")
-
-    model_families(output)
-    branch_ratio(output)
-    finite_column_layers(output)
-    lunar_connection(output)
+    parser.add_argument("--only", choices=sorted(FIGURES), nargs="+", help="draw only these diagrams")
+    args = parser.parse_args()
+    args.output.mkdir(parents=True, exist_ok=True)
+    use_japanese_font()
+    for name in args.only or FIGURES:
+        FIGURES[name](args.output)
 
 
 if __name__ == "__main__":

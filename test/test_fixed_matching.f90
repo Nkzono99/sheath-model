@@ -155,6 +155,14 @@ contains
       end if
       close (unit)
     end do
+    ! A state of an earlier version is not read, whatever follows its version number.
+    open (newunit=unit, status='scratch', form='unformatted', access='stream')
+    write (unit) 3, [(0.0_dp, i=1, 64)]
+    rewind (unit)
+    call restored%read_state(unit, reservoir, solver, status, message)
+    call check(status == SHEATH_INVALID_ARGUMENT .and. index(message, 'supported version') > 0, &
+        label//' earlier state version rejected')
+    close (unit)
   end subroutine round_trip
 
   type(emission_source) function maxwellian_flux(outward, temperature) result(source)
