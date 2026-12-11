@@ -541,7 +541,7 @@ end program fixed_reservoir_example
 
 | メソッド | 動作 |
 | --- | --- |
-| `solver%classify_branch(input, criterion, status, message)` | 仮の中性谷底での分岐判定（[判定の定義](model/fixed/index.md#fixed-reservoir)）→ `fixed_branch_criterion` |
+| `solver%classify_branch(input, criterion, status, message)` | 仮の中性谷底での分岐判定（[判定の定義](model/fixed/branch-criterion.md#fixed-criterion)）→ `fixed_branch_criterion` |
 | `solver%solve_finite_column(input, column, status, message [, branch])` | 有限箱の零電流解 → `finite_column_result`。`branch` は `'auto'`（既定：0 V で全放出が脱出するなら `C`、そうでなければ `B` の単調解を先に試し、高さに届かなければ谷のある `A`）、`'A'`、`'B'`、`'C'` |
 | `solver%solve_presheath(input, branch, solution, status, message [, seed])` | 外側領域付きの零電流解 → `presheath_result`。`branch` は `'A'`、`'B_out'`、`'B_nw'`、`'C'`、または `'auto'`（[決まった順](model/fixed/branches.md#presheath-branches) に試し、最初に解けた枝を返す。順は計算時間のためで、安定性による選択ではない）。`seed` は近い条件の fold 端の `B_out` 解の `solution%seed` で、`'B_out'` と `'auto'`（`B_out` を試すとき）に使う。`'auto'` で全枝が失敗したときの `message` は枝ごとの理由を縦棒で区切ってつなぎ、`status` はいずれかの枝が数値的に失敗していれば `SHEATH_NUMERICAL_FAILURE`、そうでなければ `SHEATH_NO_PHYSICAL_SOLUTION` |
 | `solver%solve_finite_column_at_wall(input, wall_potential_v, columns, status, message)` | 壁電位を指定した有限箱の解をすべて返す（`allocatable` 配列）。壁電位の符号に応じた単調解（正なら B、負なら C）と、谷の深さの走査で見つかった A の全根（深さの昇順） |

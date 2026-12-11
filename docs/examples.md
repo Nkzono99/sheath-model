@@ -291,9 +291,40 @@ python examples/branch_explorer_data.py --workers 8
 
 ---
 
+<a id="モデルの頁の図"></a>
+
+## 5. 物理モデルの頁の図
+
+[物理モデル](model/index.md) の各頁に置いた図です。模式図と断っていないものは、ライブラリで計算した値か、頁に書いた式から描いています。
+
+<!-- model-figures -->
+| 図 | 内容 | 頁 | 作図 |
+| --- | --- | --- | --- |
+| [シースと外側領域](figures/model_outer_structure.png) | 太陽高度 60°・電子ドリフト 1000 km/s の `A` 解のシースの電位、外側領域の電位、外側領域の電子密度の内訳 | [外側領域付きモデル](model/fixed/presheath.md#presheath) | `plot_model_outer.py --only structure` |
+| [置換されていない電子の割合](figures/model_outer_survival.png) | 3 つの置換則で、距離 $`\tau`$ だけ進んだ電子が元のまま残る割合と速さの関係（式から） | [置換則](model/fixed/replacement.md#置換則) | `plot_model_outer.py --only survival` |
+| [壁電位を指定した解](figures/model_outer_wall_scan.png) | 月面の既定の `A` で、壁電位を 0.1〜2.5 V に指定したときの壁電流、壁の電場、谷と端の電位 | [壁電位を指定した解](model/fixed/at-wall.md#fixed-reservoir-at-wall) | `presheath_wall_scan`（Fortran）と `plot_model_outer.py --only wall_scan` |
+
+再生成はリポジトリ直下で行います。
+
+```bash
+python examples/plot_model_outer.py            # 3 枚とも。構造の図は解き直す（約 30 秒）
+python examples/plot_model_outer.py --reuse    # 保存済みの JSON から描くだけ
+```
+
+壁電位を指定した解は Fortran だけにあるので、その図のデータは Fortran の例の出力から作ります。
+
+```bash
+fpm run --profile release --example presheath_wall_scan > build/wall_scan.txt
+python examples/plot_model_outer.py --only wall_scan --wall-scan build/wall_scan.txt
+```
+
+データは [model_outer_structure.json](figures/data/model_outer_structure.json) と [model_outer_wall_scan.json](figures/data/model_outer_wall_scan.json) です。
+
+---
+
 <a id="実行例の一覧"></a>
 
-## 5. 実行例の一覧
+## 6. 実行例の一覧
 
 すべてリポジトリ直下から実行できます。
 
@@ -313,6 +344,7 @@ python examples/branch_explorer_data.py --workers 8
 | [fixed_combined_matching](../example/fixed_combined_matching.f90) | 固定入射モデルで面電位の格子上の候補を集め、電場と電流で選ぶ。引数 `finite_column`（既定）または `presheath` | [方式 B（壁電位を指定した候補）](coupling.md#fixed-combined) |
 | [readme_data](../example/readme_data.f90) | 代表プロファイルと Type マップの CSV データを生成 | [図を再生成する](#図を再生成する) |
 | [presheath_point](../example/presheath_point.f90) | 固定入射モデル（外側領域付き）の 1 点を、分岐判定か指定した枝（`auto` も可）で解いて 1 行で出力 | [型マップ](#presheath-maps) |
+| [presheath_wall_scan](../example/presheath_wall_scan.f90) | 固定入射モデル（外側領域付き）の `A` を、壁電位を 0.1〜2.5 V に指定して解き、壁電流・壁の電場・端と谷の電位を出力 | [壁電位を指定した解](model/fixed/at-wall.md#fixed-reservoir-at-wall) · [物理モデルの頁の図](#モデルの頁の図) |
 
 ### Python（`python examples/<名前>.py`）
 
@@ -328,4 +360,5 @@ python examples/branch_explorer_data.py --workers 8
 | [branch_explorer_data.py](../examples/branch_explorer_data.py) | 固定入射モデルと Zhao モデルを放出電流と電子温度の格子で解き、型の対話図のデータ（JSON）を生成 | [放出電流と電子温度で型を見る](#type-explorer) |
 | [plot_presheath_branches.py](../examples/plot_presheath_branches.py) | `solve_presheath` の 7 つの零電流解を 2 つの置換則で解き、枝ごとの電位の図（PNG）とデータ（JSON）を生成 | [枝ごとの電位](#presheath-maps) |
 | [plot_conserving_replacement.py](../examples/plot_conserving_replacement.py) | `solve_presheath` の 4 つの枝を距離に比例する置換と数を保存する置換で解き、外側の電位・電流・割合と倍率の図（PNG）とデータ（JSON）を生成 | [数を保存する置換](#presheath-conserving) |
+| [plot_model_outer.py](../examples/plot_model_outer.py) | 外側領域付きモデルの頁の図（シースと外側領域の構造、置換されていない電子の割合、壁電位を指定した解）を生成 | [物理モデルの頁の図](#モデルの頁の図) |
 | [presheath_type_maps.py](../examples/presheath_type_maps.py) | Fortran の `presheath_point` を格子点ごとに走らせ、外側領域付きモデルの型マップ（PNG）とデータ（CSV）を置換則ごとに生成 | [型マップ](#presheath-maps) |
