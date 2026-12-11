@@ -83,6 +83,7 @@ nav:
           - ドリフトのある A/C と上流の帯: model/zhao/upstream-band.md
       - 固定入射モデル:
           - model/fixed/index.md
+          - 入力と粒子集団: model/fixed/populations.md
           - 局所的な分岐判定: model/fixed/branch-criterion.md
           - bin スペクトルの連続再構成: model/fixed/binned-emission.md
           - 有限箱: model/fixed/finite-column.md

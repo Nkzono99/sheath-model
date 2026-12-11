@@ -240,7 +240,7 @@ Zhao モデルの上流は、準中性域の電位のまま無限に続きます
 
 ### 6.1 定義と意味
 
-$`R`$ は、仮の中性谷底で法線速度 0 に達する放出電子と背景電子の位相空間密度の比です。定義と、流束・実効温度で書いた形は [物理モデル 3.1 節](model/fixed/index.md#fixed-reservoir) にあります。無ドリフトの Maxwell 分布では
+$`R`$ は、仮の中性谷底で法線速度 0 に達する放出電子と背景電子の位相空間密度の比です。定義と、流束・実効温度で書いた形は [局所的な分岐判定](model/fixed/branch-criterion.md#fixed-criterion) にあります。無ドリフトの Maxwell 分布では
 
 ```math
 R = \frac{T_e}{T_{\mathrm{em}}}\left(1 - \frac{\Gamma_i}{\Gamma_{e,\mathrm{in}}(d)}\right)

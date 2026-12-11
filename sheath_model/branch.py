@@ -206,9 +206,11 @@ class BinnedEmission:
     """Number flux per energy bin, reconstructed as a continuous spectrum.
 
     The logarithm of the outward flux above K is the monotone cubic Hermite interpolant
-    of the cumulative bin fluxes at the edges, so every bin keeps its flux, dGamma/dK is
-    continuous and nonnegative, and an exponential spectrum is reproduced exactly. In the
-    last nonzero bin the flux itself is cubic and falls to zero with zero slope.
+    of the cumulative bin fluxes at the edges, so every bin keeps its flux and dGamma/dK is
+    nonnegative and continuous below the last nonzero bin. In the last nonzero bin the flux
+    itself is cubic and falls to zero with zero slope; dGamma/dK jumps at its lower edge
+    where that cubic needs a gentler slope to stay monotone. An exponential spectrum whose
+    cumulative fluxes lie on the edges from K = 0 is reproduced exactly below that bin.
     """
 
     energy_edges_ev: tuple[float, ...]

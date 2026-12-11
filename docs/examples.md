@@ -297,9 +297,26 @@ python examples/branch_explorer_data.py --workers 8
 
 [物理モデル](model/index.md) の各頁に置いた図です。模式図と断っていないものは、ライブラリで計算した値か、頁に書いた式から描いています。
 
-<!-- model-figures -->
 | 図 | 内容 | 頁 | 作図 |
 | --- | --- | --- | --- |
+| [粒子集団の密度](figures/model_zhao_populations.png) | 60°・無ドリフトの Type A の電位と、5 つの粒子集団の密度 | [Zhao モデル](model/zhao/index.md#zhao-モデル) | `plot_model_zhao.py --only populations` |
+| [背景電子の法線速度分布](figures/model_zhao_electron_vdf.png) | ドリフトのある Type A の境界・極小・上流での分布（自由・反射、分離形） | [背景電子](model/zhao/background-electrons.md#背景電子) | `plot_model_zhao.py --only electron_vdf` |
+| [背景電子の密度](figures/model_zhao_electron_density.png) | 電位に沿った自由・反射の密度（無ドリフトとドリフトあり、分離形） | [背景電子](model/zhao/background-electrons.md#背景電子) | `plot_model_zhao.py --only electron_density` |
+| [イオンの密度比](figures/model_zhao_ions.png) | 密度比 $`r(\phi)`$（冷たい極限と温かい場合）、臨界電位、月面の既定での密度変化 | [イオン流体](model/zhao/ions.md#イオン) | `plot_model_zhao.py --only ions` |
+| [放出電子の流束と密度](figures/model_zhao_emission.png) | $`g(K)`$ が障壁で戻りと脱出に分かれる様子、電位に沿った自由・捕捉の密度 | [放出電子](model/zhao/emission.md#放出電子) | `plot_model_zhao.py --only emission` |
+| [電荷密度と $`E^2`$](figures/model_zhao_charge_field.png) | Type A（境界側・上流側）、B、C の電荷密度と $`E^2`$ を電位に対して | [電位の形](model/zhao/potential-types.md#電位の形type-abc) | `plot_model_zhao.py --only charge_field` |
+| [閉じ方の式と根](figures/model_zhao_closures.png) | Type B / C の準中性の残差と根、Type A の 2 本の零線と根 | [閉じ方と未知数](model/zhao/closures.md#閉じ方と未知数) | `plot_model_zhao.py --only closures` |
+| [受理する根と棄却する状態](figures/model_zhao_admissibility.png) | Type B の上流漸近、Type A の接続のずれ、ドリフトのある Type A の帯の $`E^2(\phi)`$ | [物理解の判定条件](model/zhao/admissibility.md#物理解の判定) | `plot_model_zhao.py --only admissibility` |
+| [上流の帯](figures/model_zhao_upstream_band.png) | 上流のすぐ内側の電荷密度の対数項と $`E^2`$（帯 42.0 mV） | [ドリフトのある A/C と上流の帯](model/zhao/upstream-band.md#ドリフトのある-ac-と上流の帯) | `plot_model_zhao.py --only upstream_band` |
+| [太陽高度と帯の幅](figures/model_zhao_band_elevation.png) | 太陽高度に対する帯の幅、場の不足、境界電場 | [ドリフトのある A/C と上流の帯](model/zhao/upstream-band.md#ドリフトのある-ac-と上流の帯) | `plot_model_zhao.py --only band_elevation` |
+| [遠方の電子分布](figures/model_fixed_far_distributions.png) | 遠方の法線速度分布（Maxwell、ドリフト Maxwell、2 成分の和、$`\kappa`$）と壁向きの微分数流束 $`h(E)`$ | [入力と粒子集団](model/fixed/populations.md#fixed-populations) | `plot_model_fixed.py --only far_distributions` |
+| [電子の分類](figures/model_fixed_orbit_classes.png) | 月面の既定・60°・高さ 60 m の有限箱の電位と、位相空間での電子の 4 集団 | [入力と粒子集団](model/fixed/populations.md#fixed-populations) | `plot_model_fixed.py --only orbit_classes` |
+| [$`R`$ と中性谷底の深さ](figures/model_fixed_criterion_scan.png) | 一様な流れは $`T_e`$ に対して、月面の既定は太陽高度に対して、$`R`$ と $`d`$ | [局所的な分岐判定](model/fixed/branch-criterion.md#fixed-criterion) | `plot_model_fixed.py --only criterion_scan` |
+| [折り返し点の電場の差](figures/model_fixed_turning_field.png) | `turning_field_difference` の値と、小さい電位オフセットでの極限 | [局所的な分岐判定](model/fixed/branch-criterion.md#turning-field-difference) | `plot_model_fixed.py --only turning_field` |
+| [bin スペクトルの再構成](figures/model_fixed_binned_reconstruction.png) | 区分一定の $`g(K)`$ と再構成した $`g(K)`$、$`G(K)`$ | [bin スペクトルの連続再構成](model/fixed/binned-emission.md#fixed-binned-emission) | `plot_model_fixed.py --only binned_reconstruction` |
+| [再構成の有無と $`R`$](figures/model_fixed_binned_ratio.png) | 再構成の有無による実効温度と $`R`$（放出電流 1〜30 µA/m²） | [bin スペクトルの連続再構成](model/fixed/binned-emission.md#fixed-binned-emission) | `plot_model_fixed.py --only binned_ratio`（約 5 分） |
+| [箱の高さと電位](figures/model_fixed_column_profiles.png) | 箱の高さを変えた有限箱の電位（月面の既定・60° と一様な流れ・4 eV） | [有限箱](model/fixed/finite-column.md#finite-column) | `plot_model_fixed.py --only column_profiles` |
+| [箱の高さと壁・谷の電位](figures/model_fixed_column_height.png) | 箱の高さに対する壁と谷の電位、谷の電位に対する高さの対数的な伸び | [有限箱](model/fixed/finite-column.md#finite-column) | `plot_model_fixed.py --only column_height` |
 | [シースと外側領域](figures/model_outer_structure.png) | 太陽高度 60°・電子ドリフト 1000 km/s の `A` 解のシースの電位、外側領域の電位、外側領域の電子密度の内訳 | [外側領域付きモデル](model/fixed/presheath.md#presheath) | `plot_model_outer.py --only structure` |
 | [置換されていない電子の割合](figures/model_outer_survival.png) | 3 つの置換則で、距離 $`\tau`$ だけ進んだ電子が元のまま残る割合と速さの関係（式から） | [置換則](model/fixed/replacement.md#置換則) | `plot_model_outer.py --only survival` |
 | [壁電位を指定した解](figures/model_outer_wall_scan.png) | 月面の既定の `A` で、壁電位を 0.1〜2.5 V に指定したときの壁電流、壁の電場、谷と端の電位 | [壁電位を指定した解](model/fixed/at-wall.md#fixed-reservoir-at-wall) | `presheath_wall_scan`（Fortran）と `plot_model_outer.py --only wall_scan` |
@@ -307,7 +324,10 @@ python examples/branch_explorer_data.py --workers 8
 再生成はリポジトリ直下で行います。
 
 ```bash
-python examples/plot_model_outer.py            # 3 枚とも。構造の図は解き直す（約 30 秒）
+python examples/plot_model_zhao.py             # Zhao モデルの 10 枚（約 30 秒）
+python examples/plot_model_fixed.py            # 固定入射モデルの 8 枚（約 7 分）
+python examples/plot_model_fixed.py --only column_profiles column_height
+python examples/plot_model_outer.py            # 外側領域の 3 枚。構造の図は解き直す（約 30 秒）
 python examples/plot_model_outer.py --reuse    # 保存済みの JSON から描くだけ
 ```
 
@@ -360,5 +380,7 @@ python examples/plot_model_outer.py --only wall_scan --wall-scan build/wall_scan
 | [branch_explorer_data.py](../examples/branch_explorer_data.py) | 固定入射モデルと Zhao モデルを放出電流と電子温度の格子で解き、型の対話図のデータ（JSON）を生成 | [放出電流と電子温度で型を見る](#type-explorer) |
 | [plot_presheath_branches.py](../examples/plot_presheath_branches.py) | `solve_presheath` の 7 つの零電流解を 2 つの置換則で解き、枝ごとの電位の図（PNG）とデータ（JSON）を生成 | [枝ごとの電位](#presheath-maps) |
 | [plot_conserving_replacement.py](../examples/plot_conserving_replacement.py) | `solve_presheath` の 4 つの枝を距離に比例する置換と数を保存する置換で解き、外側の電位・電流・割合と倍率の図（PNG）とデータ（JSON）を生成 | [数を保存する置換](#presheath-conserving) |
+| [plot_model_zhao.py](../examples/plot_model_zhao.py) | Zhao モデルの頁の図（粒子集団、背景電子の分布と密度、イオン、放出電子、電荷密度と $`E^2`$、閉じ方、判定、上流の帯）を生成 | [物理モデルの頁の図](#モデルの頁の図) |
+| [plot_model_fixed.py](../examples/plot_model_fixed.py) | 固定入射モデルの頁の図（遠方の分布、電子の分類、$`R`$ の走査、bin の再構成、有限箱の高さへの依存）を生成 | [物理モデルの頁の図](#モデルの頁の図) |
 | [plot_model_outer.py](../examples/plot_model_outer.py) | 外側領域付きモデルの頁の図（シースと外側領域の構造、置換されていない電子の割合、壁電位を指定した解）を生成 | [物理モデルの頁の図](#モデルの頁の図) |
 | [presheath_type_maps.py](../examples/presheath_type_maps.py) | Fortran の `presheath_point` を格子点ごとに走らせ、外側領域付きモデルの型マップ（PNG）とデータ（CSV）を置換則ごとに生成 | [型マップ](#presheath-maps) |

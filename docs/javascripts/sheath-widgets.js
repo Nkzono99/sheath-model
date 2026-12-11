@@ -1176,7 +1176,7 @@
 
     const MESSAGES = {
       no_current: "遠方の電子流束がイオン流束以下で、谷を越えて放出電子を逃がす零電流の谷底がありません。",
-      no_minimum: "どの深さでも谷底の電子がイオンより少なく、中性の谷底が見つかりません（Type C 側）。",
+      no_minimum: "どの深さでも谷底の電子がイオンより少なく、中性の谷底が見つかりません。枝はこの判定からは決まらないので、実際に解いて確かめます。",
       unresolved: "走査範囲で中性の谷底を一意に決められませんでした。",
     };
 
@@ -1271,8 +1271,8 @@
       const b = r.photoEdge * perN;
       svgEl("circle", { cx: dist.x(0), cy: dist.y(a), r: 5, class: "sm-dot sm-dot-bg" }, g);
       svgEl("circle", { cx: dist.x(0), cy: dist.y(b), r: 5, class: "sm-dot sm-dot-em" }, g);
-      svgEl("text", { x: dist.x(0) - 9, y: dist.y(a) - 8, class: "sm-annot", "text-anchor": "end" }, g, `g_bg(0) = ${fmt(a, 3)}`);
-      svgEl("text", { x: dist.x(0) + 9, y: dist.y(b) - 8, class: "sm-annot" }, g, `g_em(0) = ${fmt(b, 3)}`);
+      svgEl("text", { x: dist.x(0) - 9, y: dist.y(a) - 8, class: "sm-annot", "text-anchor": "end" }, g, `f_bg(0) = ${fmt(a, 3)}`);
+      svgEl("text", { x: dist.x(0) + 9, y: dist.y(b) - 8, class: "sm-annot" }, g, `f_em(0) = ${fmt(b, 3)}`);
       svgEl("text", { x: dist.inner.x0 + 6, y: dist.inner.y1 + 12, class: "sm-annot" }, g, "← 壁へ");
       svgEl("text", { x: dist.inner.x1 - 6, y: dist.inner.y1 + 12, class: "sm-annot", "text-anchor": "end" }, g, "遠方へ →");
     }
