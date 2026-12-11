@@ -1,0 +1,1962 @@
+
+<!doctype html>
+<html lang="ja" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="電子を放出する平面境界の上にできる一次元・定常プラズマシースを解く Fortran ライブラリと Python パッケージ">
+      
+      
+      
+        <link rel="canonical" href="https://nkzono99.github.io/sheath-model/model/fixed/binned-emission/">
+      
+      
+        <link rel="prev" href="../branch-criterion/">
+      
+      
+        <link rel="next" href="../finite-column/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>bin スペクトルの連続再構成 - sheath-model</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../../stylesheets/sheath.css">
+    
+    <script>__md_scope=new URL("../../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="blue-grey" data-md-color-accent="blue">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#bin-スペクトルの連続再構成" class="md-skip">
+          コンテンツにスキップ
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="ヘッダー">
+    <a href="../../.." title="sheath-model" class="md-header__button md-logo" aria-label="sheath-model" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            sheath-model
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              bin スペクトルの連続再構成
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="blue-grey" data-md-color-accent="blue"  aria-label="ダークモードへ"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="ダークモードへ" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="blue-grey" data-md-color-accent="light-blue"  aria-label="ライトモードへ"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="ライトモードへ" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="検索" placeholder="検索" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="検索">
+        
+        <button type="reset" class="md-search__icon md-icon" title="クリア" aria-label="クリア" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            検索を初期化
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/Nkzono99/sheath-model" title="リポジトリへ" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    Nkzono99/sheath-model
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="ナビゲーション" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../../.." title="sheath-model" class="md-nav__button md-logo" aria-label="sheath-model" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    sheath-model
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/Nkzono99/sheath-model" title="リポジトリへ" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    Nkzono99/sheath-model
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ホーム
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    導入と最初の計算
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    物理モデル
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3" id="__nav_3_label" tabindex="">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    物理モデル
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_2" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../zhao/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Zhao モデル
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3_2" id="__nav_3_2_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Zhao モデル
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../zhao/background-electrons/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    背景電子
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../zhao/ions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    イオン流体
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../zhao/emission/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    放出電子
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../zhao/potential-types/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    電位の形（Type A / B / C）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../zhao/closures/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    閉じ方と未知数
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../zhao/admissibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    物理解の判定条件
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../zhao/upstream-band/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ドリフトのある A/C と上流の帯
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_3" checked>
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    固定入射モデル
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3_3" id="__nav_3_3_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_3_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_3_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    固定入射モデル
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../populations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    入力と粒子集団
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../branch-criterion/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    局所的な分岐判定
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    bin スペクトルの連続再構成
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    bin スペクトルの連続再構成
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="目次">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      目次
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#再構成が要る理由" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        再構成が要る理由
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#仮定" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        仮定
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#手順" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        手順
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#性質" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        性質
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#分岐判定への影響" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        分岐判定への影響
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#位相空間密度との関係" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        位相空間密度との関係
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#zhao-モデルの-bin-源との違い" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Zhao モデルの bin 源との違い
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#使い方" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        使い方
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#api-との対応" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        API との対応
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#関連する頁" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        関連する頁
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../finite-column/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    有限箱
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../presheath/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    外側領域付きモデル
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../replacement/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    置換則
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../branches/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    外側領域付きモデルの枝
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../at-wall/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    壁電位を指定した解
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../limits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    適用範囲と限界
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../interpretation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    仮定と解釈
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../conventions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    共通の規約
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../coupling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    粒子シミュレータとの結合
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../numerics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    数値解法と検証
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../examples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    図と計算例
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    リファレンス
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    リファレンス
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../fortran-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fortran API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../python-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="目次">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      目次
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#再構成が要る理由" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        再構成が要る理由
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#仮定" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        仮定
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#手順" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        手順
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#性質" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        性質
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#分岐判定への影響" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        分岐判定への影響
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#位相空間密度との関係" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        位相空間密度との関係
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#zhao-モデルの-bin-源との違い" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Zhao モデルの bin 源との違い
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#使い方" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        使い方
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#api-との対応" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        API との対応
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#関連する頁" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        関連する頁
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="bin-スペクトルの連続再構成">bin スペクトルの連続再構成<a class="headerlink" href="#bin-スペクトルの連続再構成" title="Permanent link">&para;</a></h1>
+<p><a id="fixed-binned-emission"></a></p>
+<p>固定入射モデルは、bin で与えた放出スペクトル（エネルギーの境界と bin ごとの数流束）を、そのまま区分一定の形では使わず、連続なスペクトルに再構成してから使います。この頁では、再構成が要る理由、手順、保たれる性質と保たれない場合、Zhao モデルの bin 源との違いを説明します。</p>
+<h2 id="再構成が要る理由">再構成が要る理由<a class="headerlink" href="#再構成が要る理由" title="Permanent link">&para;</a></h2>
+<p>固定入射モデルの式には、放出電子の微分数流束 <span class="arithmatex">\(g(K)\)</span> の、障壁 <span class="arithmatex">\(B\)</span> での点の値が入ります（<span class="arithmatex">\(K\)</span> は壁での法線エネルギー。記号は <a href="../populations/#放出電子">入力と粒子集団</a>）。</p>
+<ul>
+<li><a href="../branch-criterion/#fixed-criterion">局所的な分岐判定</a> の <span class="arithmatex">\(R = g(B)/h(d)\)</span> は、<span class="arithmatex">\(g(B)\)</span> そのものに比例します。</li>
+<li><code>A</code> の端（谷の数 mV 上にある、中性で無電場の点）や、fold 端の <code>B_out</code> の折り返し領域（端から谷まで数〜数十 mV）の位置は、障壁における放出電子の位相空間密度の対数微分 <span class="arithmatex">\(f_{\mathrm{em}}'(B)/f_{\mathrm{em}}(B)\)</span> に敏感です（枝は <a href="../branches/#presheath-branches">枝</a>）。</li>
+</ul>
+<p>bin の中で <span class="arithmatex">\(g\)</span> を一定にすると、<span class="arithmatex">\(g\)</span> は bin の境界で跳び、bin の中では傾きが 0 になります。障壁 <span class="arithmatex">\(B\)</span> がどの bin に入るか、bin のどこにあるかで <span class="arithmatex">\(R\)</span> が不連続に変わり、bin の境界の置き方によって解が現れたり消えたりします。下の例では、区分一定のままだと <span class="arithmatex">\(R\)</span> が bin の境界ごとに 0.8〜2.4 の間を跳び、<code>A</code> と <code>B</code> の判定まで変わります。</p>
+<h2 id="仮定">仮定<a class="headerlink" href="#仮定" title="Permanent link">&para;</a></h2>
+<ul>
+<li>入力は、昇順の法線エネルギーの境界 <span class="arithmatex">\(K_0 &lt; K_1 &lt; \dots &lt; K_N\)</span> [eV]（<span class="arithmatex">\(K_0 \ge 0\)</span>）と、各 bin <span class="arithmatex">\([K_{k}, K_{k+1}]\)</span> の外向き数流束 <span class="arithmatex">\(\Gamma_k \ge 0\)</span> [m⁻² s⁻¹]（<span class="arithmatex">\(k = 0, \dots, N-1\)</span>）です。</li>
+<li><span class="arithmatex">\(K_0\)</span> より下と <span class="arithmatex">\(K_N\)</span> より上には放出がないとします。</li>
+<li>bin の中の形についての情報は入力にないので、「各 bin の流束を保つ、滑らかで単調な <span class="arithmatex">\(G(K)\)</span>」を 1 つ選びます。元のスペクトルを復元するものではありません。</li>
+</ul>
+<h2 id="手順">手順<a class="headerlink" href="#手順" title="Permanent link">&para;</a></h2>
+<p>再構成は、<span class="arithmatex">\(K\)</span> より上の外向き流束 <span class="arithmatex">\(G(K) = \int_K^\infty g\,dK'\)</span> に対して行います。境界での値は入力だけで決まります。</p>
+<div class="arithmatex">\[
+G_k = G(K_k) = \sum_{j \ge k} \Gamma_j, \qquad G_N = 0
+\]</div>
+<p><span class="arithmatex">\(G_k &gt; 0\)</span> である最後の境界を <span class="arithmatex">\(K_L\)</span> とします。<span class="arithmatex">\([K_L, K_{L+1}]\)</span> が最後の非零 bin です。</p>
+<p><strong>1. 最後の非零 bin より下：<span class="arithmatex">\(\ln G\)</span> の単調な 3 次 Hermite 補間</strong></p>
+<p><span class="arithmatex">\(y_k = \ln G_k\)</span>（<span class="arithmatex">\(k = 0, \dots, L\)</span>）を節点の値とし、各 bin で <span class="arithmatex">\(y(K) = \ln G(K)\)</span> を 3 次 Hermite 補間でつなぎます。<span class="arithmatex">\(h_k = K_{k+1} - K_k\)</span>、<span class="arithmatex">\(t = (K - K_k)/h_k\)</span> として、</p>
+<div class="arithmatex">\[
+y(K) = (2t^3 - 3t^2 + 1)\,y_k + (t^3 - 2t^2 + t)\,h_k m_k + (-2t^3 + 3t^2)\,y_{k+1} + (t^3 - t^2)\,h_k m_{k+1}
+\]</div>
+<div class="arithmatex">\[
+G(K) = e^{y(K)}, \qquad g(K) = -\frac{dG}{dK} = -G(K)\,\frac{dy}{dK}
+\]</div>
+<p>です。節点の傾き <span class="arithmatex">\(m_k\)</span> は、隣り合う bin の割線の傾き <span class="arithmatex">\(\delta_k = (y_{k+1} - y_k)/h_k \le 0\)</span> から、補間が単調になるように決めます（Fritsch–Carlson 型の単調 3 次補間）。</p>
+<table>
+<thead>
+<tr>
+<th>節点</th>
+<th>傾き <span class="arithmatex">\(m_k\)</span></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>内側（<span class="arithmatex">\(0 &lt; k &lt; L\)</span>）</td>
+<td><span class="arithmatex">\(\delta_{k-1} &lt; 0\)</span> かつ <span class="arithmatex">\(\delta_k &lt; 0\)</span> なら、重み付き調和平均 <span class="arithmatex">\(\dfrac{3(h_{k-1} + h_k)}{\dfrac{2h_k + h_{k-1}}{\delta_{k-1}} + \dfrac{h_k + 2h_{k-1}}{\delta_k}}\)</span>。どちらかが 0（空の bin の隣）なら 0</td>
+</tr>
+<tr>
+<td>上端（<span class="arithmatex">\(k = L\)</span>）</td>
+<td>端の 2 つの bin から 3 点で見積もった傾き <span class="arithmatex">\(\dfrac{(2h_{L-1} + h_{L-2})\,\delta_{L-1} - h_{L-1}\,\delta_{L-2}}{h_{L-1} + h_{L-2}}\)</span>。符号が <span class="arithmatex">\(\delta_{L-1}\)</span> と違えば 0、隣が平らで大きさが <span class="arithmatex">\(3\lvert\delta_{L-1}\rvert\)</span> を超えれば <span class="arithmatex">\(3\delta_{L-1}\)</span> に制限。bin が 1 つだけなら <span class="arithmatex">\(\delta_{L-1}\)</span></td>
+</tr>
+<tr>
+<td>下端（<span class="arithmatex">\(k = 0\)</span>）</td>
+<td><span class="arithmatex">\(K_0 = 0\)</span> なら上端と同じ 3 点の見積もり（添字を入れ替えたもの）。<span class="arithmatex">\(K_0 &gt; 0\)</span> なら 0</td>
+</tr>
+</tbody>
+</table>
+<p>この傾きの選び方は、<span class="arithmatex">\(K_0 = 0\)</span> のとき SciPy の <code>PchipInterpolator</code> と同じ結果を与えます。<span class="arithmatex">\(K_0 &gt; 0\)</span> のときに下端の傾きを 0 にするのは、<span class="arithmatex">\(K_0\)</span> より下で <span class="arithmatex">\(g = 0\)</span> なので、<span class="arithmatex">\(g\)</span> を <span class="arithmatex">\(K_0\)</span> で連続にするためです。</p>
+<p><strong>2. 最後の非零 bin：<span class="arithmatex">\(G\)</span> 自体の 3 次式</strong></p>
+<p><span class="arithmatex">\(G\)</span> が 0 になる所では <span class="arithmatex">\(\ln G\)</span> を使えないので、最後の非零 bin だけは <span class="arithmatex">\(G\)</span> 自体を 3 次 Hermite 補間にし、上端 <span class="arithmatex">\(K_{L+1}\)</span> で値 0、傾き 0 にします。</p>
+<div class="arithmatex">\[
+G(K) = (2t^3 - 3t^2 + 1)\,G_L + (t^3 - 2t^2 + t)\,h_L\,s, \qquad
+s = \max\!\left(G_L m_L,\ -\frac{3 G_L}{h_L}\right)
+\]</div>
+<p><span class="arithmatex">\(s\)</span> は下端 <span class="arithmatex">\(K_L\)</span> での <span class="arithmatex">\(dG/dK\)</span> です。下の bin から引き継いだ傾き <span class="arithmatex">\(G_L m_L\)</span> をそのまま使うと <span class="arithmatex">\(g\)</span> が <span class="arithmatex">\(K_L\)</span> で連続になりますが、傾きが急すぎると 3 次式が単調でなくなる（<span class="arithmatex">\(g &lt; 0\)</span> になる）ので、平均の傾きの 3 倍 <span class="arithmatex">\(-3G_L/h_L\)</span> で制限します。非零の bin が最初の 1 つだけのときは、<span class="arithmatex">\(K_0 = 0\)</span> なら <span class="arithmatex">\(s = -G_0/h_0\)</span>、<span class="arithmatex">\(K_0 &gt; 0\)</span> なら <span class="arithmatex">\(s = 0\)</span> です。</p>
+<p><strong>3. 範囲の外</strong></p>
+<p><span class="arithmatex">\(K &lt; K_0\)</span> では <span class="arithmatex">\(G = G_0\)</span>、<span class="arithmatex">\(g = 0\)</span> です。<span class="arithmatex">\(K \ge K_{L+1}\)</span> では <span class="arithmatex">\(G = 0\)</span>、<span class="arithmatex">\(g = 0\)</span> です。</p>
+<p><img alt="bin スペクトルの例。左は微分数流束で、区分一定の階段と、連続に再構成した曲線、bin を作った元のスペクトルを比べる。右は K より上の外向き流束 G で、bin の境界では 3 つとも同じ値を通り、bin の中では区分一定の形が元のスペクトルより上に膨らむ。最後の bin では再構成が 0 へ滑らかに落ちる。" src="../../../figures/model_fixed_binned_reconstruction.png" /></p>
+<blockquote>
+<p>2.2 eV の成分 70% と 8 eV の成分 30% からなるスペクトルを、境界 0、0.5、1、2、3、5、8、12、20、30、50 eV の 10 個の bin に積分した例です（縦線が境界）。青は bin の中で <span class="arithmatex">\(g\)</span> を一定とした形（Zhao モデルの bin 源）、橙は固定入射モデルの再構成、黒の破線は元のスペクトル、丸は入力から決まる境界での <span class="arithmatex">\(G\)</span> です。0〜20 eV での <span class="arithmatex">\(g\)</span> の元のスペクトルからのずれは、再構成が最大 2.1%、区分一定が最大 81% です。最後の bin（30〜50 eV）では、50 eV より上を持たない入力に合わせて <span class="arithmatex">\(G\)</span> が 0 へ落ちるので、どちらも元のスペクトルから離れます。図は <code>examples/plot_model_fixed.py</code> の <code>binned_reconstruction</code> が描きます（<a href="../../../examples/#モデルの頁の図">物理モデルの頁の図</a>）。</p>
+</blockquote>
+<h2 id="性質">性質<a class="headerlink" href="#性質" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>性質</th>
+<th>成り立つ範囲</th>
+<th>数値での確認</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>各 bin の流束を保つ</td>
+<td>常に（境界で <span class="arithmatex">\(G(K_k) = G_k\)</span> を通るため）</td>
+<td>上の例で相対差 <span class="arithmatex">\(4 \times 10^{-16}\)</span> 以下</td>
+</tr>
+<tr>
+<td><span class="arithmatex">\(g \ge 0\)</span>（<span class="arithmatex">\(G\)</span> が単調）</td>
+<td>常に</td>
+<td>上の例と、空の bin を含む例で最小値 0</td>
+</tr>
+<tr>
+<td><span class="arithmatex">\(g\)</span> が連続</td>
+<td>最後の非零 bin の下端 <span class="arithmatex">\(K_L\)</span> を除く全ての点。<span class="arithmatex">\(K_L\)</span> でも、<span class="arithmatex">\(\lvert m_L \rvert h_L \le 3\)</span> なら連続</td>
+<td>上の例の全ての境界で相対の跳び <span class="arithmatex">\(10^{-11}\)</span> 以下</td>
+</tr>
+<tr>
+<td>指数スペクトルを再現する</td>
+<td><span class="arithmatex">\(K_0 = 0\)</span> で、境界の値 <span class="arithmatex">\(G_k\)</span> が 1 つの指数関数 <span class="arithmatex">\(G_0 e^{-K_k/T}\)</span> に乗っているとき、最後の非零 bin より下で <span class="arithmatex">\(G\)</span> と <span class="arithmatex">\(g\)</span> が指数関数に一致</td>
+<td>幅 1 eV の 12 個の bin、<span class="arithmatex">\(T\)</span> = 2.2 eV で相対差 <span class="arithmatex">\(2 \times 10^{-14}\)</span></td>
+</tr>
+</tbody>
+</table>
+<p>2 つの注意があります。</p>
+<div class="admonition note">
+<p class="admonition-title">注記</p>
+<p><strong>最後の非零 bin の下端で <span class="arithmatex">\(g\)</span> が跳ぶ場合</strong>：最後の非零 bin が、そこでのスペクトルの減り方に比べて広い（<span class="arithmatex">\(\lvert m_L \rvert h_L &gt; 3\)</span>、つまり bin の幅が、<span class="arithmatex">\(G\)</span> が <span class="arithmatex">\(1/e\)</span> に減る幅の 3 倍を超える）と、手順 2 の制限が働き、<span class="arithmatex">\(g\)</span> は <span class="arithmatex">\(K_L\)</span> のすぐ上で <span class="arithmatex">\(3G_L/h_L\)</span> に下がります。たとえば境界 (0, 1, 2, 10) eV、流束 (10¹³, 10¹², 10¹¹) m⁻² s⁻¹ では <span class="arithmatex">\(\lvert m_L \rvert h_L\)</span> = 19.5 で、<span class="arithmatex">\(g\)</span> は 2 eV の下側の 2.44 × 10¹¹ から上側の 3.75 × 10¹⁰ m⁻² s⁻¹ eV⁻¹ へ跳びます。最後の境界を 2.5 eV にすると（<span class="arithmatex">\(\lvert m_L \rvert h_L\)</span> = 1.2）連続です。障壁がこの付近に来る計算では、最後の bin を細かく切ります。</p>
+</div>
+<div class="admonition note">
+<p class="admonition-title">注記</p>
+<p><strong>表を途中で打ち切った指数スペクトル</strong>：指数スペクトルの再現は、境界の値 <span class="arithmatex">\(G_k\)</span> が指数関数に乗っていることが条件です。半 Maxwell 分布を <span class="arithmatex">\(K_N\)</span> までの bin に積分し、<span class="arithmatex">\(K_N\)</span> より上の流束を捨てた表では、<span class="arithmatex">\(G_k = G_0(e^{-K_k/T} - e^{-K_N/T})\)</span> となって指数関数からずれ、ずれは <span class="arithmatex">\(K_N\)</span> に近いほど大きくなります。<span class="arithmatex">\(K_N\)</span> より上の流束を最後の bin に足すと、最後の bin より下は指数関数に一致します。打ち切りが十分高ければ影響は小さく、2.2 eV の半 Maxwell 分布を 30 eV で打ち切った表（月面の既定の入力、太陽高度 60°）では、分岐判定の <span class="arithmatex">\(R\)</span> と <span class="arithmatex">\(B\)</span> の半 Maxwell 源との差は <span class="arithmatex">\(10^{-5}\)</span> 程度です。</p>
+</div>
+<p>最後の非零 bin の中では、どのスペクトルでも <span class="arithmatex">\(G\)</span> が 3 次式で 0 へ落ちるので、障壁 <span class="arithmatex">\(B\)</span> が最後の非零 bin に入る条件（放出電子のごく一部しか抜けない条件）の結果は、打ち切りの位置に依ります。</p>
+<h2 id="分岐判定への影響">分岐判定への影響<a class="headerlink" href="#分岐判定への影響" title="Permanent link">&para;</a></h2>
+<p>上の図のスペクトルを月面の既定の入力（太陽高度 60°、電子ドリフト ＝ イオンの法線速度）の放出源にして、放出電流を変えたときの <code>classify_branch</code> の値です。放出電流が増えると障壁 <span class="arithmatex">\(B\)</span> が上がり、スペクトルの違う場所を見ることになります。</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: right;">放出電流 [µA/m²]</th>
+<th style="text-align: right;">元のスペクトル：<span class="arithmatex">\(B\)</span> [V] / <span class="arithmatex">\(R\)</span></th>
+<th style="text-align: right;">再構成：<span class="arithmatex">\(B\)</span> / <span class="arithmatex">\(R\)</span></th>
+<th style="text-align: right;">区分一定：<span class="arithmatex">\(B\)</span> / <span class="arithmatex">\(R\)</span></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">2.74 / 1.848</td>
+<td style="text-align: right;">2.73 / 1.850</td>
+<td style="text-align: right;">2.77 / 2.039</td>
+</tr>
+<tr>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">5.14 / 1.543</td>
+<td style="text-align: right;">5.13 / 1.525</td>
+<td style="text-align: right;">4.98 / 2.308</td>
+</tr>
+<tr>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">9.53 / 1.161</td>
+<td style="text-align: right;">9.51 / 1.160</td>
+<td style="text-align: right;">9.89 / 1.098</td>
+</tr>
+<tr>
+<td style="text-align: right;">10</td>
+<td style="text-align: right;">14.17 / 1.023</td>
+<td style="text-align: right;">14.10 / 1.032</td>
+<td style="text-align: right;">14.79 / 0.841（判定は <code>B</code>）</td>
+</tr>
+<tr>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">19.49 / 0.988（判定は <code>B</code>）</td>
+<td style="text-align: right;">19.45 / 1.005</td>
+<td style="text-align: right;">19.73 / 1.682</td>
+</tr>
+</tbody>
+</table>
+<p>この 5 点では、再構成の <span class="arithmatex">\(R\)</span> は元のスペクトルの値から 2% 以内です。区分一定の <span class="arithmatex">\(R\)</span> は −18%〜+70% ずれます。再構成でも、<span class="arithmatex">\(R\)</span> が 1 から数 % 以内の条件では判定が元のスペクトルと変わり得ます（20 µA/m² の行）。境目に近い条件を調べるときは、bin を細かくして、判定が bin の切り方に依らないことを確かめます。</p>
+<p><img alt="再構成の有無による違い。左は放出電子の実効温度を障壁に対して描いたもので、区分一定の形は bin の境界ごとに跳んで鋸の歯の形になり、再構成は元のスペクトルの滑らかな曲線に沿う。右は放出電流に対する R で、区分一定の形は 0.8 から 2.4 の間を跳び、再構成は元のスペクトルに沿って 1.85 から 1.0 へ下がる。" src="../../../figures/model_fixed_binned_ratio.png" /></p>
+<blockquote>
+<p>左は放出電子の実効温度 <span class="arithmatex">\(T_{\mathrm{em,eff}} = G(B)/g(B)\)</span>、右は月面の既定の入力（太陽高度 60°）での <span class="arithmatex">\(R\)</span> です。青は bin の中で <span class="arithmatex">\(g\)</span> を一定とした形、橙は再構成、黒の破線は元のスペクトルです。<span class="arithmatex">\(R\)</span> は <span class="arithmatex">\(1/T_{\mathrm{em,eff}}\)</span> に比例するので、左の鋸の歯が右の跳びになります。青線が途切れている所は、区分一定の形では判定が <span class="arithmatex">\(R\)</span> を返さなかった放出電流です。区分一定の形は、比較のために図の script の中で定義したものです。図は <code>examples/plot_model_fixed.py</code> の <code>binned_ratio</code> が描きます（<a href="../../../examples/#モデルの頁の図">物理モデルの頁の図</a>）。</p>
+</blockquote>
+<h2 id="位相空間密度との関係">位相空間密度との関係<a class="headerlink" href="#位相空間密度との関係" title="Permanent link">&para;</a></h2>
+<p>放出電子が壁で法線エネルギー <span class="arithmatex">\(K\)</span> を持つとき、壁電位を <span class="arithmatex">\(W\)</span> として、遠方での法線エネルギーは <span class="arithmatex">\(E = K - W\)</span> です。位相空間密度は軌道に沿って</p>
+<div class="arithmatex">\[
+f_{\mathrm{em}}(K) = \frac{m_e}{e}\,g(K)
+\]</div>
+<p>で一定です（速度を <span class="arithmatex">\(v_* = \sqrt{2e/m_e}\)</span> で割った変数についての分布で書くと <span class="arithmatex">\(2g(K)/v_*\)</span>）。<span class="arithmatex">\(g\)</span> が連続なので、放出電子の位相空間密度もエネルギーについて連続で、障壁 <span class="arithmatex">\(B\)</span> をちょうど越える電子の値 <span class="arithmatex">\(f_{\mathrm{em}}(B)\)</span> と、その近くの傾きが決まります。電位 <span class="arithmatex">\(\phi\)</span> の点での密度は <a href="../populations/#放出電子">入力と粒子集団</a> の式で、<span class="arithmatex">\(g\)</span> に再構成した値を使います。</p>
+<h2 id="zhao-モデルの-bin-源との違い">Zhao モデルの bin 源との違い<a class="headerlink" href="#zhao-モデルの-bin-源との違い" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Zhao モデルの bin 源</th>
+<th>固定入射モデルの bin 源</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>入力</td>
+<td>エネルギーの境界と bin ごとの数流束</td>
+<td>同じ</td>
+</tr>
+<tr>
+<td>bin の中の <span class="arithmatex">\(g\)</span></td>
+<td>一定（<span class="arithmatex">\(\Gamma_k/h_k\)</span>）。境界で跳ぶ</td>
+<td>連続な再構成</td>
+</tr>
+<tr>
+<td>境界での <span class="arithmatex">\(G\)</span>、各 bin の流束</td>
+<td>入力のまま</td>
+<td>入力のまま（同じ値）</td>
+</tr>
+<tr>
+<td>bin の中の <span class="arithmatex">\(G\)</span></td>
+<td>直線</td>
+<td><span class="arithmatex">\(\ln G\)</span> の 3 次 Hermite 補間（最後の非零 bin は <span class="arithmatex">\(G\)</span> の 3 次式）</td>
+</tr>
+<tr>
+<td>密度の式</td>
+<td>bin ごとの閉じた式（<a href="../../zhao/emission/#放出電子">放出電子</a>）</td>
+<td>数値積分</td>
+</tr>
+</tbody>
+</table>
+<p>同じ入力でも、bin の中の <span class="arithmatex">\(G\)</span> と <span class="arithmatex">\(g\)</span> は 2 つのモデルで違います。上の例では、0〜30 eV の <span class="arithmatex">\(G\)</span> が、元のスペクトルに対して再構成で最大 8%、区分一定で最大 16% ずれます。Zhao モデルと固定入射モデルを同じ bin 源で比べるときは、この違いが結果に入ります。Fortran の <code>emitted_fluxes</code> は Zhao モデルと同じ区分一定の形で数えます。</p>
+<h2 id="使い方">使い方<a class="headerlink" href="#使い方" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">sheath_model</span><span class="w"> </span><span class="kn">import</span> <span class="n">BinnedEmission</span>
+
+<span class="n">edges</span> <span class="o">=</span> <span class="p">(</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">,</span> <span class="mf">4.0</span><span class="p">,</span> <span class="mf">8.0</span><span class="p">,</span> <span class="mf">16.0</span><span class="p">)</span>                 <span class="c1"># 法線エネルギーの境界 [eV]</span>
+<span class="n">bins</span> <span class="o">=</span> <span class="p">(</span><span class="mf">9.0e12</span><span class="p">,</span> <span class="mf">3.5e12</span><span class="p">,</span> <span class="mf">1.6e12</span><span class="p">,</span> <span class="mf">3.0e11</span><span class="p">,</span> <span class="mf">2.0e10</span><span class="p">)</span>         <span class="c1"># bin ごとの外向き数流束 [m^-2 s^-1]</span>
+<span class="n">source</span> <span class="o">=</span> <span class="n">BinnedEmission</span><span class="p">(</span><span class="n">energy_edges_ev</span><span class="o">=</span><span class="n">edges</span><span class="p">,</span> <span class="n">bin_flux_m2_s</span><span class="o">=</span><span class="n">bins</span><span class="p">)</span>
+
+<span class="k">for</span> <span class="n">barrier</span> <span class="ow">in</span> <span class="p">(</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">,</span> <span class="mf">3.0</span><span class="p">,</span> <span class="mf">6.0</span><span class="p">,</span> <span class="mf">12.0</span><span class="p">):</span>
+    <span class="n">above</span> <span class="o">=</span> <span class="n">source</span><span class="o">.</span><span class="n">flux_above</span><span class="p">(</span><span class="n">barrier</span><span class="p">)</span>                  <span class="c1"># G(B)</span>
+    <span class="n">slope</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">source</span><span class="o">.</span><span class="n">differential_flux</span><span class="p">(</span><span class="n">barrier</span><span class="p">))</span>    <span class="c1"># g(B)</span>
+    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"B = </span><span class="si">{</span><span class="n">barrier</span><span class="si">:</span><span class="s2">4.1f</span><span class="si">}</span><span class="s2"> eV: G = </span><span class="si">{</span><span class="n">above</span><span class="si">:</span><span class="s2">.3e</span><span class="si">}</span><span class="s2"> m^-2 s^-1, g = </span><span class="si">{</span><span class="n">slope</span><span class="si">:</span><span class="s2">.3e</span><span class="si">}</span><span class="s2"> m^-2 s^-1 eV^-1, G/g = </span><span class="si">{</span><span class="n">above</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">slope</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> eV"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"bin fluxes recovered:"</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">allclose</span><span class="p">(</span><span class="o">-</span><span class="n">np</span><span class="o">.</span><span class="n">diff</span><span class="p">([</span><span class="n">source</span><span class="o">.</span><span class="n">flux_above</span><span class="p">(</span><span class="n">k</span><span class="p">)</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="n">edges</span><span class="p">]),</span> <span class="n">bins</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-12</span><span class="p">))</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>B =  0.0 eV: G = 1.442e+13 m^-2 s^-1, g = 1.368e+13 m^-2 s^-1 eV^-1, G/g = 1.05 eV
+B =  1.0 eV: G = 5.420e+12 m^-2 s^-1, g = 5.459e+12 m^-2 s^-1 eV^-1, G/g = 0.99 eV
+B =  3.0 eV: G = 7.500e+11 m^-2 s^-1, g = 6.774e+11 m^-2 s^-1 eV^-1, G/g = 1.11 eV
+B =  6.0 eV: G = 7.114e+10 m^-2 s^-1, g = 4.994e+10 m^-2 s^-1 eV^-1, G/g = 1.42 eV
+B = 12.0 eV: G = 2.500e+09 m^-2 s^-1, g = 1.875e+09 m^-2 s^-1 eV^-1, G/g = 1.33 eV
+bin fluxes recovered: True
+</code></pre></div>
+<h2 id="api-との対応">API との対応<a class="headerlink" href="#api-との対応" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>この頁の量</th>
+<th>Python</th>
+<th>Fortran</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>bin 源</td>
+<td><code>BinnedEmission(energy_edges_ev, bin_flux_m2_s)</code></td>
+<td><code>binned_emission(energy_edges_ev, bin_flux_m2_s)</code> を <code>fixed_reservoir_input%emission</code> に入れる</td>
+</tr>
+<tr>
+<td>入力の制約</td>
+<td>境界の数 ＝ bin の数 ＋ 1、bin は 1 つ以上、境界は有限・昇順で <span class="arithmatex">\(K_0 \ge 0\)</span>、流束は有限で 0 以上（違えば <code>ValueError</code>）</td>
+<td><a href="../../../fortran-api/#放出源">放出源</a> を参照</td>
+</tr>
+<tr>
+<td><span class="arithmatex">\(G(K)\)</span>、<span class="arithmatex">\(g(K)\)</span></td>
+<td><code>source.flux_above(K)</code>、<code>source.differential_flux(K)</code></td>
+<td>再構成は固定入射モデルのソルバーの内部で行う（公開の手続きはない）</td>
+</tr>
+<tr>
+<td><span class="arithmatex">\(G(B) = \Gamma\)</span> となる障壁</td>
+<td><code>source.barrier(flux)</code></td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>有限箱と外側領域付きモデルの求解には、全流束が正の bin 源が要ります。</li>
+<li>Python と Fortran は同じ手順の再構成を実装しています。</li>
+<li>密度の積分は、各 bin を <span class="arithmatex">\(G\)</span> が <span class="arithmatex">\(e^2\)</span> 倍変わる幅以下の小区間に分け、小区間ごとに速度について 8 点の Gauss–Legendre 求積で行います。全流束の <span class="arithmatex">\(10^{-15}\)</span> 未満の bin は積分から省きます。</li>
+</ul>
+<h2 id="関連する頁">関連する頁<a class="headerlink" href="#関連する頁" title="Permanent link">&para;</a></h2>
+<ul>
+<li>放出電子の定義と密度の式 → <a href="../populations/#放出電子">入力と粒子集団</a></li>
+<li><span class="arithmatex">\(g(B)\)</span> を使う判定 → <a href="../branch-criterion/#fixed-criterion">仮の中性谷底での局所的な分岐判定</a></li>
+<li>Zhao モデルの bin 源 → <a href="../../zhao/emission/#放出電子">放出電子</a></li>
+<li>モデルの適用範囲 → <a href="../../limits/#適用範囲">適用範囲</a></li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  ページトップへ戻る
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="フッター" >
+        
+          
+          <a href="../branch-criterion/" class="md-footer__link md-footer__link--prev" aria-label="前: 局所的な分岐判定">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                前
+              </span>
+              <div class="md-ellipsis">
+                局所的な分岐判定
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../finite-column/" class="md-footer__link md-footer__link--next" aria-label="次: 有限箱">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                次
+              </span>
+              <div class="md-ellipsis">
+                有限箱
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../../..", "features": ["navigation.sections", "navigation.indexes", "navigation.top", "navigation.footer", "toc.follow", "content.code.copy"], "search": "../../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "\u30b3\u30d4\u30fc\u3057\u307e\u3057\u305f", "clipboard.copy": "\u30af\u30ea\u30c3\u30d7\u30dc\u30fc\u30c9\u3078\u30b3\u30d4\u30fc", "search.result.more.one": "\u3053\u306e\u30da\u30fc\u30b8\u5185\u306b\u3082\u30461\u4ef6\u898b\u3064\u304b\u308a\u307e\u3057\u305f", "search.result.more.other": "\u3053\u306e\u30da\u30fc\u30b8\u5185\u306b\u3042\u3068#\u4ef6\u898b\u3064\u304b\u308a\u307e\u3057\u305f", "search.result.none": "\u4f55\u3082\u898b\u3064\u304b\u308a\u307e\u305b\u3093\u3067\u3057\u305f", "search.result.one": "1\u4ef6\u898b\u3064\u304b\u308a\u307e\u3057\u305f", "search.result.other": "#\u4ef6\u898b\u3064\u304b\u308a\u307e\u3057\u305f", "search.result.placeholder": "\u691c\u7d22\u30ad\u30fc\u30ef\u30fc\u30c9\u3092\u5165\u529b\u3057\u3066\u304f\u3060\u3055\u3044", "search.result.term.missing": "\u691c\u7d22\u306b\u542b\u307e\u308c\u306a\u3044", "select.version": "\u30d0\u30fc\u30b8\u30e7\u30f3\u5207\u308a\u66ff\u3048"}, "version": null}</script>
+    
+    
+      <script src="../../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../../../javascripts/mathjax.js"></script>
+      
+        <script src="https://unpkg.com/mathjax@3/es5/tex-mml-chtml.js"></script>
+      
+        <script src="../../../javascripts/sheath-widgets.js"></script>
+      
+    
+  </body>
+</html>

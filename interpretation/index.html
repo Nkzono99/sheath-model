@@ -1,0 +1,3672 @@
+
+<!doctype html>
+<html lang="ja" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="電子を放出する平面境界の上にできる一次元・定常プラズマシースを解く Fortran ライブラリと Python パッケージ">
+      
+      
+      
+        <link rel="canonical" href="https://nkzono99.github.io/sheath-model/interpretation/">
+      
+      
+        <link rel="prev" href="../model/limits/">
+      
+      
+        <link rel="next" href="../conventions/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>仮定と解釈 - sheath-model</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../stylesheets/sheath.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="blue-grey" data-md-color-accent="blue">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#仮定と解釈" class="md-skip">
+          コンテンツにスキップ
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="ヘッダー">
+    <a href=".." title="sheath-model" class="md-header__button md-logo" aria-label="sheath-model" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            sheath-model
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              仮定と解釈
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="blue-grey" data-md-color-accent="blue"  aria-label="ダークモードへ"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="ダークモードへ" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="blue-grey" data-md-color-accent="light-blue"  aria-label="ライトモードへ"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="ライトモードへ" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="検索" placeholder="検索" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="検索">
+        
+        <button type="reset" class="md-search__icon md-icon" title="クリア" aria-label="クリア" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            検索を初期化
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/Nkzono99/sheath-model" title="リポジトリへ" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    Nkzono99/sheath-model
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="ナビゲーション" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="sheath-model" class="md-nav__button md-logo" aria-label="sheath-model" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    sheath-model
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/Nkzono99/sheath-model" title="リポジトリへ" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    Nkzono99/sheath-model
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ホーム
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    導入と最初の計算
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../model/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    物理モデル
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3" id="__nav_3_label" tabindex="">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    物理モデル
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_2" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../model/zhao/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Zhao モデル
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3_2" id="__nav_3_2_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Zhao モデル
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model/zhao/background-electrons/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    背景電子
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model/zhao/ions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    イオン流体
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model/zhao/emission/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    放出電子
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model/zhao/potential-types/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    電位の形（Type A / B / C）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model/zhao/closures/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    閉じ方と未知数
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model/zhao/admissibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    物理解の判定条件
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model/zhao/upstream-band/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ドリフトのある A/C と上流の帯
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_3" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../model/fixed/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    固定入射モデル
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3_3" id="__nav_3_3_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    固定入射モデル
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model/fixed/populations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    入力と粒子集団
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model/fixed/branch-criterion/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    局所的な分岐判定
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model/fixed/binned-emission/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    bin スペクトルの連続再構成
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model/fixed/finite-column/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    有限箱
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model/fixed/presheath/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    外側領域付きモデル
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model/fixed/replacement/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    置換則
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model/fixed/branches/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    外側領域付きモデルの枝
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model/fixed/at-wall/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    壁電位を指定した解
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model/limits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    適用範囲と限界
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    仮定と解釈
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    仮定と解釈
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="目次">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      目次
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#目次" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        目次
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#1-要点" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. 要点
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-共通の設定とそれが除外するもの" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. 共通の設定と、それが除外するもの
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-式と未知数の数なぜ閉じ方が問題になるか" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. 式と未知数の数：なぜ閉じ方が問題になるか
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-zhao-モデルの読み方" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Zhao モデルの読み方
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="4. Zhao モデルの読み方">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#41-n_e-は入ってくる電子の量を合わせるための量" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.1 \(N_e\) は入ってくる電子の量を合わせるための量
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#42-type-a-と-type-b-の共存の意味" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.2 Type A と Type B の共存の意味
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#43-b-の方が-n_e-が小さい理由" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.3 B の方が \(N_e\) が小さい理由
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#44-上流が平らであることの帰結" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.4 上流が平らであることの帰結
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#45-ドリフトがあるときの-a--c" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.5 ドリフトがあるときの A / C
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-固定入射モデルの読み方" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. 固定入射モデルの読み方
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="5. 固定入射モデルの読み方">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#51-準中性域の電位が未知数になる" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5.1 準中性域の電位が未知数になる
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#52-n_e-と準中性域の電位の対応" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5.2 \(N_e\) と準中性域の電位の対応
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#53-対応が成り立たない-2-つの場合" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5.3 対応が成り立たない 2 つの場合
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#54-4-つの枝の意味" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5.4 4 つの枝の意味
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#55-a-が成り立つための条件" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5.5 A が成り立つための条件
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-a-と-b-を分ける量-r" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. A と B を分ける量 \(R\)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="6. A と B を分ける量 \(R\)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#61-定義と意味" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6.1 定義と意味
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#62-排他性" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6.2 排他性
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#63-放出電子と捕集電子の流束比との関係" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6.3 放出電子と捕集電子の流束比との関係
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#64-通常の太陽風での値" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6.4 通常の太陽風での値
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#7-準中性域より上の閉じ方" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. 準中性域より上の閉じ方
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="7. 準中性域より上の閉じ方">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#71-無衝突のままでは準中性の領域に電位差を作れない" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.1 無衝突のままでは準中性の領域に電位差を作れない
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#72-置き換えの規則と個々の仮定の役割" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.2 置き換えの規則と、個々の仮定の役割
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#73-何が置き換わるか" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.3 何が置き換わるか
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#74-置き換えと電流の保存" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.4 置き換えと電流の保存
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#75-有限箱" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.5 有限箱
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#76-鏡面反射との関係" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.6 鏡面反射との関係
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#77-閉じ方による違い" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.7 閉じ方による違い
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#8-解の一意性" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. 解の一意性
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#9-現実の環境との対応" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9. 現実の環境との対応
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="9. 現実の環境との対応">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#91-準中性域の電位" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9.1 準中性域の電位
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#92-準中性域より上の谷" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9.2 準中性域より上の谷
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#93-一次元モデルから言えることの限界" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9.3 一次元モデルから言えることの限界
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#10-適用範囲と未解決の点" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10. 適用範囲と未解決の点
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="10. 適用範囲と未解決の点">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#101-定常解が見つかっていない条件" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10.1 定常解が見つかっていない条件
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#102-準中性域が遠方に届かない条件" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10.2 準中性域が遠方に届かない条件
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#103-確かめた範囲が狭いもの" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10.3 確かめた範囲が狭いもの
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#104-モデルの外にあるもの" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10.4 モデルの外にあるもの
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#11-確認に使った条件" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        11. 確認に使った条件
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#参考文献" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        参考文献
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../conventions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    共通の規約
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../coupling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    粒子シミュレータとの結合
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../numerics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    数値解法と検証
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    図と計算例
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    リファレンス
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    リファレンス
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fortran-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fortran API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../python-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="目次">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      目次
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#目次" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        目次
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#1-要点" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. 要点
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-共通の設定とそれが除外するもの" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. 共通の設定と、それが除外するもの
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-式と未知数の数なぜ閉じ方が問題になるか" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. 式と未知数の数：なぜ閉じ方が問題になるか
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-zhao-モデルの読み方" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Zhao モデルの読み方
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="4. Zhao モデルの読み方">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#41-n_e-は入ってくる電子の量を合わせるための量" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.1 \(N_e\) は入ってくる電子の量を合わせるための量
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#42-type-a-と-type-b-の共存の意味" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.2 Type A と Type B の共存の意味
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#43-b-の方が-n_e-が小さい理由" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.3 B の方が \(N_e\) が小さい理由
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#44-上流が平らであることの帰結" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.4 上流が平らであることの帰結
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#45-ドリフトがあるときの-a--c" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.5 ドリフトがあるときの A / C
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-固定入射モデルの読み方" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. 固定入射モデルの読み方
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="5. 固定入射モデルの読み方">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#51-準中性域の電位が未知数になる" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5.1 準中性域の電位が未知数になる
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#52-n_e-と準中性域の電位の対応" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5.2 \(N_e\) と準中性域の電位の対応
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#53-対応が成り立たない-2-つの場合" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5.3 対応が成り立たない 2 つの場合
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#54-4-つの枝の意味" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5.4 4 つの枝の意味
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#55-a-が成り立つための条件" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5.5 A が成り立つための条件
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-a-と-b-を分ける量-r" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. A と B を分ける量 \(R\)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="6. A と B を分ける量 \(R\)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#61-定義と意味" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6.1 定義と意味
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#62-排他性" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6.2 排他性
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#63-放出電子と捕集電子の流束比との関係" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6.3 放出電子と捕集電子の流束比との関係
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#64-通常の太陽風での値" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6.4 通常の太陽風での値
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#7-準中性域より上の閉じ方" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. 準中性域より上の閉じ方
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="7. 準中性域より上の閉じ方">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#71-無衝突のままでは準中性の領域に電位差を作れない" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.1 無衝突のままでは準中性の領域に電位差を作れない
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#72-置き換えの規則と個々の仮定の役割" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.2 置き換えの規則と、個々の仮定の役割
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#73-何が置き換わるか" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.3 何が置き換わるか
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#74-置き換えと電流の保存" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.4 置き換えと電流の保存
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#75-有限箱" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.5 有限箱
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#76-鏡面反射との関係" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.6 鏡面反射との関係
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#77-閉じ方による違い" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.7 閉じ方による違い
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#8-解の一意性" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. 解の一意性
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#9-現実の環境との対応" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9. 現実の環境との対応
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="9. 現実の環境との対応">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#91-準中性域の電位" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9.1 準中性域の電位
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#92-準中性域より上の谷" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9.2 準中性域より上の谷
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#93-一次元モデルから言えることの限界" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9.3 一次元モデルから言えることの限界
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#10-適用範囲と未解決の点" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10. 適用範囲と未解決の点
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="10. 適用範囲と未解決の点">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#101-定常解が見つかっていない条件" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10.1 定常解が見つかっていない条件
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#102-準中性域が遠方に届かない条件" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10.2 準中性域が遠方に届かない条件
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#103-確かめた範囲が狭いもの" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10.3 確かめた範囲が狭いもの
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#104-モデルの外にあるもの" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10.4 モデルの外にあるもの
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#11-確認に使った条件" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        11. 確認に使った条件
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#参考文献" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        参考文献
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="仮定と解釈">仮定と解釈<a class="headerlink" href="#仮定と解釈" title="Permanent link">&para;</a></h1>
+<p>このページでは、<code>sheath-model</code> の 2 つのモデル族が何を仮定し、その仮定が結果のどこに効くのか、得られた解を現実の環境へどう読むのかをまとめます。方程式と判定条件の定義は <a href="../model/">物理モデル</a> にあり、ここではそれらの意味と相互の関係、確かめた範囲を扱います。</p>
+<ul>
+<li>方程式・粒子集団・判定条件の定義 → <a href="../model/">物理モデル</a></li>
+<li>API の呼び出し方 → <a href="../python-api/#fixed-reservoir">Python API</a> / <a href="../fortran-api/#fixed-reservoir">Fortran API</a></li>
+<li>単位・符号 → <a href="../conventions/">共通の規約</a></li>
+</ul>
+<p>各項目には、根拠の種類を次の 4 つで示します。</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: center;">表示</th>
+<th>意味</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: center;"><strong>[導出]</strong></td>
+<td>モデルの方程式から従うこと</td>
+</tr>
+<tr>
+<td style="text-align: center;"><strong>[計算]</strong></td>
+<td>この実装で数値を確かめたこと。条件は <a href="#確認条件">第 11 節</a></td>
+</tr>
+<tr>
+<td style="text-align: center;"><strong>[解釈]</strong></td>
+<td>物理的な読み方。別の読み方を排除していない</td>
+</tr>
+<tr>
+<td style="text-align: center;"><strong>[未確認]</strong></td>
+<td>確かめていないこと、または確かめられなかったこと</td>
+</tr>
+</tbody>
+</table>
+<h2 id="目次">目次<a class="headerlink" href="#目次" title="Permanent link">&para;</a></h2>
+<ol>
+<li><a href="#要点">要点</a></li>
+<li><a href="#共通の設定">共通の設定と、それが除外するもの</a></li>
+<li><a href="#式と未知数">式と未知数の数：なぜ閉じ方が問題になるか</a></li>
+<li><a href="#zhao-の読み方">Zhao モデルの読み方</a></li>
+<li><a href="#固定入射の読み方">固定入射モデルの読み方</a></li>
+<li><a href="#分岐の量">A と B を分ける量 R</a></li>
+<li><a href="#上の閉じ方">準中性域より上の閉じ方</a></li>
+<li><a href="#一意性">解の一意性</a></li>
+<li><a href="#現実との対応">現実の環境との対応</a></li>
+<li><a href="#未解決">適用範囲と未解決の点</a></li>
+<li><a href="#確認条件">確認に使った条件</a></li>
+</ol>
+<hr />
+<p><a id="要点"></a></p>
+<h2 id="1-要点">1. 要点<a class="headerlink" href="#1-要点" title="Permanent link">&para;</a></h2>
+<ol>
+<li>Zhao モデルと固定入射モデルは、シースを決める式（零電流、準中性域の中性、準中性域の無電場）が同じで、<strong>何を未知数に残すか</strong>だけが違います。Zhao モデルは入ってくる背景電子の量 <span class="arithmatex">\(N_e\)</span> を、固定入射モデルは準中性域の電位を未知数にします。<strong>[導出]</strong></li>
+<li>Zhao モデルで同じ入力に Type A と Type B が共存するのは、両者の <span class="arithmatex">\(N_e\)</span> が違うからです。共存する 2 つの解は「同じ遠方プラズマの 2 つの状態」ではなく、「入ってくる電子の量が違う 2 つの系」に当たります。<strong>[計算]</strong></li>
+<li>遠方の電子分布を固定すると、谷がシース内で 0 V 以下にある解（<code>A</code>）は、調べた条件すべてで谷の深さの全範囲に 1 つだけでした。<strong>[計算]</strong></li>
+<li>谷が 0 V 以下の <code>A</code> と <code>C</code> の壁電位・谷の深さ・準中性域の電位は、準中性域より上をどう閉じるか（電子の置き換え、有限箱、箱の高さ）に依りません。谷を越えて遠方へ向かう電子が、上空のどこでも跳ね返されないためです。<strong>[導出]</strong>（値の一致は <strong>[計算]</strong>）</li>
+<li>谷がシースの内にできるか外にできるかは、谷底で速度 0 になる放出電子と背景電子の位相空間密度の比 <span class="arithmatex">\(R\)</span> で決まり、同じ遠方プラズマに対して <code>A</code> と <code>B_out</code> は両立しません。<strong>[導出]</strong>（<code>A</code> が <span class="arithmatex">\(R = 1\)</span> でちょうど現れることは <strong>[計算]</strong>）</li>
+<li>準中性域が遠方と違う電位を持つことは、閉じ方の都合ではなく、表面の近くで遠方へ向かう電子が遠方の電子分布と違うことから避けられません。<strong>[導出]</strong></li>
+<li>その電位差を現実に何が担うかは、一次元・定常のモデルの外で決まります。置き換えと有限箱は、その過程を具体的に 1 つ置いた例です。<strong>[解釈]</strong></li>
+<li>谷が 0 V より上にある解（谷が正の <code>A</code>、<code>B_nw</code>、正則な端の <code>B_out</code>）は、上空で折り返して戻る電子があるので、閉じ方によって値が変わります。無ドリフトの太陽風で放出が弱い条件などでは、外側領域付きモデルのどの枝も見つかっていません。<strong>[計算]</strong></li>
+<li>外側領域付きモデルの置き換えは電子だけを生み消しするので、滞在時間に比例する置換と距離に比例する置換では、外側領域で電流が保存されません。外側で生まれる電流の合計は遠方の電流で決まり、電子ドリフトのない入力ではイオン電流がまるごと外側で生まれます。電流が両端で閉じるのは、電子の法線ドリフトがイオンの法線速度に等しいときです。その入力では、2 つの率を電位に応じて混ぜ、置換先に倍率を掛ける置換（数を保存する置換）で、外側のどの高さでも電流を閉じられます。<strong>[導出]</strong> <strong>[計算]</strong></li>
+</ol>
+<hr />
+<p><a id="共通の設定"></a></p>
+<h2 id="2-共通の設定とそれが除外するもの">2. 共通の設定と、それが除外するもの<a class="headerlink" href="#2-共通の設定とそれが除外するもの" title="Permanent link">&para;</a></h2>
+<p>2 つのモデル族に共通する設定と、それぞれが扱わないものを並べます。</p>
+<table>
+<thead>
+<tr>
+<th>設定</th>
+<th>内容</th>
+<th>除外されるもの・成り立たなくなる場面</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>一次元・平面</td>
+<td>量は表面からの高さ <span class="arithmatex">\(z\)</span> だけに依る</td>
+<td>地形、照射の横方向の変化、天体の大きさ程度より上空での広がり</td>
+</tr>
+<tr>
+<td>定常</td>
+<td>時間変化しない解だけを扱う</td>
+<td>波、不安定、過渡的な帯電。得られた解は時間平均としての意味になります（<a href="#未解決">第 10 節</a>）</td>
+</tr>
+<tr>
+<td>シース内は無衝突</td>
+<td>粒子は法線方向の全エネルギーを保存する</td>
+<td>シース厚さ程度で効く衝突・散乱</td>
+</tr>
+<tr>
+<td>非磁化</td>
+<td>法線方向の運動だけを追う</td>
+<td>磁力線が傾いている効果、旋回運動。12 eV の電子の旋回半径は 5 nT で約 2 km で、シースの厚さ（数十 m）より十分長いため、シース内では妥当です。上空のつなぎ方には効きます（<a href="#現実との対応">第 9 節</a>）</td>
+</tr>
+<tr>
+<td>壁は完全吸収</td>
+<td>届いた粒子は吸収する</td>
+<td>壁での反射。外向きに出る電子はすべて放出源に含めます</td>
+</tr>
+<tr>
+<td>壁は浮遊</td>
+<td>壁への正味電流を 0 とする</td>
+<td>電流が流れる壁。壁電位を与えて電流を出力にする解き方は別にあります（<a href="../model/fixed/at-wall/#fixed-reservoir-at-wall">壁電位を指定した解</a>）</td>
+</tr>
+<tr>
+<td>イオンは超音速の流体</td>
+<td>流束を保存し、上流から連続な超音速側の枝を使う</td>
+<td>逆流するイオン、亜音速の入口、温かいイオンの速度分布</td>
+</tr>
+<tr>
+<td>背景電子は遠方の分布で与える</td>
+<td>壁向きにドリフトする Maxwell 分布（固定入射モデルは複数の Maxwell 分布の和や <span class="arithmatex">\(\kappa\)</span> 分布も可）</td>
+<td>法線方向以外の速度成分に依る効果</td>
+</tr>
+<tr>
+<td>放出電子は外向きの分布で与える</td>
+<td>半 Maxwell 分布、またはエネルギー別の流束</td>
+<td>由来の区別。光電子・二次電子・反射電子を同じ放出源として扱います</td>
+</tr>
+<tr>
+<td>天頂角は法線成分で入れる</td>
+<td>流速と放出量に <span class="arithmatex">\(\sin\alpha\)</span> を掛ける</td>
+<td>斜め入射による横方向の構造</td>
+</tr>
+<tr>
+<td>電場が全域で実数</td>
+<td>Poisson 一次積分が負にならない根だけを解とする</td>
+<td>代数方程式は満たすが電位分布が作れない根</td>
+</tr>
+</tbody>
+</table>
+<p>「放出電子の由来を区別しない」は見落としやすい仮定です。壁から出た電子と、壁の内側の領域で跳ね返って出てきた電子は同じ集団として扱われ、モデルが返す脱出流束・戻り流束の内訳は由来を表しません。</p>
+<hr />
+<p><a id="式と未知数"></a></p>
+<h2 id="3-式と未知数の数なぜ閉じ方が問題になるか">3. 式と未知数の数：なぜ閉じ方が問題になるか<a class="headerlink" href="#3-式と未知数の数なぜ閉じ方が問題になるか" title="Permanent link">&para;</a></h2>
+<p>谷がシース内にある形（Type A）を例にします。課す式は 3 本です。</p>
+<table>
+<thead>
+<tr>
+<th>式</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>零電流</td>
+<td>壁へ入る電子流束 = イオン流束 + 脱出する放出電子の流束</td>
+</tr>
+<tr>
+<td>準中性域の中性</td>
+<td>準中性域で電子密度 = イオン密度</td>
+</tr>
+<tr>
+<td>準中性域の無電場</td>
+<td>谷から準中性域まで積分した電場が 0（<a href="../model/zhao/closures/#閉じ方と未知数">上流接続条件</a>）</td>
+</tr>
+</tbody>
+</table>
+<p>未知数も 3 つ必要です。</p>
+<table>
+<thead>
+<tr>
+<th>モデル</th>
+<th>未知数</th>
+<th>状態</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Zhao モデル</td>
+<td>壁電位、谷の深さ、背景電子の規格化 <span class="arithmatex">\(N_e\)</span></td>
+<td>3 式 3 未知数</td>
+</tr>
+<tr>
+<td>遠方の電子を固定し、準中性域を遠方と同電位に置く</td>
+<td>壁電位、谷の深さ</td>
+<td>3 式 2 未知数。式が 1 本余る</td>
+</tr>
+<tr>
+<td>固定入射モデル</td>
+<td>壁電位、谷の深さ、準中性域の電位</td>
+<td>3 式 3 未知数</td>
+</tr>
+</tbody>
+</table>
+<p>遠方の電子分布を固定すると未知数が 1 つ減り、半無限・無衝突のままでは解けなくなります。固定入射モデルは、準中性域の電位を未知数に加えてこれを戻します。<strong>[導出]</strong></p>
+<p>準中性域の電位を未知数にすると、「準中性域と遠方の電位差を何が担うか」という問いが新たに生じます。電子の置き換えも有限箱も、この問いに答えるために置いたものです（<a href="#上の閉じ方">第 7 節</a>）。モデルの複雑さの大半はこの部分にあり、シースを決める式そのものは Zhao モデルと同じ本数です。</p>
+<p><img alt="Type A の比較。Zhao モデルでは N_e を未知数とし、谷から半無限の上流 0 V・E = 0 へつなぐ。固定入射モデルでは遠方 0 V の電子分布を固定し、シースと外側領域の接合点の電位 φ_d を未知数とする。" src="../figures/interpretation_model_families.png" /></p>
+<blockquote>
+<p>Type A の模式図です。右では、準中性域の電位と遠方 0 V の間を水色の外側領域がつなぎます。</p>
+</blockquote>
+<hr />
+<p><a id="zhao-の読み方"></a></p>
+<h2 id="4-zhao-モデルの読み方">4. Zhao モデルの読み方<a class="headerlink" href="#4-zhao-モデルの読み方" title="Permanent link">&para;</a></h2>
+<h3 id="41-n_e-は入ってくる電子の量を合わせるための量">4.1 <span class="arithmatex">\(N_e\)</span> は入ってくる電子の量を合わせるための量<a class="headerlink" href="#41-n_e-は入ってくる電子の量を合わせるための量" title="Permanent link">&para;</a></h3>
+<p><span class="arithmatex">\(N_e\)</span> は背景電子 Maxwell 分布の規格化で、上流の全電子密度ではありません（<a href="../model/zhao/background-electrons/#背景電子">背景電子</a>）。上流の全電子密度は「入ってくる背景電子 + 跳ね返った背景電子 + 上流まで抜けた放出電子」で、これがイオン密度に等しくなるように <span class="arithmatex">\(N_e\)</span> が決まります。</p>
+<p>したがって Zhao モデルの解は、入力したイオン密度に対して、入ってくる電子の量を解ごとに調整した結果です。入射電子流束も <span class="arithmatex">\(N_e\)</span> に比例して解ごとに変わります。<strong>[導出]</strong></p>
+<h3 id="42-type-a-と-type-b-の共存の意味">4.2 Type A と Type B の共存の意味<a class="headerlink" href="#42-type-a-と-type-b-の共存の意味" title="Permanent link">&para;</a></h3>
+<p>既定の入力（<a href="#確認条件">第 11 節</a>）を無ドリフトで解くと、太陽高度 20°〜90° で A と B の両方が物理解になります（10° は C のみ）。<strong>[計算]</strong></p>
+<table>
+<thead>
+<tr>
+<th style="text-align: right;">太陽高度</th>
+<th>A：壁電位 / 谷 [V]</th>
+<th style="text-align: right;">A：<span class="arithmatex">\(N_e/n_i\)</span></th>
+<th style="text-align: right;">B：壁電位 [V]</th>
+<th style="text-align: right;">B：<span class="arithmatex">\(N_e/n_i\)</span></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: right;">20°</td>
+<td>+0.02 / −1.30</td>
+<td style="text-align: right;">0.965</td>
+<td style="text-align: right;">+1.62</td>
+<td style="text-align: right;">0.793</td>
+</tr>
+<tr>
+<td style="text-align: right;">30°</td>
+<td>+1.46 / −0.93</td>
+<td style="text-align: right;">1.011</td>
+<td style="text-align: right;">+2.62</td>
+<td style="text-align: right;">0.882</td>
+</tr>
+<tr>
+<td style="text-align: right;">45°</td>
+<td>+2.91 / −0.55</td>
+<td style="text-align: right;">1.080</td>
+<td style="text-align: right;">+3.63</td>
+<td style="text-align: right;">0.999</td>
+</tr>
+<tr>
+<td style="text-align: right;">60°</td>
+<td>+3.84 / −0.33</td>
+<td style="text-align: right;">1.140</td>
+<td style="text-align: right;">+4.28</td>
+<td style="text-align: right;">1.089</td>
+</tr>
+<tr>
+<td style="text-align: right;">90°</td>
+<td>+4.53 / −0.19</td>
+<td style="text-align: right;">1.195</td>
+<td style="text-align: right;">+4.79</td>
+<td style="text-align: right;">1.165</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>A と B では <span class="arithmatex">\(N_e\)</span> が違います。共存は、<span class="arithmatex">\(N_e\)</span> を自由にしたことで 2 つの式の組がそれぞれ解を持った結果で、同じ遠方プラズマが 2 つの状態を取れることを意味しません。</li>
+<li>どの高度でも <span class="arithmatex">\(N_{e,B} &lt; N_{e,A}\)</span> でした。<span class="arithmatex">\(n_i\)</span> が両者の間に入るのは 30°〜45° 付近だけです。</li>
+<li><span class="arithmatex">\(N_e/n_i\)</span> は 1 をまたぎます。1 を超える解は、遠方のプラズマより多くの電子が入ってくることを要求しています。</li>
+</ul>
+<h3 id="43-b-の方が-n_e-が小さい理由">4.3 B の方が <span class="arithmatex">\(N_e\)</span> が小さい理由<a class="headerlink" href="#43-b-の方が-n_e-が小さい理由" title="Permanent link">&para;</a></h3>
+<p>上流に届く放出電子の密度が B の方が高いためです。上流の中性条件から逆算すると、20° で放出電子が占める割合は B で約 60%、A で約 34% です。<strong>[計算]</strong></p>
+<ul>
+<li>B では、放出電子は壁の障壁を越えた直後に上流へ着き、遅いまま溜まります。</li>
+<li>A では、谷を越えた放出電子が上流へ向かう間に加速され、薄くなります。</li>
+</ul>
+<p>放出電子が多い分、B では背景電子を減らさないと中性になりません。A には谷で跳ね返る背景電子が加わりますが、放出電子の差の方が大きく、<span class="arithmatex">\(N_{e,A} &gt; N_{e,B}\)</span> になります。<strong>[解釈]</strong></p>
+<h3 id="44-上流が平らであることの帰結">4.4 上流が平らであることの帰結<a class="headerlink" href="#44-上流が平らであることの帰結" title="Permanent link">&para;</a></h3>
+<p>Zhao モデルの上流は、準中性域の電位のまま無限に続きます。準中性域と遠方の間に電位差がないので、そこで跳ね返される背景電子もありません。Type B が成り立つのはこのためで、<a href="#対応しない場合">5.3 節</a> で見るように、電位差を入れると B の成立条件が変わります。<strong>[導出]</strong></p>
+<h3 id="45-ドリフトがあるときの-a--c">4.5 ドリフトがあるときの A / C<a class="headerlink" href="#45-ドリフトがあるときの-a--c" title="Permanent link">&para;</a></h3>
+<p>壁向きのドリフトがあると、Type A と Type C は厳密な半無限の上流条件に接続できず、既定では棄却されます（<a href="../model/zhao/upstream-band/#ドリフトのある-ac-と上流の帯">ドリフトのある A/C と上流の帯</a>）。固定入射モデルはドリフトがあっても <code>A</code> を返すので、ドリフトありの条件では 2 つのモデル族を同じ入力で直接比べられません。本ページの Zhao モデルとの比較は無ドリフトで行っています。</p>
+<hr />
+<p><a id="固定入射の読み方"></a></p>
+<h2 id="5-固定入射モデルの読み方">5. 固定入射モデルの読み方<a class="headerlink" href="#5-固定入射モデルの読み方" title="Permanent link">&para;</a></h2>
+<h3 id="51-準中性域の電位が未知数になる">5.1 準中性域の電位が未知数になる<a class="headerlink" href="#51-準中性域の電位が未知数になる" title="Permanent link">&para;</a></h3>
+<p>固定入射モデルでは、遠方 0 V の電子分布と密度を入力のまま使います。その代わり、準中性域は遠方と違う電位 <span class="arithmatex">\(\phi_d\)</span> を持ちます。<code>solve_presheath</code> の結果では <code>band_potential_v</code> がこれに当たります。</p>
+<p>この電位差は閉じ方の都合で現れる量ではありません。次の事情から避けられないものです。<strong>[導出]</strong></p>
+<ul>
+<li>準中性域で遠方へ向かう電子は、谷を越えて抜けた放出電子と、谷で跳ね返った背景電子です。</li>
+<li>遠方で同じ向きに進む電子は、遠方の分布の外向き半分です。</li>
+<li>両者は密度も分布も違うので、同じ電位では中性になりません。</li>
+</ul>
+<h3 id="52-n_e-と準中性域の電位の対応">5.2 <span class="arithmatex">\(N_e\)</span> と準中性域の電位の対応<a class="headerlink" href="#52-n_e-と準中性域の電位の対応" title="Permanent link">&para;</a></h3>
+<p>減速される Maxwell 分布は、形を保ったまま密度だけが Boltzmann 因子で減ります。無ドリフトなら、準中性域が遠方より低い電位 <span class="arithmatex">\(\phi_d &lt; 0\)</span> にあるとき、準中性域から見た背景電子は「規格化が <span class="arithmatex">\(n_{e\infty}\,e^{\phi_d/T_e}\)</span> の Maxwell 分布」と同じです。したがって</p>
+<div class="arithmatex">\[
+\phi_d = T_e \ln\frac{N_e}{n_i}
+\]</div>
+<p>と置けば、準中性域から壁までの方程式は Zhao モデルと同じ形になります。イオン密度が <span class="arithmatex">\(\phi_d\)</span> でわずかに変わる点だけが違います。<strong>[導出]</strong></p>
+<p>無ドリフト・太陽高度 20° で確かめた結果です。<strong>[計算]</strong></p>
+<table>
+<thead>
+<tr>
+<th>量</th>
+<th style="text-align: right;">Zhao モデル A</th>
+<th style="text-align: right;">固定入射モデル <code>A</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>準中性域の電位（遠方基準）</td>
+<td style="text-align: right;"><span class="arithmatex">\(T_e\ln(N_e/n_i)\)</span> = −0.424 V</td>
+<td style="text-align: right;">−0.442 V</td>
+</tr>
+<tr>
+<td>谷の深さ（準中性域基準）</td>
+<td style="text-align: right;">1.304 V</td>
+<td style="text-align: right;">1.303 V</td>
+</tr>
+<tr>
+<td>壁電位（準中性域基準）</td>
+<td style="text-align: right;">+0.022 V</td>
+<td style="text-align: right;">+0.028 V</td>
+</tr>
+</tbody>
+</table>
+<p>つまり <code>A</code> について、固定入射モデルは「Zhao モデルの <span class="arithmatex">\(N_e\)</span> を準中性域の電位に置き換えたもの」と読めます。</p>
+<p><a id="対応しない場合"></a></p>
+<h3 id="53-対応が成り立たない-2-つの場合">5.3 対応が成り立たない 2 つの場合<a class="headerlink" href="#53-対応が成り立たない-2-つの場合" title="Permanent link">&para;</a></h3>
+<p><strong><span class="arithmatex">\(N_e &gt; n_i\)</span> の解は写せません。</strong> 準中性域が遠方より高い電位にあると、加速された背景電子は密度が増えません。Boltzmann 因子で増えるのは減速の場合だけです。無ドリフトでは Zhao モデルの A は 30° 以上で <span class="arithmatex">\(N_e &gt; n_i\)</span> になります。固定入射モデルの外側領域付きモデルにも 30° 以上で準中性域が正の <code>A</code> がありますが（<a href="#a-が成り立つ条件">5.5 節</a>）、その電位は閉じた軌道の電子と上空の置き換えで決まり、<span class="arithmatex">\(\phi_d = T_e\ln(N_e/n_i)\)</span> の対応はありません。<strong>[計算]</strong></p>
+<p><strong><span class="arithmatex">\(N_e &lt; n_i\)</span> の Type B は、成立条件が逆向きになります。</strong> Type B を写すと、準中性域そのものが最低電位になり、そこから遠方 0 V へ電位が上がります。この坂で遅い背景電子が跳ね返るので、準中性域のすぐ上に跳ね返った電子が現れます。<strong>[導出]</strong></p>
+<ul>
+<li>準中性域から遠方側へ電位が実数の電場で（または準中性のまま）離れるには、準中性域で速度 0 になる背景電子の位相空間密度が、放出電子のそれより大きい必要があります（<span class="arithmatex">\(R &lt; 1\)</span>）。</li>
+<li>Zhao モデルの Type B の上流条件（<a href="../model/zhao/admissibility/#物理解の判定">物理解の判定</a> の係数 <span class="arithmatex">\(C \le 0\)</span>）は、放出電子の方が大きいこと（<span class="arithmatex">\(R \ge 1\)</span>）を要求します。</li>
+</ul>
+<p>両方を同時には満たせないので、Zhao モデルの Type B は固定入射モデルに同じ形では現れません。Zhao モデルでは坂がなく、跳ね返りが起きないので、この競合が現れません。</p>
+<h3 id="54-4-つの枝の意味">5.4 4 つの枝の意味<a class="headerlink" href="#54-4-つの枝の意味" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th style="text-align: center;">枝</th>
+<th>形</th>
+<th>準中性域の電位</th>
+<th>上の閉じ方への依存</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: center;"><code>C</code></td>
+<td>壁が最低電位。放出電子はすべて抜ける</td>
+<td>遠方より低い</td>
+<td>依らない</td>
+</tr>
+<tr>
+<td style="text-align: center;"><code>A</code>（谷が 0 V 以下）</td>
+<td>谷がシース内にある</td>
+<td>遠方より低いか、高い</td>
+<td>依らない</td>
+</tr>
+<tr>
+<td style="text-align: center;"><code>A</code>（谷が正）</td>
+<td>谷がシース内にあり、谷も遠方より高い</td>
+<td>遠方より高い</td>
+<td>壁電位・準中性域とも変わる</td>
+</tr>
+<tr>
+<td style="text-align: center;"><code>B_out</code>（fold 端）</td>
+<td>谷が準中性域より上にある</td>
+<td>遠方より低いか、わずかに高い</td>
+<td>壁電位は 4 桁一致。準中性域と谷は数 mV 変わる</td>
+</tr>
+<tr>
+<td style="text-align: center;"><code>B_out</code>（正則な端）</td>
+<td>準中性域より上に 0 V の少し下の浅い谷がある</td>
+<td>遠方より高い</td>
+<td>壁電位は約 1%、準中性域は 2 倍程度変わる</td>
+</tr>
+<tr>
+<td style="text-align: center;"><code>B_nw</code></td>
+<td>谷がなく、壁から単調に下がる</td>
+<td>遠方より高い</td>
+<td>壁電位・準中性域とも変わる</td>
+</tr>
+</tbody>
+</table>
+<p><img alt="固定入射モデルの電位の模式図。左は上端を 0 V に固定する有限箱。外側領域付きの中央の A では谷が無衝突シース内にあり、右の B_out では谷が準中性の外側領域にある。" src="../figures/fixed_reservoir_schematic.png" /></p>
+<blockquote>
+<p>中央と右を比べると、谷が水色の準中性の外側領域へ入るかどうかが分かります。十分高い有限箱の三つの形は <a href="#上の閉じ方">7.5 節</a> に示します。</p>
+</blockquote>
+<p>依存の内容は <a href="#閉じ方による違い">7.7 節</a> に数値で示します。</p>
+<p>谷が 0 V 以下の <code>A</code> と <code>C</code> では、谷（<code>C</code> では壁）が経路全体の最低電位です。谷を越えて遠方へ向かう電子は法線エネルギーが遠方で正なので、上空のどこでも跳ね返されずに抜けます。戻ってくる電子がないため、シースは上空の扱いと切り離して解けます。谷が正の <code>A</code>、<code>B_out</code>、<code>B_nw</code> では、壁を出た電子の一部が準中性域より上で折り返して壁へ戻ります。この戻り分が壁の電流収支とシース内の密度に入るので、シースと上空を切り離せません。<strong>[導出]</strong></p>
+<p><a id="a-が成り立つ条件"></a></p>
+<h3 id="55-a-が成り立つための条件">5.5 <code>A</code> が成り立つための条件<a class="headerlink" href="#55-a-が成り立つための条件" title="Permanent link">&para;</a></h3>
+<p>準中性域では「入ってくる背景電子 + 谷で跳ね返った背景電子 + 抜けてきた放出電子」がイオンと釣り合う必要があります。Zhao モデルは不足分を <span class="arithmatex">\(N_e\)</span> の増加で埋めますが、固定入射モデルは埋められません。準中性域が遠方より低い <code>A</code> は、遠方の電子の量で中性が保てる場合にだけ成り立ちます。<strong>[導出]</strong></p>
+<p>足りない場合でも、準中性域が遠方より高い電位に上がれば、正の電位の中で閉じた軌道の電子（外側領域付きモデルでは遠方の速度 0 の値で埋まる）が加わり、中性を保てます。無ドリフトの太陽高度が高い側の <code>A</code> がこれに当たり、30°〜35° では準中性域だけが、40° 以上では谷も遠方より高くなります。<strong>[導出]</strong>（値は <strong>[計算]</strong>）</p>
+<p>既定の入力では、法線ドリフトありの 15°〜90° と無ドリフトの 15°〜90° がすべて <code>A</code> で、10° は <code>C</code> です。<strong>[計算]</strong></p>
+<table>
+<thead>
+<tr>
+<th style="text-align: right;">太陽高度</th>
+<th>ドリフトあり：壁 / 谷 / 準中性域 [V]</th>
+<th>無ドリフト：壁 / 谷 / 準中性域 [V]</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: right;">20°</td>
+<td>−2.17 / −3.44 / −1.82</td>
+<td>−0.41 / −1.74 / −0.44</td>
+</tr>
+<tr>
+<td style="text-align: right;">30°</td>
+<td>−0.92 / −3.19 / −1.85</td>
+<td>+1.60 / −0.79 / +0.17</td>
+</tr>
+<tr>
+<td style="text-align: right;">45°</td>
+<td>+0.33 / −2.93 / −1.89</td>
+<td>+3.92 / +0.50 / +1.34</td>
+</tr>
+<tr>
+<td style="text-align: right;">60°</td>
+<td>+1.13 / −2.76 / −1.91</td>
+<td>+5.62 / +1.57 / +2.27</td>
+</tr>
+<tr>
+<td style="text-align: right;">90°</td>
+<td>+1.74 / −2.63 / −1.92</td>
+<td>+7.03 / +2.50 / +3.09</td>
+</tr>
+</tbody>
+</table>
+<p>ドリフトありの値と無ドリフトの 20°・30°（谷が 0 V 以下）は、上の閉じ方に依らない値です。無ドリフトの 45° 以上は谷が正で、上空で折り返して置き換わって戻る放出電子を含むので、置き換えの規則に依ります（<a href="#閉じ方による違い">7.7 節</a>）。</p>
+<hr />
+<p><a id="分岐の量"></a></p>
+<h2 id="6-a-と-b-を分ける量-r">6. A と B を分ける量 <span class="arithmatex">\(R\)</span><a class="headerlink" href="#6-a-と-b-を分ける量-r" title="Permanent link">&para;</a></h2>
+<h3 id="61-定義と意味">6.1 定義と意味<a class="headerlink" href="#61-定義と意味" title="Permanent link">&para;</a></h3>
+<p><span class="arithmatex">\(R\)</span> は、仮の中性谷底で法線速度 0 に達する放出電子と背景電子の位相空間密度の比です。定義と、流束・実効温度で書いた形は <a href="../model/fixed/branch-criterion/#fixed-criterion">局所的な分岐判定</a> にあります。無ドリフトの Maxwell 分布では</p>
+<div class="arithmatex">\[
+R = \frac{T_e}{T_{\mathrm{em}}}\left(1 - \frac{\Gamma_i}{\Gamma_{e,\mathrm{in}}(d)}\right)
+\]</div>
+<p>です。無ドリフト 20° では <span class="arithmatex">\(T_e/T_{\mathrm{em}} = 5.45\)</span>、括弧内が 0.65 で <span class="arithmatex">\(R = 3.54\)</span> となり、<code>classify_branch</code> の値と一致します。<strong>[計算]</strong></p>
+<p>物理的には、谷のすぐ上で折り返す電子がどちら側に多く溜まるかを表します。<strong>[解釈]</strong></p>
+<ul>
+<li>谷の壁側には、谷を越えられずに折り返す放出電子が溜まります。</li>
+<li>谷の遠方側には、谷を越えられずに折り返す背景電子が溜まります。</li>
+<li>折り返す電子が多い側ほど、谷から離れるときの電場が強くなります。</li>
+</ul>
+<h3 id="62-排他性">6.2 排他性<a class="headerlink" href="#62-排他性" title="Permanent link">&para;</a></h3>
+<p>中性の谷底から同じ電位差だけ離れた点で比べると、壁側と遠方側の電場の二乗の差は、折り返す放出電子と背景電子の位相空間密度の差の積分になります（<code>turning_field_difference</code>）。<strong>[導出]</strong></p>
+<ul>
+<li><span class="arithmatex">\(R &gt; 1\)</span>：壁側の電場が強く、遠方側が先に無電場に達します。遠方側に準中性域ができ、谷はシース内に残ります（<code>A</code>）。</li>
+<li><span class="arithmatex">\(R &lt; 1\)</span>：遠方側の電場が強く、壁側が先に無電場に達します。壁側に準中性域ができ、谷は準中性域の上に出ます（<code>B_out</code>）。</li>
+</ul>
+<p>同じ量の符号でどちらになるかが決まるので、境目の近くで連続につながる解どうしは両立しません。</p>
+<p><img alt="仮の中性谷底で法線速度が 0 になる放出電子と背景電子の分布値を比べる。R が 1 より大きい側では準中性域が谷の遠方側にできる A に、1 より小さい側では谷の壁側にできる B_out につながる。" src="../figures/interpretation_branch_ratio.png" /></p>
+<p>境目をまたぐ計算では、<code>A</code> は <span class="arithmatex">\(R = 1\)</span> でちょうど現れました。<strong>[計算]</strong></p>
+<table>
+<thead>
+<tr>
+<th style="text-align: right;"><span class="arithmatex">\(T_e\)</span> [eV]</th>
+<th style="text-align: right;"><span class="arithmatex">\(R\)</span></th>
+<th><code>A</code> の解</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: right;">4.60</td>
+<td style="text-align: right;">0.992</td>
+<td>なし</td>
+</tr>
+<tr>
+<td style="text-align: right;">4.63</td>
+<td style="text-align: right;">0.998</td>
+<td>なし</td>
+</tr>
+<tr>
+<td style="text-align: right;">4.66</td>
+<td style="text-align: right;">1.003</td>
+<td>あり（谷 −0.332 V）</td>
+</tr>
+<tr>
+<td style="text-align: right;">4.70</td>
+<td style="text-align: right;">1.011</td>
+<td>あり（谷 −0.343 V）</td>
+</tr>
+</tbody>
+</table>
+<p>fold 端の <code>B_out</code> は <span class="arithmatex">\(T_e\)</span> = 3.5〜4.63 eV（<span class="arithmatex">\(R\)</span> = 0.834〜0.998）で解けました。<span class="arithmatex">\(R \to 1\)</span> で谷は準中性域の端に近づき（4.63 eV で両者の差は 10 µV 以内）、壁電位は <code>A</code> の値へ連続につながります。谷の深さ（端から測る）は <span class="arithmatex">\((1 - R)^2\)</span> に比例して浅くなり（4.55 eV で 0.10 mV、4.63 eV で 2 µV）、<span class="arithmatex">\(R = 1\)</span> で 0 になります。<span class="arithmatex">\(R &gt; 1\)</span> の 4.66 eV と 4.70 eV では、<code>B_out</code> の解法は <code>A</code> と同じ解（谷が端に重なり、深さは <span class="arithmatex">\(10^{-11}\)</span> V 程度）に収束するので、<code>B_out</code> としては棄却します。別の <code>B_out</code> は見つかりませんでした。<strong>[計算]</strong> ただし <code>B_out</code> は初期値に敏感で、収束しないことが非存在を意味しないので、<span class="arithmatex">\(R &gt; 1\)</span> の側に <code>B_out</code> がないことは示していません。<strong>[未確認]</strong></p>
+<p><span class="arithmatex">\(R\)</span> が定義されない（0 V 以下に電子過剰の谷がない）3.25 eV 以下では、正則な端の <code>B_out</code> が解けました（<a href="#閉じ方による違い">7.7 節</a>）。</p>
+<p>この議論は境目付近の局所的なもので、境目から離れた所での共存を一般に排除するものではありません。</p>
+<h3 id="63-放出電子と捕集電子の流束比との関係">6.3 放出電子と捕集電子の流束比との関係<a class="headerlink" href="#63-放出電子と捕集電子の流束比との関係" title="Permanent link">&para;</a></h3>
+<p>電子を放出する面のシースは、放出電子と捕集電子の流束比 <span class="arithmatex">\(\Gamma\)</span> で classical / space-charge-limited / inverse に分けて論じられることがあります（Wang et al. 2016）。<span class="arithmatex">\(R\)</span> との関係は次のとおりです。<strong>[解釈]</strong></p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>流束比 <span class="arithmatex">\(\Gamma\)</span></th>
+<th>位相空間密度比 <span class="arithmatex">\(R\)</span></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>量</td>
+<td>流束の比</td>
+<td>速度 0 での位相空間密度の比。無ドリフトなら流束比 × 温度比</td>
+</tr>
+<tr>
+<td>分ける境目</td>
+<td>壁の電場が 0 になる点。<code>C</code> と <code>A</code> の境目に当たる</td>
+<td>谷がシースの内か外か。<code>A</code> と <code>B</code> の境目</td>
+</tr>
+<tr>
+<td>浮遊壁での自由度</td>
+<td>零電流から <span class="arithmatex">\(1 - \Gamma_i/\Gamma_e\)</span> に固定され、常に 1 未満</td>
+<td>温度比が残る</td>
+</tr>
+</tbody>
+</table>
+<p>対応は classical ↔ <code>C</code>、space-charge-limited ↔ <code>A</code>、inverse ↔ <code>B</code> です。<span class="arithmatex">\(R\)</span> の第 1 因子は流束比と同種の量ですが、浮遊壁では零電流で値が決まってしまうので、<code>A</code> と <code>B</code> を分けるのは温度比の側です。この対応づけは同論文の要旨に基づいています。</p>
+<h3 id="64-通常の太陽風での値">6.4 通常の太陽風での値<a class="headerlink" href="#64-通常の太陽風での値" title="Permanent link">&para;</a></h3>
+<p>既定の入力（<span class="arithmatex">\(T_e\)</span> = 12 eV、光電子 2.2 eV）では、法線ドリフトありの 20°〜60° で <span class="arithmatex">\(R\)</span> = 2.6〜3.8 です。<span class="arithmatex">\(R &lt; 1\)</span> になるのは、背景電子が放出電子と同程度まで冷たい場合に限られます（<a href="#確認条件">第 11 節</a> の境目確認用の条件では <span class="arithmatex">\(T_e \approx 4.64\)</span> eV が境目）。<strong>[計算]</strong></p>
+<hr />
+<p><a id="上の閉じ方"></a></p>
+<h2 id="7-準中性域より上の閉じ方">7. 準中性域より上の閉じ方<a class="headerlink" href="#7-準中性域より上の閉じ方" title="Permanent link">&para;</a></h2>
+<h3 id="71-無衝突のままでは準中性の領域に電位差を作れない">7.1 無衝突のままでは準中性の領域に電位差を作れない<a class="headerlink" href="#71-無衝突のままでは準中性の領域に電位差を作れない" title="Permanent link">&para;</a></h3>
+<p>無衝突・定常・一次元では、各粒子集団の密度はその場の電位だけで決まり、位置そのものには依りません。準中性の条件 <span class="arithmatex">\(n_e(\phi) = n_i(\phi)\)</span> は電位だけの方程式になるので、準中性の領域では電位が一定値に固定されます。<strong>[導出]</strong></p>
+<p>準中性域と遠方の電位差を持たせる方法は 2 つです。</p>
+<ul>
+<li><strong>電子の密度を位置にも依らせる。</strong> 途中で電子の分布が入れ替われば、同じ電位でも密度が場所ごとに変わり、準中性のまま電位が変われます。外側領域付きモデルの置き換えがこれです。</li>
+<li><strong>準中性を破る薄い層を置く。</strong> 層の両端で電場と電荷の条件を満たす必要があります。有限箱の上端付近の層がこれです。</li>
+</ul>
+<p>「置き換え」という形は必須ではありません。必要なのは、電子の分布が場所とともに変わる何らかの過程です。</p>
+<h3 id="72-置き換えの規則と個々の仮定の役割">7.2 置き換えの規則と、個々の仮定の役割<a class="headerlink" href="#72-置き換えの規則と個々の仮定の役割" title="Permanent link">&para;</a></h3>
+<p>外側領域付きモデル（<code>solve_presheath</code>）の既定の規則は、「遠方の分布とずれた電子は、外側領域にとどまった時間（滞在時間）に比例して、同じ向き・同じエネルギーの遠方の電子に入れ替わる」です。式で書くと、外側領域の Vlasov 方程式に一定の時間 <span class="arithmatex">\(t_{\mathrm{conv}}\)</span> の緩和項を加えたもので（<a href="../model/fixed/presheath/#presheath-replacement">電子の置換</a>）、一定の時間 <span class="arithmatex">\(t_{\mathrm{conv}}\)</span> で磁束管の中身が入れ替わる過程を一次元で表したものです。入れ替わる割合を進んだ距離に比例させる規則（一定の距離 <span class="arithmatex">\(\lambda\)</span> の緩和、<code>replacement="distance"</code>）と、この 2 つを混ぜて各高さで電子の数を保存する規則（<code>replacement="conserving"</code>、<a href="#置き換えと電流">7.4 節</a>）も選べます。個々の仮定と役割を分けて示します。</p>
+<table>
+<thead>
+<tr>
+<th>仮定</th>
+<th>役割</th>
+<th>変えたときに変わるもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>入れ替わる割合はとどまった時間（一定の時間 <span class="arithmatex">\(t_{\mathrm{conv}}\)</span>、既定）か、進んだ距離（一定の距離 <span class="arithmatex">\(\lambda\)</span>）だけで決まる</td>
+<td>距離を置換長 <span class="arithmatex">\(\ell\)</span>（<span class="arithmatex">\(v_{\mathrm{ref}} t_{\mathrm{conv}}\)</span> か <span class="arithmatex">\(\lambda\)</span>）で測る <span class="arithmatex">\(\tau\)</span> を座標にできる。<span class="arithmatex">\(t_{\mathrm{conv}}\)</span> や <span class="arithmatex">\(\lambda\)</span> は <span class="arithmatex">\(\tau\)</span> を長さに直すときだけに入る。時間に比例させると、遅い電子ほど同じ距離で多く入れ替わる</td>
+<td>外側領域の電位の形（距離に比例させると 0 V を越える山ができない）と、上空で戻る電子のある解の値と枝。谷が 0 V 以下の <code>A</code> と <code>C</code> の値は変わらない</td>
+</tr>
+<tr>
+<td>置換長はシース厚さより十分長い</td>
+<td>シースを無衝突のまま解き、<span class="arithmatex">\(\tau = 0\)</span> で接続できる</td>
+<td>成り立たないとシース内でも置き換えが効き、全体が変わる</td>
+</tr>
+<tr>
+<td>置き換え先は、同じ向きの遠方の分布をエネルギー保存で運んだもの</td>
+<td>遠方で入力どおりの分布に戻る。向きを変えないので、遠方へ向かう電子が壁向きに戻らない</td>
+<td>向きを変える（等方化する）仮定にすると、準中性域へ入る分布が変わり、谷が 0 V 以下の <code>A</code> の値も変わる</td>
+</tr>
+<tr>
+<td>正の電位の中で閉じた軌道（遠方での法線エネルギーが負）には、遠方の速度 0 の値を使う</td>
+<td>準中性域や外側領域が遠方より高い電位にあるときの、閉じ込められた電子の分布を定める</td>
+<td>準中性域が正の <code>A</code>、<code>B_nw</code>、正則な端の <code>B_out</code></td>
+</tr>
+<tr>
+<td>準中性域より上で折り返して壁へ戻る電子は、往復の両方で置き換わる</td>
+<td>戻る電子の分布を定める</td>
+<td>谷が正の <code>A</code>、<code>B_out</code>、<code>B_nw</code></td>
+</tr>
+<tr>
+<td>イオンは置き換えない</td>
+<td>イオンは準中性域より上でも流束を保つ流体のまま</td>
+<td>電子の流束だけが変わるので、滞在時間・距離に比例する置換では外側領域で電流が保存されない。数を保存する置換は、率の混ぜ方と置換先の倍率で電子の生成と消滅を釣り合わせる（<a href="#置き換えと電流">7.4 節</a>）</td>
+</tr>
+<tr>
+<td>外側領域は準中性</td>
+<td>外側領域では Poisson 方程式を解かず、中性条件から電位を決める</td>
+<td>—</td>
+</tr>
+<tr>
+<td>遠方は中性</td>
+<td>遠方の全電子密度 = イオン密度を入力に要求する</td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<p>谷が 0 V 以下の <code>A</code> と <code>C</code> の値は、上の表のうち「置き換え先が同じ向き」（戻ってくる電子がない）と「置換長がシース厚さより長い」の 2 つにだけ依ります。置き換えの速さや置き換え先の細部は、準中性域より上の電位の形を決めるだけです。<strong>[導出]</strong></p>
+<p>滞在時間に比例する規則では遅い電子から入れ替わるので、外側の中性電位は単調に 0 V へ向かうとは限らず、端の電位や 0 V を越える山を作ってから戻ります（既定の入力・ドリフトありの 60° で +0.14 V、無ドリフトの 30° で +0.83 V、<a href="../model/fixed/branches/#presheath-branches">枝の図</a> の <code>C</code> で +25 mV）。<strong>[計算]</strong> 山の頂上で、遠方へ向かう電子の置換先からのずれを由来とエネルギーで分けると次のようになります（ドリフトありの 60°、<span class="arithmatex">\(\tau\)</span> = 1.36、電位 +0.14 V、遠方の密度で規格化）。右の列は、同じ電位の上で置換を距離に比例（<span class="arithmatex">\(\theta = \tau\)</span>）させた場合です。</p>
+<table>
+<thead>
+<tr>
+<th>遠方へ向かう電子</th>
+<th style="text-align: right;">滞在時間に比例</th>
+<th style="text-align: right;">距離に比例</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>シースで跳ね返った遠方電子（ドリフトのため遠方の外向き分布より多い）</td>
+<td style="text-align: right;">+0.0006</td>
+<td style="text-align: right;">+0.0116</td>
+</tr>
+<tr>
+<td>谷を越えた放出電子のうち、遠方の外向き分布より多い低エネルギー側</td>
+<td style="text-align: right;">+0.0088</td>
+<td style="text-align: right;">+0.0280</td>
+</tr>
+<tr>
+<td>谷を越えて壁に吸収された遠方電子の欠け（放出電子では埋まらない高エネルギー側）</td>
+<td style="text-align: right;">−0.0194</td>
+<td style="text-align: right;">−0.0166</td>
+</tr>
+<tr>
+<td>合計</td>
+<td style="text-align: right;">−0.0100</td>
+<td style="text-align: right;">+0.0230</td>
+</tr>
+</tbody>
+</table>
+<p>端では合計が正（電子過剰）で、電位は 0 V より低い側にあります。滞在時間に比例する規則では、余っていた遅い電子が先に消え、壁で欠けた速い電子が残るので、合計が負（電子不足）に変わり、準中性のために電位が 0 V を越えます。距離に比例させると、同じ位置でも電子は余ったままで、0 V を越える理由がありません。無ドリフトの 30° と <code>C</code> でも、山の頂上で電子不足を作っているのは壁で欠けた速い電子です。<strong>[計算]</strong></p>
+<p>実際に距離に比例する置換で解き直すと、外側の電位は端から単調に 0 V へ向かい、山はできません（ドリフトありの 60° では端の −1.91 V から、無ドリフトの 30° では端の +0.165 V から 0 V へ）。壁・谷・端の電位は変わりません。<strong>[計算]</strong> 既定を時間に比例させている理由は <a href="../model/fixed/replacement/#置換則">物理モデル</a> にあります。</p>
+<h3 id="73-何が置き換わるか">7.3 何が置き換わるか<a class="headerlink" href="#73-何が置き換わるか" title="Permanent link">&para;</a></h3>
+<p>規則は電子の由来を区別しません。集団ごとに当てはめると次のようになります。<strong>[導出]</strong></p>
+<table>
+<thead>
+<tr>
+<th>電子の集団</th>
+<th>置き換え先</th>
+<th>結果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>入ってくる背景電子</td>
+<td>遠方の壁向きの分布（自分と同じ）</td>
+<td>変化なし</td>
+</tr>
+<tr>
+<td>坂で跳ね返って遠方へ向かう背景電子</td>
+<td>遠方の外向きの分布</td>
+<td>壁向きの分布から外向きの分布へ入れ替わる。無ドリフトでは両者が同じなので変化なし</td>
+</tr>
+<tr>
+<td>壁を出て遠方へ抜ける放出電子</td>
+<td>遠方の外向きの分布</td>
+<td>遠方の外向き半分へ入れ替わる</td>
+</tr>
+<tr>
+<td>準中性域より上で折り返して壁へ戻る電子</td>
+<td>行きは外向き、帰りは壁向きの分布</td>
+<td>往復の両方で入れ替わる（谷が正の <code>A</code>、<code>B_out</code>、<code>B_nw</code>）</td>
+</tr>
+<tr>
+<td>正の電位の中で閉じた軌道の電子</td>
+<td>遠方の速度 0 の値</td>
+<td>遠方から入れない軌道が、遠方の速度 0 の値で埋まる</td>
+</tr>
+</tbody>
+</table>
+<p>速度分布がとどまった時間とともに変わる様子は、<a href="../model/fixed/presheath/#presheath">物理モデルの図</a> に <code>A</code> の解で示しています。準中性域の端では遠方へ向かう電子は放出電子と跳ね返った背景電子だけで、進むにつれて置き換わった電子が増え、遠方では入力した分布に一致します。各位置で集団の密度の和はイオン密度に一致し、分布の形が変わる分を電位の変化が打ち消しています。<strong>[計算]</strong></p>
+<p><a id="置き換えと電流"></a></p>
+<h3 id="74-置き換えと電流の保存">7.4 置き換えと電流の保存<a class="headerlink" href="#74-置き換えと電流の保存" title="Permanent link">&para;</a></h3>
+<p>置き換えは電子だけを位置ごとに生み消しし、イオンには働きません。滞在時間に比例する置換と距離に比例する置換（倍率 <span class="arithmatex">\(\gamma = 1\)</span>）では、外側領域で電流が保存されません。緩和項を速度で積分すると、壁へ向かう電子の正味流束 <span class="arithmatex">\(\Gamma_e\)</span> は</p>
+<div class="arithmatex">\[
+\frac{d\Gamma_e}{dz} = \int \nu\,(f - f_{\mathrm{R}})\,dv_z \qquad \left(\text{滞在時間比例では } \frac{n_e - n_{\mathrm{R}}}{t_{\mathrm{conv}}}\right)
+\]</div>
+<p>で変わり、イオンの流束は一定です。<span class="arithmatex">\(n_{\mathrm{R}}\)</span> はその場の電位での置換先の密度です。準中性 <span class="arithmatex">\(n_e = n_i\)</span> を課しても <span class="arithmatex">\(n_e = n_{\mathrm{R}}\)</span> とは限らないので、法線電流 <span class="arithmatex">\(J_z = e(\Gamma_e - \Gamma_i)\)</span>（壁へ向かう電子が正）は外側領域で変わります。<strong>[導出]</strong></p>
+<p>両端の値は置き換えと無関係に決まります。シースは無衝突なので、端（<span class="arithmatex">\(\tau = 0\)</span>）の電流は壁の電流（零電流の解では 0）に等しく、遠方では遠方の分布の電流 <span class="arithmatex">\(J_\infty = e(n_{e\infty} u_d - \Gamma_i)\)</span>（<span class="arithmatex">\(u_d\)</span> は壁向きの電子ドリフト）になります。外側領域で生まれる電流の合計は <span class="arithmatex">\(J_\infty\)</span> で、置換則にも外側の電位の形にも依りません。<strong>[導出]</strong></p>
+<ul>
+<li><strong>電子ドリフトなし</strong>：<span class="arithmatex">\(J_\infty = -e\Gamma_i\)</span> です。端で壁へ向かう電子の正味流束（イオン流束に等しい）が外側で消え、イオン電流がまるごと外側領域で生まれます。一次元の定常系で電流をつなぐには、その分が横へ流れ出る必要があり、モデルはその経路を持ちません。</li>
+<li><strong>電子ドリフト ＝ イオンの法線速度</strong>：<span class="arithmatex">\(J_\infty = 0\)</span> で、電流は両端で閉じます。太陽風は電流を運ばないので、電子の法線ドリフトをイオンの法線速度に等しく取るのが整合する入力です（<a href="../examples/#presheath-maps">型マップ</a> の右列）。それでも途中の電流は 0 ではありません。</li>
+<li><strong>それ以外のドリフト</strong>：たとえば <a href="../model/fixed/presheath/#presheath-replacement">置き換えの図</a> の例（太陽高度 60°・ドリフト 1000 km/s、イオンの法線速度 405 km/s）では <span class="arithmatex">\(J_\infty = +1.47\,e\Gamma_i\)</span> です。</li>
+</ul>
+<p>外側の電流の大きさ（イオン電流 <span class="arithmatex">\(e\Gamma_i\)</span> で規格化。<code>far_tau</code> = 16）<strong>[計算]</strong></p>
+<table>
+<thead>
+<tr>
+<th>入力</th>
+<th style="text-align: center;">枝</th>
+<th style="text-align: right;"><span class="arithmatex">\(J_\infty\)</span></th>
+<th style="text-align: right;"><span class="arithmatex">\(\lvert J \rvert\)</span> の最大：滞在時間比例</th>
+<th style="text-align: right;">距離比例</th>
+<th style="text-align: right;">数を保存</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>既定・ドリフト ＝ イオンの法線速度、20°</td>
+<td style="text-align: center;"><code>A</code></td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0.35</td>
+<td style="text-align: right;">0.010</td>
+<td style="text-align: right;">8 × 10⁻¹²</td>
+</tr>
+<tr>
+<td>既定・ドリフト ＝ イオンの法線速度、60°</td>
+<td style="text-align: center;"><code>A</code></td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0.12</td>
+<td style="text-align: right;">0.011</td>
+<td style="text-align: right;">2 × 10⁻¹²</td>
+</tr>
+<tr>
+<td>境目確認用、<span class="arithmatex">\(T_e\)</span> = 5 eV</td>
+<td style="text-align: center;"><code>A</code></td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0.039</td>
+<td style="text-align: right;">0.006</td>
+<td style="text-align: right;">6 × 10⁻¹²</td>
+</tr>
+<tr>
+<td>境目確認用、<span class="arithmatex">\(T_e\)</span> = 2.75 eV</td>
+<td style="text-align: center;">正則な端の <code>B_out</code></td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0.016</td>
+<td style="text-align: right;">0.004（<code>B_nw</code> になる）</td>
+<td style="text-align: right;">2 × 10⁻¹¹（<code>B_nw</code>）</td>
+</tr>
+<tr>
+<td>既定・無ドリフト、30°</td>
+<td style="text-align: center;"><code>A</code>（端が正）</td>
+<td style="text-align: right;">−1</td>
+<td style="text-align: right;">1（<span class="arithmatex">\(\tau\)</span> = 1.2 で半分）</td>
+<td style="text-align: right;">1（<span class="arithmatex">\(\tau\)</span> = 0.7 で半分）</td>
+<td style="text-align: right;">—（解かない）</td>
+</tr>
+<tr>
+<td>既定・無ドリフト、60°</td>
+<td style="text-align: center;">谷が正の <code>A</code>（距離比例では <code>B_nw</code>）</td>
+<td style="text-align: right;">−1</td>
+<td style="text-align: right;">1（<span class="arithmatex">\(\tau\)</span> = 0.8 で半分）</td>
+<td style="text-align: right;">1（<span class="arithmatex">\(\tau\)</span> = 0.65 で半分）</td>
+<td style="text-align: right;">—（解かない）</td>
+</tr>
+</tbody>
+</table>
+<p>電流が閉じる入力でも、滞在時間比例ではイオン電流の 1〜3 割の電流が外側を流れます。遅い電子から入れ替わるので、余った遅い電子が消える場所（端の近く）と、壁で欠けた速い電子が埋まる場所（遠く）が分かれるためです。距離比例では余りと欠けが同じ距離で入れ替わり、消える分と生まれる分がその場で打ち消し合うので、1% 程度に収まります。<strong>[計算]</strong></p>
+<p><strong>数を保存する置換</strong>（<a href="../model/fixed/replacement/#数を保存する置換">模式図</a>）　電流が両端で閉じる入力では、残りの電流も消せます。緩和項を <span class="arithmatex">\(-\nu\,(f - \gamma f_{\mathrm{R}})\)</span>、率を <span class="arithmatex">\(\nu = [(1-a)\lvert v_z\rvert + a\,v_{\mathrm{ref}}]/\ell\)</span> と書くと、電子が正味で生まれも消えもしない条件は、各高さで</p>
+<div class="arithmatex">\[
+(1-a)\int \lvert v_z\rvert\,(f - \gamma f_{\mathrm{R}})\,dv_z + a\,v_{\mathrm{ref}}\int (f - \gamma f_{\mathrm{R}})\,dv_z = 0
+\]</div>
+<p>です。第 1 項は流束で量った置換先とのずれ、第 2 項は密度で量ったずれです。電位が負で、遠方の電子が届かないエネルギー（遠方での法線エネルギーが <span class="arithmatex">\(-\phi\)</span> 未満）がある場所では、外へ向かう電子は置換先より流束が少なく、密度が多くなります。2 つの項の符号が逆なので、割合 <span class="arithmatex">\(a\)</span> で釣り合わせられます。釣り合う割合は浅い電位で <span class="arithmatex">\(a/(1-a) = \beta\sqrt{-\phi}\)</span> になり、<span class="arithmatex">\(\beta\)</span> は遠方の分布とイオンだけで決まります（<a href="../model/fixed/replacement/#数を保存する置換">物理モデル</a>）。<strong>[導出]</strong> この形を全ての負の電位に使うと、距離比例でイオン電流の 0.6〜1.1% あった外側の電流は、倍率 <span class="arithmatex">\(\gamma = 1\)</span> のままで 0.005〜0.012% になり（<a href="../model/fixed/replacement/#数を保存する置換">図</a> の <code>A</code> と <code>C</code>）、残りは <span class="arithmatex">\(\gamma\)</span> を 1 から 0.1% 以内で動かして消せます。電位が正の場所では、置換が閉じた軌道を埋めるぶん電子が増えるだけで、符号の逆な項がありません。そこでは <span class="arithmatex">\(a = 0\)</span> とし、<span class="arithmatex">\(\gamma\)</span> を 1 より小さくして、外へ向かう電子と閉じた軌道の電子が入れ替わる相手の量を減らします（<span class="arithmatex">\(T_e\)</span> = 2.75 eV の <code>B_nw</code> で端の 0.969）。<strong>[計算]</strong></p>
+<p>各高さで数を保存するという条件は、置き換えが表している横からの出入りが電荷を運ばない、つまり出ていく電子と同じ数の電子が入ってくる、という要請に当たります。一次元・定常の系で電流を閉じるために置いた要請で、保存則から導かれるものではありません。率の混ぜ方（平方根の形）も浅い電位での釣り合いを全域に延ばしたもので、特定の過程の速さの依存を表してはいません。置換長 <span class="arithmatex">\(\ell\)</span> は決まらないままです。<strong>[解釈]</strong></p>
+<p>外側の電位がシースに効く解のうち、谷が正の <code>A</code> と <code>B_nw</code> は、滞在時間比例の型マップではドリフトのない入力だけに現れます（正則な端の <code>B_out</code> はドリフトのある入力）。これらの値（<a href="#閉じ方による違い">7.7 節</a>）は、外側で電流が閉じない前提の上に立っています。数を保存する置換で解ける <code>B_nw</code>（ドリフトのある低温側。上の表の <span class="arithmatex">\(T_e\)</span> = 2.75 eV）は、外側で電流が閉じた解です。谷が 0 V 以下の <code>A</code> と <code>C</code> はシースが外側から切り離れるので、外側の電流の扱いに依りません。<strong>[解釈]</strong></p>
+<h3 id="75-有限箱">7.5 有限箱<a class="headerlink" href="#75-有限箱" title="Permanent link">&para;</a></h3>
+<p>有限箱（<code>solve_finite_column</code>）は、高さ <span class="arithmatex">\(H\)</span> に 0 V の上端を置き、そこから入力した分布を入れるだけの閉じ方です。全体が無衝突で、置き換えはありません。上端の電場は自由で、準中性域と上端の電位差は、上端付近の薄い非中性の層が担います。</p>
+<p>箱の中の構造は次のようになります。<strong>[計算]</strong></p>
+<table>
+<thead>
+<tr>
+<th>条件</th>
+<th>下から順の構造</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><span class="arithmatex">\(R &gt; 1\)</span>（<code>A</code>）</td>
+<td>壁のシース（谷を含む）→ 長く平らな準中性域 → 上端の薄い層</td>
+</tr>
+<tr>
+<td><span class="arithmatex">\(R &lt; 1\)</span>（<code>B_out</code> に当たる）</td>
+<td>壁のシース → 長く平らな準中性域 → 上端のすぐ下の浅い谷 → 上端の薄い層</td>
+</tr>
+<tr>
+<td>谷のない場合（<code>B_nw</code> に当たる）</td>
+<td>壁のシース → 長く平らな準中性域（正電位）→ 上端の薄い層</td>
+</tr>
+</tbody>
+</table>
+<p><img alt="十分高い有限箱の電位の模式図。左の A は壁のシース内に谷を持ち、中央の B_out 相当は平らな準中性域より上の上端近くに浅い谷を持つ。右の B_nw 相当は谷がなく、正電位の準中性域から上端の 0 V まで単調に下がる。" src="../figures/interpretation_finite_column.png" /></p>
+<blockquote>
+<p>水色は平らな準中性域、淡い橙色は電位を上端の 0 V につなぐ非中性層です。</p>
+</blockquote>
+<p>箱が十分高ければ、壁電位と谷の深さは高さに依りません。<code>A</code> では 300 m 以上、<span class="arithmatex">\(R &lt; 1\)</span> の条件では 100 m 以上で 4 桁一致しました。<strong>[計算]</strong></p>
+<p>箱で見ると、<code>A</code> と <code>B_out</code> の違いは「谷が壁のシース側に付くか、上端側に付くか」だけです。<span class="arithmatex">\(R &lt; 1\)</span> のときの谷は準中性域から 10〜25 mV の浅いもので、上端のデバイ長の数倍下にあります。</p>
+<h3 id="76-鏡面反射との関係">7.6 鏡面反射との関係<a class="headerlink" href="#76-鏡面反射との関係" title="Permanent link">&para;</a></h3>
+<p>有限箱は全体が無衝突なので、準中性域より上で折り返す電子は同じエネルギーで戻ります。谷のない場合、有限箱の解は「準中性域と遠方の電位差で鏡面反射される」とだけ仮定して解いた結果と一致します。このとき式は次の順に閉じます。<strong>[導出]</strong>（数値の一致は <strong>[計算]</strong>）</p>
+<ol>
+<li>零電流から壁電位が単独で決まります（壁電位を越えた放出電子だけが抜けるため）。</li>
+<li>準中性域の中性条件から、準中性域の電位が決まります。</li>
+</ol>
+<p>外側領域付きモデルでは、折り返す電子が往復の間に置き換わるので、戻る電子の分布が変わり、値がずれます。</p>
+<p><a id="閉じ方による違い"></a></p>
+<h3 id="77-閉じ方による違い">7.7 閉じ方による違い<a class="headerlink" href="#77-閉じ方による違い" title="Permanent link">&para;</a></h3>
+<p><strong><code>A</code></strong>（既定の入力、法線ドリフトあり）<strong>[計算]</strong></p>
+<table>
+<thead>
+<tr>
+<th style="text-align: right;">太陽高度</th>
+<th style="text-align: right;">壁電位：外側領域付き</th>
+<th style="text-align: right;">壁電位：箱 100 m</th>
+<th style="text-align: right;">壁電位：箱 300 m・1000 m</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: right;">20°</td>
+<td style="text-align: right;">−2.1746 V</td>
+<td style="text-align: right;">−2.1729 V</td>
+<td style="text-align: right;">−2.1746 V</td>
+</tr>
+<tr>
+<td style="text-align: right;">45°</td>
+<td style="text-align: right;">+0.3284 V</td>
+<td style="text-align: right;">+0.3304 V</td>
+<td style="text-align: right;">+0.3284 V</td>
+</tr>
+<tr>
+<td style="text-align: right;">60°</td>
+<td style="text-align: right;">+1.1296 V</td>
+<td style="text-align: right;">+1.1316 V</td>
+<td style="text-align: right;">+1.1296 V</td>
+</tr>
+<tr>
+<td style="text-align: right;">90°</td>
+<td style="text-align: right;">+1.7370 V</td>
+<td style="text-align: right;">+1.7391 V</td>
+<td style="text-align: right;">+1.7370 V</td>
+</tr>
+</tbody>
+</table>
+<p>谷の深さも同じ精度で一致します。外側領域付きの値は置換則にも依りません。</p>
+<p><strong>fold 端の <code>B_out</code></strong>（境目確認用の条件、箱は 1000 m）<strong>[計算]</strong></p>
+<table>
+<thead>
+<tr>
+<th style="text-align: right;"><span class="arithmatex">\(T_e\)</span></th>
+<th>量</th>
+<th style="text-align: right;">有限箱</th>
+<th style="text-align: right;">外側領域付き（時間に比例）</th>
+<th style="text-align: right;">外側領域付き（距離に比例）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: right;">4.0 eV</td>
+<td>壁電位</td>
+<td style="text-align: right;">9.2038 V</td>
+<td style="text-align: right;">9.2037 V</td>
+<td style="text-align: right;">9.2037 V</td>
+</tr>
+<tr>
+<td style="text-align: right;"></td>
+<td>準中性域の電位</td>
+<td style="text-align: right;">−0.1398 V</td>
+<td style="text-align: right;">−0.1433 V</td>
+<td style="text-align: right;">−0.1433 V</td>
+</tr>
+<tr>
+<td style="text-align: right;"></td>
+<td>谷の電位</td>
+<td style="text-align: right;">−0.1492 V</td>
+<td style="text-align: right;">−0.1487 V</td>
+<td style="text-align: right;">−0.1487 V</td>
+</tr>
+<tr>
+<td style="text-align: right;">3.5 eV</td>
+<td>壁電位</td>
+<td style="text-align: right;">9.4553 V</td>
+<td style="text-align: right;">9.4555 V</td>
+<td style="text-align: right;">9.4551 V</td>
+</tr>
+<tr>
+<td style="text-align: right;"></td>
+<td>準中性域の電位</td>
+<td style="text-align: right;">+0.0179 V</td>
+<td style="text-align: right;">+0.0156 V</td>
+<td style="text-align: right;">+0.0100 V</td>
+</tr>
+<tr>
+<td style="text-align: right;"></td>
+<td>谷の電位</td>
+<td style="text-align: right;">−0.0060 V</td>
+<td style="text-align: right;">−0.0245 V</td>
+<td style="text-align: right;">−0.0076 V</td>
+</tr>
+</tbody>
+</table>
+<p><strong>谷が 0 V より上にある解</strong>（有限箱は谷がなく、鏡面反射の解に一致。箱は 100〜200 m）<strong>[計算]</strong></p>
+<table>
+<thead>
+<tr>
+<th>条件</th>
+<th style="text-align: center;">外側領域付きの枝</th>
+<th style="text-align: right;">壁電位：有限箱</th>
+<th style="text-align: right;">壁電位：外側領域付き</th>
+<th style="text-align: right;">準中性域：有限箱</th>
+<th style="text-align: right;">準中性域：外側領域付き</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>既定・無ドリフト 50°</td>
+<td style="text-align: center;"><code>A</code>（谷 +0.89 V）</td>
+<td style="text-align: right;">4.058 V</td>
+<td style="text-align: right;">4.556 V</td>
+<td style="text-align: right;">+0.053 V</td>
+<td style="text-align: right;">+1.682 V</td>
+</tr>
+<tr>
+<td>既定・無ドリフト 60°</td>
+<td style="text-align: center;"><code>A</code>（谷 +1.57 V）</td>
+<td style="text-align: right;">4.851 V</td>
+<td style="text-align: right;">5.624 V</td>
+<td style="text-align: right;">+0.340 V</td>
+<td style="text-align: right;">+2.275 V</td>
+</tr>
+<tr>
+<td>既定・無ドリフト 90°</td>
+<td style="text-align: center;"><code>A</code>（谷 +2.50 V）</td>
+<td style="text-align: right;">6.149 V</td>
+<td style="text-align: right;">7.034 V</td>
+<td style="text-align: right;">+1.133 V</td>
+<td style="text-align: right;">+3.094 V</td>
+</tr>
+<tr>
+<td>境目確認用、<span class="arithmatex">\(T_e\)</span> = 2.75 eV</td>
+<td style="text-align: center;">正則な端の <code>B_out</code>（谷 −14 mV）</td>
+<td style="text-align: right;">9.948 V</td>
+<td style="text-align: right;">9.857 V</td>
+<td style="text-align: right;">+0.540 V</td>
+<td style="text-align: right;">+0.306 V</td>
+</tr>
+</tbody>
+</table>
+<p>外側領域付きの値は、上の表が既定の滞在時間に比例する置換です。同じ条件を距離に比例する置換で解くと（<code>branch</code> を省略して最初に解けた枝）、次のようになります。</p>
+<table>
+<thead>
+<tr>
+<th>条件</th>
+<th style="text-align: center;">枝</th>
+<th style="text-align: right;">壁電位</th>
+<th style="text-align: right;">準中性域の電位</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>既定・無ドリフト 50°</td>
+<td style="text-align: center;"><code>B_nw</code></td>
+<td style="text-align: right;">4.136 V</td>
+<td style="text-align: right;">+0.176 V</td>
+</tr>
+<tr>
+<td>既定・無ドリフト 60°</td>
+<td style="text-align: center;"><code>B_nw</code></td>
+<td style="text-align: right;">5.113 V</td>
+<td style="text-align: right;">+0.706 V</td>
+</tr>
+<tr>
+<td>既定・無ドリフト 90°</td>
+<td style="text-align: center;"><code>B_nw</code></td>
+<td style="text-align: right;">6.498 V</td>
+<td style="text-align: right;">+1.593 V</td>
+</tr>
+<tr>
+<td>境目確認用、<span class="arithmatex">\(T_e\)</span> = 2.75 eV</td>
+<td style="text-align: center;"><code>B_nw</code></td>
+<td style="text-align: right;">9.861 V</td>
+<td style="text-align: right;">+0.330 V</td>
+</tr>
+</tbody>
+</table>
+<p>どの条件でも、壁電位と準中性域の電位は有限箱と時間に比例する置換の間にあります。<strong>[計算]</strong></p>
+<p>まとめると次のとおりです。</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: center;">枝</th>
+<th>壁電位</th>
+<th>準中性域の電位</th>
+<th>読み方</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: center;"><code>A</code>（谷が 0 V 以下）・<code>C</code></td>
+<td>閉じ方に依らない</td>
+<td>閉じ方に依らない</td>
+<td>遠方の電子を固定することだけで決まる</td>
+</tr>
+<tr>
+<td style="text-align: center;">fold 端の <code>B_out</code></td>
+<td>4 桁一致</td>
+<td>数 mV の差</td>
+<td>壁電位は実質的に閉じ方に依らない。谷は浅く、位置と深さは閉じ方で決まる</td>
+</tr>
+<tr>
+<td style="text-align: center;">谷が正の <code>A</code>、正則な端の <code>B_out</code>、<code>B_nw</code></td>
+<td>1〜16% の差</td>
+<td>大きく変わる（有限箱の 0.6〜30 倍）。谷の有無も変わる</td>
+<td>閉じ方と置換則を決めないと値も枝も定まらない</td>
+</tr>
+</tbody>
+</table>
+<p>谷が 0 V より上にある解で差が大きいのは、準中性域と遠方の電位差（0.3〜3 V）の中で折り返す電子が多く、その戻り方が閉じ方で変わるためです。有限箱では折り返した電子が同じエネルギーで戻りますが、外側領域付きモデルでは往復の間に置き換わります。滞在時間に比例する置換では、折り返し点の近くで遅くなる間に多く置き換わります。距離に比例する置換では折り返し点の近くでも道のりの分しか置き換わらないので、戻る電子が有限箱に近く、値も有限箱と時間に比例する置換の間に来ます。既定の入力・無ドリフトの 50° 以上では、滞在時間に比例する置換の準中性域は有限箱より 1.6〜2.0 V 高く、シース内に正の谷ができます。距離に比例する置換では 0.1〜0.5 V 高いだけで、谷はできません（<code>B_nw</code>）。fold 端の <code>B_out</code> では折り返す区間が数〜数十 mV と狭いので、差が小さくなります。<strong>[解釈]</strong></p>
+<hr />
+<p><a id="一意性"></a></p>
+<h2 id="8-解の一意性">8. 解の一意性<a class="headerlink" href="#8-解の一意性" title="Permanent link">&para;</a></h2>
+<p>式と未知数の数が合っているので、準中性域の電位は連続的に動かせる量ではなく、特定の値になります。ただし方程式は非線形で、根が 1 つであることは一般には保証されません。</p>
+<p>谷が 0 V 以下の <code>A</code> について、零電流が成り立つ谷の深さの全範囲を 2000 点で走査し、「中性かつ無電場の端」の条件を満たす深さを数えました。<strong>[計算]</strong></p>
+<table>
+<thead>
+<tr>
+<th>条件</th>
+<th>走査した深さ</th>
+<th style="text-align: right;">根の数</th>
+<th style="text-align: right;">谷の深さ</th>
+<th style="text-align: right;">準中性域の電位</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ドリフトあり 20°</td>
+<td>0〜18.3 V</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">3.438 V</td>
+<td style="text-align: right;">−1.817 V</td>
+</tr>
+<tr>
+<td>ドリフトあり 30°</td>
+<td>0〜14.8 V</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">3.187 V</td>
+<td style="text-align: right;">−1.850 V</td>
+</tr>
+<tr>
+<td>ドリフトあり 45°</td>
+<td>0〜11.8 V</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">2.932 V</td>
+<td style="text-align: right;">−1.891 V</td>
+</tr>
+<tr>
+<td>ドリフトあり 60°</td>
+<td>0〜10.2 V</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">2.762 V</td>
+<td style="text-align: right;">−1.912 V</td>
+</tr>
+<tr>
+<td>ドリフトあり 90°</td>
+<td>0〜9.1 V</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">2.630 V</td>
+<td style="text-align: right;">−1.923 V</td>
+</tr>
+<tr>
+<td>無ドリフト 20°</td>
+<td>0〜15.4 V</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">1.744 V</td>
+<td style="text-align: right;">−0.442 V</td>
+</tr>
+<tr>
+<td>無ドリフト 25°</td>
+<td>0〜12.9 V</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">1.248 V</td>
+<td style="text-align: right;">−0.149 V</td>
+</tr>
+<tr>
+<td>無ドリフト 30°</td>
+<td>0〜10.9 V</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0.790 V</td>
+<td style="text-align: right;">+0.165 V</td>
+</tr>
+<tr>
+<td>無ドリフト 35°</td>
+<td>0〜9.2 V</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0.353 V</td>
+<td style="text-align: right;">+0.568 V</td>
+</tr>
+<tr>
+<td>無ドリフト 40°・45°・60°・90°</td>
+<td>0〜7.9 / 6.7 / 4.3 / 2.6 V</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>各深さで端の候補は最大 1 つで、2 つ目の候補が現れる深さはありませんでした。</li>
+<li>根はソルバーが返す解と一致しました。無ドリフトの 40° 以上の解は谷が正なので、この走査の範囲の外にあります。</li>
+<li><code>C</code> は、零電流の式が谷の深さについて単調なので、深さは 1 つに決まります。<strong>[導出]</strong></li>
+</ul>
+<p>確かめていないのは次の点です。<strong>[未確認]</strong></p>
+<ul>
+<li><code>B_out</code>、<code>B_nw</code>、谷が正の <code>A</code> はシースと外側を連立で解くので、深さの走査では数えられません。</li>
+<li>壁電位を指定する解き方では、同じ壁電位に複数の <code>A</code> の根が共存する場合があります（<a href="../model/fixed/at-wall/#fixed-reservoir-at-wall">壁電位を指定した解</a>）。零電流の解とは別の話です。</li>
+<li>走査は既定の入力だけで行いました。</li>
+<li>型マップ（<a href="../examples/#presheath-maps">図と計算例</a>）では、無ドリフトの太陽高度 55°・75°、<span class="arithmatex">\(T_e\)</span> = 5.66 eV の 2 点で、谷が正の <code>A</code> と <code>B_nw</code> の両方が解けました。外側領域付きモデルでも、谷が 0 V より上にある解どうしは共存しえます。</li>
+</ul>
+<hr />
+<p><a id="現実との対応"></a></p>
+<h2 id="9-現実の環境との対応">9. 現実の環境との対応<a class="headerlink" href="#9-現実の環境との対応" title="Permanent link">&para;</a></h2>
+<p>月の昼側を念頭に、モデルの概念が現実の何に当たるかを整理します。観測との対応づけは各論文の要旨に基づいています。</p>
+<table>
+<thead>
+<tr>
+<th>モデルの概念</th>
+<th>現実での根拠</th>
+<th>評価</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>シース内の谷（<code>A</code>）</td>
+<td>月の昼側表面の上の非単調な電位。遠隔観測と一次元粒子計算（Halekas et al. 2011; Poppe et al. 2012）</td>
+<td>根拠がある</td>
+</tr>
+<tr>
+<td>準中性域が遠方と違う電位を持つ</td>
+<td>月の昼側につながった磁力線上では、跳ね返り電子と波が上流まで続く（Halekas et al. 2012）</td>
+<td>対応する領域はある。電位差の直接測定は確認していない</td>
+</tr>
+<tr>
+<td>準中性域より上の谷（<code>B_out</code>）</td>
+<td>なし</td>
+<td>閉じ方に付随する構造と考えるのが妥当</td>
+</tr>
+</tbody>
+</table>
+<h3 id="91-準中性域の電位">9.1 準中性域の電位<a class="headerlink" href="#91-準中性域の電位" title="Permanent link">&para;</a></h3>
+<p>現実で「表面由来の電子が居る領域」に当たるのは、月の昼側につながった磁力線の束です。この見方をすると、モデルの要素に次の候補が立ちます。<strong>[解釈]</strong></p>
+<ul>
+<li><strong>準中性域と遠方の電位差を担う層</strong>：月につながった磁束管と、つながっていない太陽風の境目。</li>
+<li><strong>電子の置き換え</strong>：磁力線が月を通り過ぎ、中身の電子が入れ替わること。</li>
+</ul>
+<p><img alt="月の昼側につながる磁束管を水色で示す模式図。表面由来の電子は磁力線に沿って広がる。月につながっていない太陽風との境目は、準中性域と遠方の電位差を担う層の候補。" src="../figures/interpretation_lunar_connection.png" /></p>
+<blockquote>
+<p>水色の範囲は、表面由来の電子がいる領域を磁束管に対応づけたものです。<strong>[解釈]</strong></p>
+</blockquote>
+<p>磁力線が月を横切る時間は約 4 秒（月半径 ÷ 太陽風速度 400 km/s）で、その間に 12 eV の電子は磁力線に沿って約 9000 km 進みます。これは外側領域付きモデルの置換長 <span class="arithmatex">\(\ell = v_{\mathrm{ref}} t_{\mathrm{conv}}\)</span> に当たり、跳ね返り電子の影響が月半径の 6 倍（約 1 万 km）以上まで観測されていることと、同じ桁です。ただし <span class="arithmatex">\(\ell\)</span> は月半径の約 5 倍で、平面の外側領域をそのまま高度に読み替えることはできません。外側の電位は、置き換えの進み具合を座標にした分布として読みます。<strong>[解釈]</strong></p>
+<p>置き換えの候補にはもう一つ、分布の不安定があります。遠方へ向かう電子の分布は速度 0 付近に尖りを持ち、運動論的に不安定です（<a href="../model/zhao/upstream-band/#ドリフトのある-ac-と上流の帯">ドリフトのある A/C と上流の帯</a>）。波との相互作用で分布がならされれば、これも置き換えとして働きます。どちらの過程が実際に効くかは確かめていません。<strong>[未確認]</strong></p>
+<p>電位差の大きさは、既定の入力で約 −1.9 V です。12 eV の電子に対して入射密度を 15% 程度減らす大きさで（無ドリフトの Boltzmann 因子での目安）、直接測るのは容易ではありません。</p>
+<h3 id="92-準中性域より上の谷">9.2 準中性域より上の谷<a class="headerlink" href="#92-準中性域より上の谷" title="Permanent link">&para;</a></h3>
+<p><code>B_out</code> の谷に現実の対応物を挙げられない理由は 3 つあります。</p>
+<ul>
+<li>現れるのは、背景電子が放出電子と同程度まで冷たい場合（<span class="arithmatex">\(R &lt; 1\)</span> か、<span class="arithmatex">\(R\)</span> が定義されない低温側）だけです。</li>
+<li>深さは準中性域や 0 V から数〜数十 mV しかありません。</li>
+<li>有限箱では上端のすぐ下に、外側領域付きモデルでは置き換えの領域の中に現れ、位置が閉じ方で決まります。</li>
+</ul>
+<p>fold 端の <code>B_out</code> では壁電位が閉じ方に依らず 4 桁一致するので、この谷は結果に効かない、上空の境界の付け方の跡として扱えます。正則な端の <code>B_out</code> では壁電位も約 1% 変わり、上空の扱いの影響を受けます。<strong>[解釈]</strong></p>
+<h3 id="93-一次元モデルから言えることの限界">9.3 一次元モデルから言えることの限界<a class="headerlink" href="#93-一次元モデルから言えることの限界" title="Permanent link">&para;</a></h3>
+<p>一次元・定常のモデルは、「準中性域と遠方に電位差が必要だ」とは言えますが、「何がそれを担うか」は言えません。それは磁場や三次元の形状を含む、モデルの外の情報で決まります。上の対応づけは、一次元モデルの量を磁束管に読み替えたものです。境目が磁力線を横切る向きにある場合、一次元の式がそのまま成り立つ保証はありません。</p>
+<hr />
+<p><a id="未解決"></a></p>
+<h2 id="10-適用範囲と未解決の点">10. 適用範囲と未解決の点<a class="headerlink" href="#10-適用範囲と未解決の点" title="Permanent link">&para;</a></h2>
+<h3 id="101-定常解が見つかっていない条件">10.1 定常解が見つかっていない条件<a class="headerlink" href="#101-定常解が見つかっていない条件" title="Permanent link">&para;</a></h3>
+<p>外側領域付きモデルの型マップ（<a href="../examples/#presheath-maps">図と計算例</a>）では、次の範囲でどの枝も見つかっていません。<strong>[計算]</strong></p>
+<ul>
+<li><strong>無ドリフトで放出が弱い側</strong>：既定の入力（<span class="arithmatex">\(T_e\)</span> = 12 eV）では、放出の強さ <span class="arithmatex">\(r = n_{\mathrm{pe,ref}}/n_i\)</span> がおよそ 1〜3 以下（太陽高度が低いほど上限が大きい）の範囲です。多くの点で各枝が物理条件で棄却され、谷が正の <code>A</code> との境目では収束しない枝が残ります。<code>C</code> は放出が強すぎて負の壁で零電流にできないか（上側）、負の準中性域の端がありません（下側）。<code>A</code>・<code>B_out</code>・<code>B_nw</code> は、シースと外側を一緒に解く初期値を作る局所的な近似（局所閉包）が解を返しません。これは非存在の証明ではありません。</li>
+<li><strong>無ドリフトの谷が正の <code>A</code> と <code>B_nw</code> の境目</strong>：太陽高度 40° 以上の <span class="arithmatex">\(T_e\)</span> = 6〜9 eV の帯で、谷が正の <code>A</code> の連立が収束しません。</li>
+</ul>
+<p>法線ドリフトありでは、型マップの範囲はほぼすべて <code>C</code>・<code>A</code>・<code>B_out</code> で埋まります（<span class="arithmatex">\(T_e\)</span> = 2〜2.8 eV・<span class="arithmatex">\(r &lt; 1.3\)</span> の角だけが解なし）。</p>
+<p>以上は既定の滞在時間に比例する置換の型マップです。距離に比例する置換の型マップでも、どの枝も見つからない点の数はほぼ同じです（246 点に対し 235 点）。境目の収束しない帯の一部は <code>B_nw</code> で埋まりますが、谷が 0 V 以下で端が正の <code>A</code> の一部は外側の中性根が途中で消えて解がなくなります。<strong>[計算]</strong></p>
+<p>無ドリフトの太陽高度 30°〜45° は、外側領域付きモデルでは準中性域が正の <code>A</code> として解けます（<a href="#a-が成り立つ条件">5.5 節</a>）。有限箱では、この範囲の谷を持つ解は上端の電場が 0 になる高さ（30° で 49.6 m、40° で 26.2 m）までしか伸びません。この高さでも上端には電荷が残っていて、電場と電荷が同時に 0 になる平らな準中性域ができないためです。これより高い箱に対して <code>solve_finite_column</code> は解なしを返します。20°・25° では箱の中に準中性域ができ、どの高さでも解があります。<strong>[計算]</strong></p>
+<h3 id="102-準中性域が遠方に届かない条件">10.2 準中性域が遠方に届かない条件<a class="headerlink" href="#102-準中性域が遠方に届かない条件" title="Permanent link">&para;</a></h3>
+<p>電子ドリフトを熱速度と同程度（2000 km/s）まで上げると、外側領域の電位は −3 V 前後の別の中性電位に落ち着き（<code>far_tau</code> = 16〜50 で同じ）、遠方の 0 V に戻りません。<code>solve_presheath</code> はこの解を返しません。熱速度の半分（1000 km/s）では <code>far_tau</code> = 16 で 0 V に戻ります。谷が 0 V 以下の <code>A</code> の値が上の閉じ方に依らないという結論は、準中性域から遠方までつながる解があることを前提にしています。<strong>[計算]</strong></p>
+<h3 id="103-確かめた範囲が狭いもの">10.3 確かめた範囲が狭いもの<a class="headerlink" href="#103-確かめた範囲が狭いもの" title="Permanent link">&para;</a></h3>
+<ul>
+<li><span class="arithmatex">\(R &lt; 1\)</span> の比較（fold 端の <code>B_out</code> と有限箱）は 2 点、正則な端の <code>B_out</code> と有限箱の比較は 1 点だけです。</li>
+<li><span class="arithmatex">\(R &gt; 1\)</span> の側に <code>B_out</code> がないことは数値で示していません。</li>
+<li>一意性の走査は既定の入力だけです。</li>
+<li>型マップは各格子点を初期値なしで独立に解いた結果で、継続や初期値の工夫で解ける点が残っている可能性があります。</li>
+<li>数を保存する置換は、端が 0 V より下の <code>A</code>、<code>C</code>、fold 端の <code>B_out</code>、<code>B_nw</code> の例で確かめました。型マップは作っていません。谷が正の <code>A</code> と正則な端の <code>B_out</code> は、遠方で電流を持たない入力で当たる条件が見つかっておらず、確かめていません。</li>
+</ul>
+<h3 id="104-モデルの外にあるもの">10.4 モデルの外にあるもの<a class="headerlink" href="#104-モデルの外にあるもの" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>動的安定性</strong>：定常解の存在だけを扱い、どの解が実現するかは扱いません。遠方へ向かう電子の分布は不安定で、定常解は時間平均としての意味になります。</li>
+<li><strong>磁場と三次元の形状</strong>：準中性域と遠方の電位差を担う過程は、これらで決まります。</li>
+<li><strong>電位差の実在</strong>：準中性域の電位が遠方と違うことを直接確かめるには、遠方の分布を固定して入れる粒子計算で、準中性域が入射境界と違う電位に落ち着くかを見るのが直接的です。磁場を入れた二次元の計算なら、月につながった領域の内外の電位差も見られます。</li>
+</ul>
+<hr />
+<p><a id="確認条件"></a></p>
+<h2 id="11-確認に使った条件">11. 確認に使った条件<a class="headerlink" href="#11-確認に使った条件" title="Permanent link">&para;</a></h2>
+<p>数値は Python 実装で求めました（外側領域の置き換えは、断りがなければ既定の滞在時間に比例する置換）。型マップだけは Fortran 実装（実行例 <code>presheath_point</code>）で求めました。</p>
+<table>
+<thead>
+<tr>
+<th>名前</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>既定の入力</td>
+<td><code>ZhaoParams</code> の既定値：イオン密度 8.7 cm⁻³、<span class="arithmatex">\(T_e\)</span> = 12 eV、太陽風速度 468 km/s、光電子 <span class="arithmatex">\(n_{\mathrm{pe,ref}}\)</span> = 64 cm⁻³・2.2 eV、冷たいイオン。法線成分は <span class="arithmatex">\(\sin\alpha\)</span> を掛けて入れる</td>
+</tr>
+<tr>
+<td>法線ドリフトあり</td>
+<td>電子ドリフト = イオンの法線入口速度（<code>electron_drift_mode = "normal"</code> に当たる）</td>
+</tr>
+<tr>
+<td>無ドリフト</td>
+<td>電子ドリフト 0（<code>electron_drift_mode = "zero"</code>）</td>
+</tr>
+<tr>
+<td>境目確認用の条件</td>
+<td>密度 20 cm⁻³、電子ドリフトとイオン速度 400 km/s、イオン温度 10 eV、放出 36 µA/m²・2.2 eV。<span class="arithmatex">\(T_e\)</span> を 2.5〜5.0 eV で変える</td>
+</tr>
+</tbody>
+</table>
+<p>固定入射モデルの入力は、遠方の電子密度をイオン密度に等しく置き、放出は同じ流束の半 Maxwell 源としています。</p>
+<table>
+<thead>
+<tr>
+<th>節</th>
+<th>使った関数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="#zhao-の読み方">4.2</a></td>
+<td><code>SheathSolver.solve_equilibrium_candidates</code></td>
+</tr>
+<tr>
+<td><a href="#固定入射の読み方">5.2</a>、<a href="#固定入射の読み方">5.5</a>、<a href="#分岐の量">6.2</a></td>
+<td><code>classify_branch</code>、<code>solve_presheath</code></td>
+</tr>
+<tr>
+<td><a href="#上の閉じ方">7.4</a>〜<a href="#閉じ方による違い">7.6</a></td>
+<td><code>solve_finite_column</code>、<code>solve_presheath</code></td>
+</tr>
+<tr>
+<td><a href="#一意性">8</a></td>
+<td>外側領域付きモデルと同じ軌道積分を使い、谷の深さごとに端の条件を評価</td>
+</tr>
+<tr>
+<td><a href="#未解決">10.1</a></td>
+<td>Fortran の <code>classify_branch</code>・<code>solve_presheath</code>（枝ごとに初期値なし）</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="参考文献">参考文献<a class="headerlink" href="#参考文献" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Halekas, J. S., et al. (2011). First remote measurements of lunar surface charging from ARTEMIS: Evidence for nonmonotonic sheath potentials above the dayside surface. <em>Journal of Geophysical Research</em>, 116, A07103. doi:10.1029/2011JA016542</li>
+<li>Halekas, J. S., et al. (2012). Lunar precursor effects in the solar wind and terrestrial magnetosphere. <em>Journal of Geophysical Research</em>, 117, A05101. doi:10.1029/2011JA017289</li>
+<li>Poppe, A. R., et al. (2012). A comparison of ARTEMIS observations and particle-in-cell modeling of the lunar photoelectron sheath in the terrestrial magnetotail. <em>Geophysical Research Letters</em>, 39, L01102. doi:10.1029/2011GL050321</li>
+<li>Wang, X., Pilewskie, J., Hsu, H.-W., &amp; Horányi, M. (2016). Plasma potential in the sheaths of electron-emitting surfaces in space. <em>Geophysical Research Letters</em>, 43, 525–531. doi:10.1002/2015GL067175</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  ページトップへ戻る
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="フッター" >
+        
+          
+          <a href="../model/limits/" class="md-footer__link md-footer__link--prev" aria-label="前: 適用範囲と限界">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                前
+              </span>
+              <div class="md-ellipsis">
+                適用範囲と限界
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../conventions/" class="md-footer__link md-footer__link--next" aria-label="次: 共通の規約">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                次
+              </span>
+              <div class="md-ellipsis">
+                共通の規約
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.sections", "navigation.indexes", "navigation.top", "navigation.footer", "toc.follow", "content.code.copy"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "\u30b3\u30d4\u30fc\u3057\u307e\u3057\u305f", "clipboard.copy": "\u30af\u30ea\u30c3\u30d7\u30dc\u30fc\u30c9\u3078\u30b3\u30d4\u30fc", "search.result.more.one": "\u3053\u306e\u30da\u30fc\u30b8\u5185\u306b\u3082\u30461\u4ef6\u898b\u3064\u304b\u308a\u307e\u3057\u305f", "search.result.more.other": "\u3053\u306e\u30da\u30fc\u30b8\u5185\u306b\u3042\u3068#\u4ef6\u898b\u3064\u304b\u308a\u307e\u3057\u305f", "search.result.none": "\u4f55\u3082\u898b\u3064\u304b\u308a\u307e\u305b\u3093\u3067\u3057\u305f", "search.result.one": "1\u4ef6\u898b\u3064\u304b\u308a\u307e\u3057\u305f", "search.result.other": "#\u4ef6\u898b\u3064\u304b\u308a\u307e\u3057\u305f", "search.result.placeholder": "\u691c\u7d22\u30ad\u30fc\u30ef\u30fc\u30c9\u3092\u5165\u529b\u3057\u3066\u304f\u3060\u3055\u3044", "search.result.term.missing": "\u691c\u7d22\u306b\u542b\u307e\u308c\u306a\u3044", "select.version": "\u30d0\u30fc\u30b8\u30e7\u30f3\u5207\u308a\u66ff\u3048"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../javascripts/mathjax.js"></script>
+      
+        <script src="https://unpkg.com/mathjax@3/es5/tex-mml-chtml.js"></script>
+      
+        <script src="../javascripts/sheath-widgets.js"></script>
+      
+    
+  </body>
+</html>

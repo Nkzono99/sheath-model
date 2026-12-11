@@ -1,0 +1,2974 @@
+
+<!doctype html>
+<html lang="ja" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="電子を放出する平面境界の上にできる一次元・定常プラズマシースを解く Fortran ライブラリと Python パッケージ">
+      
+      
+      
+        <link rel="canonical" href="https://nkzono99.github.io/sheath-model/coupling/">
+      
+      
+        <link rel="prev" href="../conventions/">
+      
+      
+        <link rel="next" href="../numerics/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>粒子シミュレータとの結合 - sheath-model</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../stylesheets/sheath.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="blue-grey" data-md-color-accent="blue">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#粒子シミュレータとの結合" class="md-skip">
+          コンテンツにスキップ
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="ヘッダー">
+    <a href=".." title="sheath-model" class="md-header__button md-logo" aria-label="sheath-model" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            sheath-model
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              粒子シミュレータとの結合
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="blue-grey" data-md-color-accent="blue"  aria-label="ダークモードへ"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="ダークモードへ" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="blue-grey" data-md-color-accent="light-blue"  aria-label="ライトモードへ"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="ライトモードへ" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="検索" placeholder="検索" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="検索">
+        
+        <button type="reset" class="md-search__icon md-icon" title="クリア" aria-label="クリア" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            検索を初期化
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/Nkzono99/sheath-model" title="リポジトリへ" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    Nkzono99/sheath-model
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="ナビゲーション" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="sheath-model" class="md-nav__button md-logo" aria-label="sheath-model" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    sheath-model
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/Nkzono99/sheath-model" title="リポジトリへ" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    Nkzono99/sheath-model
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ホーム
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    導入と最初の計算
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../model/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    物理モデル
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3" id="__nav_3_label" tabindex="">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    物理モデル
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_2" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../model/zhao/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Zhao モデル
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3_2" id="__nav_3_2_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Zhao モデル
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model/zhao/background-electrons/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    背景電子
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model/zhao/ions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    イオン流体
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model/zhao/emission/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    放出電子
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model/zhao/potential-types/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    電位の形（Type A / B / C）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model/zhao/closures/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    閉じ方と未知数
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model/zhao/admissibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    物理解の判定条件
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model/zhao/upstream-band/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ドリフトのある A/C と上流の帯
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_3" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../model/fixed/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    固定入射モデル
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3_3" id="__nav_3_3_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    固定入射モデル
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model/fixed/populations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    入力と粒子集団
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model/fixed/branch-criterion/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    局所的な分岐判定
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model/fixed/binned-emission/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    bin スペクトルの連続再構成
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model/fixed/finite-column/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    有限箱
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model/fixed/presheath/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    外側領域付きモデル
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model/fixed/replacement/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    置換則
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model/fixed/branches/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    外側領域付きモデルの枝
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model/fixed/at-wall/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    壁電位を指定した解
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model/limits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    適用範囲と限界
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../interpretation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    仮定と解釈
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../conventions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    共通の規約
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    粒子シミュレータとの結合
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    粒子シミュレータとの結合
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="目次">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      目次
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#目次" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        目次
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#1-結合の仕組みと外部モデル更新方式" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. 結合の仕組みと外部モデル・更新方式
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="1. 結合の仕組みと外部モデル・更新方式">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#押さえるべき物理的な前提" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        押さえるべき物理的な前提
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#外部モデルの選び方" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        外部モデルの選び方
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2-つの更新方式の選び方" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2 つの更新方式の選び方
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-基本ワークフロー方式-a-の-6-ステップ" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. 基本ワークフロー（方式 A の 6 ステップ）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-面上の境界条件を取り出して適用する" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. 面上の境界条件を取り出して適用する
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="3. 面上の境界条件を取り出して適用する">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#sheath_matching_conditions-の成分" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        sheath_matching_conditions の成分
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#粒子の注入反射除去" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        粒子の注入・反射・除去
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#場の境界条件" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        場の境界条件
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-流出スペクトルから放出源を作る" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. 流出スペクトルから放出源を作る
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-更新方式-a零電流での反復と-checkpointsheath_matching_iteration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. 更新方式 A：零電流での反復と checkpoint（sheath_matching_iteration）
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="5. 更新方式 A：零電流での反復と checkpoint（sheath_matching_iteration）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#checkpointwrite_state--read_state" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        checkpoint（write_state / read_state）
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-更新方式-b電場と電流を合わせる候補選択" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. 更新方式 B：電場と電流を合わせる候補選択
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="6. 更新方式 B：電場と電流を合わせる候補選択">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#手順と目的関数" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        手順と目的関数
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#手続きと引数一覧" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        手続きと引数一覧
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="手続きと引数一覧">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#matching_states_at" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        matching_states_at
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#select_combined_matching_conditions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        select_combined_matching_conditions
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#呼び出し例" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        呼び出し例
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#7-固定入射モデルを外部解にする" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. 固定入射モデルを外部解にする
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="7. 固定入射モデルを外部解にする">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#zhao-モデルとの対応" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Zhao モデルとの対応
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#条件型の違いfixed_reservoir_matching_conditions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        条件型の違い（fixed_reservoir_matching_conditions）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#流出電子の-3-区分" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        流出電子の 3 区分
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#方式-afixed_reservoir_matching_iteration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        方式 A（fixed_reservoir_matching_iteration）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#表面の解から始めるinitialize_from_wall" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        表面の解から始める（initialize_from_wall）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#方式-b壁電位を指定した候補" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        方式 B（壁電位を指定した候補）
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#8-mpi-での運用と利用側の責務" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. MPI での運用と利用側の責務
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="8. MPI での運用と利用側の責務">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#mpi-での推奨分担" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        MPI での推奨分担
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#利用側が担う責務チェックリスト" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        利用側が担う責務チェックリスト
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../numerics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    数値解法と検証
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    図と計算例
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    リファレンス
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    リファレンス
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fortran-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fortran API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../python-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="目次">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      目次
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#目次" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        目次
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#1-結合の仕組みと外部モデル更新方式" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. 結合の仕組みと外部モデル・更新方式
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="1. 結合の仕組みと外部モデル・更新方式">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#押さえるべき物理的な前提" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        押さえるべき物理的な前提
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#外部モデルの選び方" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        外部モデルの選び方
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2-つの更新方式の選び方" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2 つの更新方式の選び方
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-基本ワークフロー方式-a-の-6-ステップ" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. 基本ワークフロー（方式 A の 6 ステップ）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-面上の境界条件を取り出して適用する" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. 面上の境界条件を取り出して適用する
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="3. 面上の境界条件を取り出して適用する">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#sheath_matching_conditions-の成分" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        sheath_matching_conditions の成分
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#粒子の注入反射除去" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        粒子の注入・反射・除去
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#場の境界条件" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        場の境界条件
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-流出スペクトルから放出源を作る" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. 流出スペクトルから放出源を作る
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-更新方式-a零電流での反復と-checkpointsheath_matching_iteration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. 更新方式 A：零電流での反復と checkpoint（sheath_matching_iteration）
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="5. 更新方式 A：零電流での反復と checkpoint（sheath_matching_iteration）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#checkpointwrite_state--read_state" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        checkpoint（write_state / read_state）
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-更新方式-b電場と電流を合わせる候補選択" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. 更新方式 B：電場と電流を合わせる候補選択
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="6. 更新方式 B：電場と電流を合わせる候補選択">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#手順と目的関数" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        手順と目的関数
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#手続きと引数一覧" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        手続きと引数一覧
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="手続きと引数一覧">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#matching_states_at" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        matching_states_at
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#select_combined_matching_conditions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        select_combined_matching_conditions
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#呼び出し例" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        呼び出し例
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#7-固定入射モデルを外部解にする" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. 固定入射モデルを外部解にする
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="7. 固定入射モデルを外部解にする">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#zhao-モデルとの対応" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Zhao モデルとの対応
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#条件型の違いfixed_reservoir_matching_conditions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        条件型の違い（fixed_reservoir_matching_conditions）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#流出電子の-3-区分" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        流出電子の 3 区分
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#方式-afixed_reservoir_matching_iteration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        方式 A（fixed_reservoir_matching_iteration）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#表面の解から始めるinitialize_from_wall" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        表面の解から始める（initialize_from_wall）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#方式-b壁電位を指定した候補" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        方式 B（壁電位を指定した候補）
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#8-mpi-での運用と利用側の責務" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. MPI での運用と利用側の責務
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="8. MPI での運用と利用側の責務">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#mpi-での推奨分担" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        MPI での推奨分担
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#利用側が担う責務チェックリスト" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        利用側が担う責務チェックリスト
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="粒子シミュレータとの結合">粒子シミュレータとの結合<a class="headerlink" href="#粒子シミュレータとの結合" title="Permanent link">&para;</a></h1>
+<p>このページでは、PIC や BEM などの粒子シミュレータの計算領域の上端面（<strong>matching plane</strong>）を、その上に広がる平面・定常の外部 1 次元シースへ接続するための <strong>Fortran API</strong> と、利用側が担う責務を説明します。外部シースには Zhao モデル（第 2〜6 節）と固定入射モデル（<a href="#fixed-reservoir-coupling">第 7 節</a>）を使えます。</p>
+<p>本ライブラリはシミュレータ固有の概念（粒子種 ID・メッシュ幾何・面積・超粒子重み・MPI 通信など）を持ちません。BEACH で採用されているほか、EMSES など任意の粒子シミュレータから同じ手順で利用できます。</p>
+<h2 id="目次">目次<a class="headerlink" href="#目次" title="Permanent link">&para;</a></h2>
+<ol>
+<li><a href="#構成">結合の仕組みと 2 つの更新方式</a></li>
+<li><a href="#結合の流れ">基本ワークフロー（6 ステップ）</a></li>
+<li><a href="#面上の条件を取り出す">面上の境界条件を取り出して適用する</a></li>
+<li><a href="#粒子の注入反射除去">粒子の注入・反射・除去</a></li>
+<li><a href="#場の境界条件">場の境界条件</a></li>
+<li><a href="#流出スペクトルから放出源を作る">流出スペクトルから放出源を作る</a></li>
+<li><a href="#外部解を更新する">更新方式 A：零電流での反復と checkpoint</a></li>
+<li><a href="#combined-matching">更新方式 B：電場と電流を合わせる候補選択</a></li>
+<li><a href="#fixed-reservoir-coupling">固定入射モデルを外部解にする</a></li>
+<li><a href="#fixed-init-from-wall">表面の解から始める</a></li>
+<li><a href="#mpi-での使い方">MPI での運用と利用側の責務</a></li>
+</ol>
+<hr />
+<p><a id="構成"></a></p>
+<h2 id="1-結合の仕組みと外部モデル更新方式">1. 結合の仕組みと外部モデル・更新方式<a class="headerlink" href="#1-結合の仕組みと外部モデル更新方式" title="Permanent link">&para;</a></h2>
+<p><img alt="結合の概念図。物体表面の上にシミュレータの計算領域、その上端の matching plane（外部モデルの z=0）、さらに外部シースと上流がある。外部モデルから面の条件を渡し、シミュレータから流出電子のエネルギー別流束を返して窓ごとに更新する。" src="../figures/matching_plane_coupling.png" /></p>
+<blockquote>
+<p>左が領域の分担、右が観測窓ごとの弱連成ループの概念図です。位置・粒子数・矢印は縮尺を持ちません。</p>
+</blockquote>
+<h3 id="押さえるべき物理的な前提">押さえるべき物理的な前提<a class="headerlink" href="#押さえるべき物理的な前提" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>matching plane</strong>（外部モデルの <span class="arithmatex">\(z = 0\)</span>）：シミュレータ計算領域の上端面です。外部モデルはこの面を平面境界とみなし、上方を半無限の 1 次元シースとして解きます。面より下の横方向構造が外部から見て一様とみなせる高さに配置してください。</li>
+<li><strong>電位基準</strong>：上流（<span class="arithmatex">\(z \to \infty\)</span>）が 0 V、面の電位 <span class="arithmatex">\(\phi_H\)</span> が外部根の境界電位です。シミュレータの電位基準が異なる場合は利用側でオフセット換算します。</li>
+<li><strong>放出電子の定義（重要）</strong>：外部モデルにとって、<strong>面を外向き（<span class="arithmatex">\(+z\)</span> 向き）に通過する電子は由来を問わずすべて放出電子</strong> です。表面由来の光電子・二次電子だけでなく、<strong>計算領域内で反射して面を外へ抜けた上流電子も含めます</strong>。面より内側で表面へ戻った電子は足し戻しません（<a href="https://github.com/Nkzono99/sheath-model/blob/main/outputs/boundary_validation_20260923/REPORT.md">検証記録</a>）。</li>
+<li><strong>零電流と粒子種への配分</strong>：<span class="arithmatex">\(J_z = 0\)</span> の外部根では、面へ入る上流電子を外部モデル側で吸収として数え、反射して面を出る電子を放出源に含めます（障壁を越える分が <code>escape</code>）。両者を合わせると面の正味電流収支と整合します。外部モデルは電子の由来を区別しないため、<code>emitted_escape_flux_m2_s</code> / <code>emitted_return_flux_m2_s</code> を各粒子種へどう配分するかは利用側で決めます（追跡で決まる二次電子・反射電子に観測値を充て、残りを光電子に割り当てると窓内でも電荷収支が閉じます）。</li>
+<li><strong>弱連成</strong>：一定の観測期間（窓）に計測した流出から定常の外部解を解き直し、次の窓に適用します。外部解は各窓での定常解であり、結合ループの収束や動的安定性は保証しません。</li>
+</ul>
+<h3 id="外部モデルの選び方">外部モデルの選び方<a class="headerlink" href="#外部モデルの選び方" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>外部モデル</th>
+<th>上流の扱い</th>
+<th>使う型</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Zhao モデル</strong></td>
+<td>半無限の準中性上流。背景電子の規格化 <span class="arithmatex">\(N_e\)</span> を未知数として解く</td>
+<td><code>plasma_input</code>、<code>sheath_solver</code>、<code>sheath_matching_conditions</code>、<code>sheath_matching_iteration</code></td>
+</tr>
+<tr>
+<td><strong>固定入射モデル</strong></td>
+<td>遠方の電子分布と密度を固定し、面の上に 0 V の上端を置く有限箱、または電子置換のある準中性の外側領域で閉じる</td>
+<td><code>fixed_reservoir_input</code>、<code>fixed_reservoir_solver</code>、<code>fixed_reservoir_matching_conditions</code>、<code>fixed_reservoir_matching_iteration</code>（<a href="#fixed-reservoir-coupling">第 7 節</a>）</td>
+</tr>
+</tbody>
+</table>
+<p>手順・総称名・純関数は共通で、以下の第 2〜6 節は Zhao モデルの型で説明します。固定入射モデルでの違いは第 7 節にまとめています。</p>
+<h3 id="2-つの更新方式の選び方">2 つの更新方式の選び方<a class="headerlink" href="#2-つの更新方式の選び方" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>方式</th>
+<th>使う API</th>
+<th>特徴・使いどころ</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>方式 A：零電流（J=0）での反復</strong></td>
+<td><code>sheath_matching_iteration</code></td>
+<td>観測した流出スペクトルから <span class="arithmatex">\(J_z = 0\)</span> の外部根を更新する標準方式。状態管理と checkpoint 機能付き（<a href="#外部解を更新する">第 5 節</a>）</td>
+</tr>
+<tr>
+<td><strong>方式 B：電場と電流を合わせる候補選択</strong></td>
+<td><code>matching_states_at</code> + <code>select_combined_matching_conditions</code></td>
+<td>面の直下で測定した内側電場 <span class="arithmatex">\(E(H^-)\)</span> も合わせ、電場残差と電流残差の重み付き距離が最小の外部候補へ緩和更新する方式（<a href="#combined-matching">第 6 節</a>）</td>
+</tr>
+</tbody>
+</table>
+<p>なお、利用側から <span class="arithmatex">\(E_H\)</span> を厳密に指定したい場合は、窓ごとに <code>solver%solve_prescribed_field</code> を呼んで <code>evaluate_matching_conditions</code> で条件を作ることもできます。</p>
+<hr />
+<p><a id="結合の流れ"></a></p>
+<h2 id="2-基本ワークフロー方式-a-の-6-ステップ">2. 基本ワークフロー（方式 A の 6 ステップ）<a class="headerlink" href="#2-基本ワークフロー方式-a-の-6-ステップ" title="Permanent link">&para;</a></h2>
+<ol>
+<li>上流条件を <code>plasma_input</code> に設定し、初回の放出源（表面放出の半 Maxwell 源など）を <code>plasma%emission</code> に入れる。</li>
+<li><code>outer%initialize(plasma, solver, status, message)</code> で最初の外部根を解き、<code>outer%conditions()</code> で面上の条件を得る。</li>
+<li>観測窓の間、上端面に場と粒子の境界条件を課し、面を外向きに通過した電子を法線運動エネルギー <span class="arithmatex">\(K\)</span> [eV] の bin ごとに物理粒子数で集計する（反射処理の前に数える）。</li>
+<li>窓の終わりに集計を MPI で合算し、面の面積 [m²] と窓の長さ [s] で割って数流束にし、<code>observed_outflow_source</code> で bin 放出源を作る。</li>
+<li><code>outer%update(source, status, message)</code> で外部根を解き直す。成功時は新しい条件、失敗時は前の条件のまま 3 へ戻る。</li>
+<li>checkpoint 時は <code>outer%write_state</code>、再開時は <code>outer%read_state</code> を呼ぶ。</li>
+</ol>
+<p>固定入射モデルで面を表面から離して置く場合は、手順 2 で <code>initialize</code> の代わりに <code>initialize_from_wall</code> を使います（<a href="#fixed-init-from-wall">表面の解から始める</a>）。</p>
+<p>初期化から流出集計・更新・checkpoint 往復までを通しで実行できるサンプルが <a href="https://github.com/Nkzono99/sheath-model/blob/main/example/matching_plane.f90">example/matching_plane.f90</a> にあります。</p>
+<div class="highlight"><pre><span></span><code>fpm<span class="w"> </span>run<span class="w"> </span>--example<span class="w"> </span>matching_plane
+</code></pre></div>
+<hr />
+<p><a id="面上の条件を取り出す"></a></p>
+<h2 id="3-面上の境界条件を取り出して適用する">3. 面上の境界条件を取り出して適用する<a class="headerlink" href="#3-面上の境界条件を取り出して適用する" title="Permanent link">&para;</a></h2>
+<p><code>sheath_matching_conditions</code> は外部根が matching plane に課す条件一式を保持する型です。<code>outer%conditions()</code> で得るほか、任意の <span class="arithmatex">\(J_z = 0\)</span> 解または <span class="arithmatex">\(E_H\)</span> 指定解から直接生成できます。</p>
+<div class="highlight"><pre><span></span><code><span class="k">call </span><span class="n">evaluate_matching_conditions</span><span class="p">(</span><span class="n">input</span><span class="p">,</span><span class="w"> </span><span class="n">root</span><span class="p">,</span><span class="w"> </span><span class="n">plane</span><span class="p">,</span><span class="w"> </span><span class="n">status</span><span class="p">,</span><span class="w"> </span><span class="n">message</span><span class="p">)</span>
+</code></pre></div>
+<p><code>input</code> と <code>root</code> の組は、<code>sheath_equilibrium_input</code> + <code>sheath_equilibrium_result</code> または <code>prescribed_field_input</code> + <code>prescribed_field_result</code> のどちらにも対応します。探索は行わず、根の電位と <span class="arithmatex">\(N_e\)</span> を入力で再評価します（無効な根は <code>SHEATH_INVALID_ARGUMENT</code>、非有限・不正符号の流束は <code>SHEATH_NUMERICAL_FAILURE</code> で <code>valid = .false.</code>）。</p>
+<h3 id="sheath_matching_conditions-の成分"><code>sheath_matching_conditions</code> の成分<a class="headerlink" href="#sheath_matching_conditions-の成分" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>成分</th>
+<th>単位・意味</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>valid</code>, <code>branch</code></td>
+<td>有効な条件か、外部根の Type（<code>'A'</code> / <code>'B'</code> / <code>'C'</code>）</td>
+</tr>
+<tr>
+<td><code>plane_potential_v</code></td>
+<td>面の電位 <span class="arithmatex">\(\phi_H\)</span> [V]</td>
+</tr>
+<tr>
+<td><code>plane_field_v_m</code></td>
+<td>面のすぐ上の電場 <span class="arithmatex">\(E(H^+) = -d\phi/dz\)</span> [V/m]（A / B は正、C は負）</td>
+</tr>
+<tr>
+<td><code>electron_path_minimum_v</code></td>
+<td>面と上流の間で面電位とは別に電子が越える電位 [V]（A は <span class="arithmatex">\(\phi_m\)</span>、B / C は <code>0</code>）</td>
+</tr>
+<tr>
+<td><code>ion_path_maximum_v</code></td>
+<td>同じくイオンが越える電位 [V]（常に <code>0</code>）</td>
+</tr>
+<tr>
+<td><code>electron_reservoir_density_m3</code>, <code>electron_temperature_ev</code>, <code>electron_drift_mps</code></td>
+<td>上流電子 Maxwell 分布の規格化 <span class="arithmatex">\(N_e\)</span>（全密度ではない）・温度・内向きドリフト</td>
+</tr>
+<tr>
+<td><code>ion_reservoir_density_m3</code>, <code>ion_entry_speed_mps</code>, <code>ion_temperature_ev</code></td>
+<td>上流イオンの密度・内向き入口速度・温度</td>
+</tr>
+<tr>
+<td><code>electron_inward_flux_m2_s</code>, <code>ion_inward_flux_m2_s</code></td>
+<td>外部モデルで面へ入る電子・イオンの数流束 [m⁻² s⁻¹]</td>
+</tr>
+<tr>
+<td><code>emitted_outward_flux_m2_s</code>, <code>emitted_escape_flux_m2_s</code>, <code>emitted_return_flux_m2_s</code></td>
+<td>放出源の外向き・脱出・戻りの数流束 [m⁻² s⁻¹]</td>
+</tr>
+<tr>
+<td><code>net_current_a_m2</code></td>
+<td><span class="arithmatex">\(+z\)</span> 向きの通常電流 [A/m²]（<span class="arithmatex">\(J_z = 0\)</span> 根ではほぼ 0）</td>
+</tr>
+<tr>
+<td><code>upstream_negative_band_v</code>, <code>upstream_field_deficit_v_m</code></td>
+<td>正ドリフト A / C で受理した上流帯 [V] と場の不足 [V/m]（それ以外は <code>0</code>）</td>
+</tr>
+</tbody>
+</table>
+<p><a id="粒子の注入反射除去"></a></p>
+<h3 id="粒子の注入反射除去">粒子の注入・反射・除去<a class="headerlink" href="#粒子の注入反射除去" title="Permanent link">&para;</a></h3>
+<p>経路電位は、利用側が持つ面上の<strong>局所電位</strong> <span class="arithmatex">\(\phi_{\mathrm{loc}}\)</span> [V] と組み合わせて使います（外部プロファイル全体の最小・最大電位は <code>min(phi_loc, electron_path_minimum_v, 0)</code> と <code>max(phi_loc, ion_path_maximum_v, 0)</code> です）。以下では <span class="arithmatex">\(\phi_{e,\mathrm{path}} =\)</span> <code>electron_path_minimum_v</code>、<span class="arithmatex">\(\phi_{i,\mathrm{path}} =\)</span> <code>ion_path_maximum_v</code>、<span class="arithmatex">\(K\)</span> を法線運動エネルギー [eV] とします。</p>
+<table>
+<thead>
+<tr>
+<th>判定対象</th>
+<th>到達・脱出の条件</th>
+<th>面での法線エネルギー / 満たさないとき</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>上流の電子が面に届く</td>
+<td><span class="arithmatex">\(K_\infty \ge K_{\mathrm{acc},e} = -\min(\phi_{\mathrm{loc}}, \phi_{e,\mathrm{path}}, 0)\)</span></td>
+<td>面でのエネルギー <span class="arithmatex">\(K = K_\infty + \phi_{\mathrm{loc}}\)</span></td>
+</tr>
+<tr>
+<td>上流のイオンが面に届く</td>
+<td><span class="arithmatex">\(K_\infty \ge K_{\mathrm{acc},i} = \max(\phi_{\mathrm{loc}}, \phi_{i,\mathrm{path}}, 0)\)</span></td>
+<td>面でのエネルギー <span class="arithmatex">\(K = K_\infty - \phi_{\mathrm{loc}}\)</span></td>
+</tr>
+<tr>
+<td>面を外へ出た電子が上流へ抜ける</td>
+<td><span class="arithmatex">\(K \ge K_{\mathrm{esc},e} = \phi_{\mathrm{loc}} - \min(\phi_{\mathrm{loc}}, \phi_{e,\mathrm{path}})\)</span></td>
+<td>満たさなければ同じ <span class="arithmatex">\(K\)</span> で面へ戻す（反射）</td>
+</tr>
+<tr>
+<td>面を外へ出たイオンが上流へ抜ける</td>
+<td><span class="arithmatex">\(K \ge K_{\mathrm{esc},i} = \max(\phi_{\mathrm{loc}}, \phi_{i,\mathrm{path}}) - \phi_{\mathrm{loc}}\)</span></td>
+<td>満たさなければ面へ戻す</td>
+</tr>
+</tbody>
+</table>
+<p>これらのしきい値と局所電位に応じた上流電子数流束は、次の <strong>純関数（<code>pure</code>）</strong> で直接取得できます。</p>
+<table>
+<thead>
+<tr>
+<th>純関数</th>
+<th>戻り値</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>plane_electron_access_energy_ev(conditions, phi_loc_v)</code></td>
+<td>上流電子の到達下限エネルギー <span class="arithmatex">\(K_{\mathrm{acc},e}\)</span> [eV]</td>
+</tr>
+<tr>
+<td><code>plane_ion_access_energy_ev(conditions, phi_loc_v)</code></td>
+<td>上流イオンの到達下限エネルギー <span class="arithmatex">\(K_{\mathrm{acc},i}\)</span> [eV]</td>
+</tr>
+<tr>
+<td><code>plane_electron_escape_threshold_ev(conditions, phi_loc_v)</code></td>
+<td>流出電子の脱出しきい値 <span class="arithmatex">\(K_{\mathrm{esc},e}\)</span> [eV]</td>
+</tr>
+<tr>
+<td><code>plane_ion_escape_threshold_ev(conditions, phi_loc_v)</code></td>
+<td>流出イオンの脱出しきい値 <span class="arithmatex">\(K_{\mathrm{esc},i}\)</span> [eV]</td>
+</tr>
+<tr>
+<td><code>plane_electron_inward_flux_m2_s(conditions, phi_loc_v, electron_mass_kg)</code></td>
+<td>到達条件で制限した上流電子の数流束 [m⁻² s⁻¹]（温度または質量が 0 以下なら <code>NaN</code>）</td>
+</tr>
+</tbody>
+</table>
+<div class="highlight"><pre><span></span><code><span class="c">! 面の局所電位 phi_loc_v での注入数流束と、流出電子の脱出／反射判定の例</span>
+<span class="n">k_acc_e</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">plane_electron_access_energy_ev</span><span class="p">(</span><span class="n">plane</span><span class="p">,</span><span class="w"> </span><span class="n">phi_loc_v</span><span class="p">)</span>
+<span class="n">gamma_e_loc</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">plane_electron_inward_flux_m2_s</span><span class="p">(</span><span class="n">plane</span><span class="p">,</span><span class="w"> </span><span class="n">phi_loc_v</span><span class="p">,</span><span class="w"> </span><span class="n">plasma</span><span class="p">%</span><span class="n">electron_mass_kg</span><span class="p">)</span>
+<span class="n">k_esc_e</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">plane_electron_escape_threshold_ev</span><span class="p">(</span><span class="n">plane</span><span class="p">,</span><span class="w"> </span><span class="n">phi_loc_v</span><span class="p">)</span>
+
+<span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">electron_normal_energy_ev</span><span class="w"> </span><span class="o">&gt;=</span><span class="w"> </span><span class="n">k_esc_e</span><span class="p">)</span><span class="w"> </span><span class="k">then</span>
+<span class="w">  </span><span class="c">! 上流へ脱出（計算領域から除去）</span>
+<span class="k">else</span>
+<span class="w">  </span><span class="c">! 外部シースで折り返して同じ法線エネルギーで面へ戻す</span>
+<span class="k">end if</span>
+</code></pre></div>
+<ul>
+<li><strong>上流電子の注入サンプリング</strong>：内向きドリフト Maxwell 分布 <span class="arithmatex">\(g(a) \propto e^{-(a - u)^2}\)</span> を <span class="arithmatex">\(K_\infty \ge K_{\mathrm{acc},e}\)</span> の範囲に制限し、流束重み付けして法線速度を標本化します。その数流束が <code>plane_electron_inward_flux_m2_s</code> であり、<span class="arithmatex">\(\phi_{\mathrm{loc}} = \phi_H\)</span> では <code>plane%electron_inward_flux_m2_s</code> に一致します。</li>
+<li><strong>接線速度・イオン</strong>：外部モデルは法線方向のみを定めるため、接線速度分布は利用側で与えます。温かいイオンは流体モデルで速度分布を持たず、冷たいイオンは入口速度ビームです。また外部モデルは外向きイオンを含まないため、面を外へ出るイオンが無視できない状況は適用外です。</li>
+</ul>
+<p><a id="場の境界条件"></a></p>
+<h3 id="場の境界条件">場の境界条件<a class="headerlink" href="#場の境界条件" title="Permanent link">&para;</a></h3>
+<p>面の平均電位を <code>plane_potential_v</code> に固定する <strong>Dirichlet 条件</strong> と、法線電場を <code>plane_field_v_m</code> に合わせる <strong>Neumann 条件</strong> の 2 通りがあります（面に面電荷がなければ <span class="arithmatex">\(E(H^-) = E(H^+)\)</span>）。どちらを課し、残る量や流束を整合診断に使うかは利用側で設計します。</p>
+<hr />
+<p><a id="流出スペクトルから放出源を作る"></a></p>
+<h2 id="4-流出スペクトルから放出源を作る">4. 流出スペクトルから放出源を作る<a class="headerlink" href="#4-流出スペクトルから放出源を作る" title="Permanent link">&para;</a></h2>
+<p>面を外向きに通過した電子の法線運動エネルギー <span class="arithmatex">\(K\)</span> [eV] をヒストグラム集計し、bin 放出源（<code>emission_source</code>）へ変換する補助 API です。平均エネルギーだけの半 Maxwell 分布へ縮約しないため、計算領域内の加速や電位極小で変形したスペクトル形状がそのまま外部シースへ伝わります。</p>
+<table>
+<thead>
+<tr>
+<th>手続き・定数</th>
+<th>意味</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>LOG_ENERGY_DEFAULT_LOWEST_EV</code>, <code>LOG_ENERGY_DEFAULT_DECADES</code>, <code>LOG_ENERGY_DEFAULT_BINS_PER_DECADE</code>, <code>LOG_ENERGY_DEFAULT_BINS</code></td>
+<td>既定対数格子の定数：下端 <code>1e-3</code> eV（1 meV）、<code>6</code> decade（1 keV まで）、<code>24</code> bin/decade、計 <code>145</code> bin。固定長配列の宣言に利用可能</td>
+</tr>
+<tr>
+<td><code>log_energy_edges([lowest_edge_ev, decades, bins_per_decade])</code></td>
+<td>先頭 bin <code>[0, lowest)</code> と対数 bin の境界配列 [eV] を返す。不正引数では空配列</td>
+</tr>
+<tr>
+<td><code>log_energy_bin_count([decades, bins_per_decade])</code></td>
+<td><code>log_energy_edges</code> が作る bin 数（<code>decades * bins_per_decade + 1</code>）。不正引数では <code>0</code></td>
+</tr>
+<tr>
+<td><code>log_energy_bin(energy_ev [, lowest_edge_ev, decades, bins_per_decade])</code></td>
+<td>境界配列を作らず <span class="arithmatex">\(O(1)\)</span> で bin 番号を返す（<code>energy_bin(log_energy_edges(...), energy_ev)</code> と厳密一致）。粒子通過ごとの集計向き</td>
+</tr>
+<tr>
+<td><code>energy_bin(edges_ev, energy_ev)</code></td>
+<td>任意の昇順境界配列に対する bin 番号。範囲外・<code>NaN</code> は端の bin、bin なしは <code>0</code></td>
+</tr>
+<tr>
+<td><code>call observed_outflow_source(edges_ev, flux_m2_s, source, status, message)</code></td>
+<td>bin ごとの外向き数流束 [m⁻² s⁻¹] から <code>emission_source</code> を構築。両端の空 bin は自動で除き、内部の空 bin は残す</td>
+</tr>
+</tbody>
+</table>
+<p><code>flux_m2_s</code> は有限・非負かつ合計が正である必要があります（満たさない場合は <code>SHEATH_INVALID_ARGUMENT</code>）。bin の定義は任意で、<code>log_energy_*</code> を使わずに独自のエネルギー格子を渡すこともできます。</p>
+<div class="highlight"><pre><span></span><code><span class="c">! 既定の対数格子（145 bin）で粒子通過を O(1) 集計し、放出源を作る例</span>
+<span class="kt">real</span><span class="p">(</span><span class="n">dp</span><span class="p">)</span><span class="w"> </span><span class="kd">::</span><span class="w"> </span><span class="n">weight</span><span class="p">(</span><span class="n">LOG_ENERGY_DEFAULT_BINS</span><span class="p">)</span>
+<span class="kt">real</span><span class="p">(</span><span class="n">dp</span><span class="p">),</span><span class="w"> </span><span class="k">allocatable</span><span class="w"> </span><span class="kd">::</span><span class="w"> </span><span class="n">edges</span><span class="p">(:)</span>
+<span class="k">type</span><span class="p">(</span><span class="n">emission_source</span><span class="p">)</span><span class="w"> </span><span class="kd">::</span><span class="w"> </span><span class="n">source</span>
+
+<span class="n">weight</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.0_dp</span>
+<span class="c">! --- 観測窓内の通過ループ ---</span>
+<span class="c">! b = log_energy_bin(energy_ev)</span>
+<span class="c">! weight(b) = weight(b) + particle_weight</span>
+
+<span class="c">! --- 窓の終わり（MPI なら weight を全ランクで合算後）---</span>
+<span class="n">edges</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">log_energy_edges</span><span class="p">()</span>
+<span class="k">call </span><span class="n">observed_outflow_source</span><span class="p">(</span><span class="n">edges</span><span class="p">,</span><span class="w"> </span><span class="n">weight</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="p">(</span><span class="n">area_m2</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">duration_s</span><span class="p">),</span><span class="w"> </span><span class="n">source</span><span class="p">,</span><span class="w"> </span><span class="n">status</span><span class="p">,</span><span class="w"> </span><span class="n">message</span><span class="p">)</span>
+</code></pre></div>
+<hr />
+<p><a id="外部解を更新する"></a></p>
+<h2 id="5-更新方式-a零電流での反復と-checkpointsheath_matching_iteration">5. 更新方式 A：零電流での反復と checkpoint（<code>sheath_matching_iteration</code>）<a class="headerlink" href="#5-更新方式-a零電流での反復と-checkpointsheath_matching_iteration" title="Permanent link">&para;</a></h2>
+<p><code>sheath_matching_iteration</code> は、現在受理している <span class="arithmatex">\(J_z = 0\)</span> 外部根と放出源を保持し、観測窓ごとに更新するオブジェクトです。上流の <code>plasma</code> と <code>solver</code> 設定は利用側の設定とみなし、状態には保存せず <code>initialize</code> と <code>read_state</code> で毎回渡します。</p>
+<table>
+<thead>
+<tr>
+<th>型束縛手続き</th>
+<th>意味</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>outer%initialize(plasma, solver, status, message [, branch, initial_order])</code></td>
+<td><code>plasma%emission</code> を初回源として最初の外部根を解く。<code>branch</code> は <code>'auto'</code>（既定）/<code>'A'</code>/<code>'B'</code>/<code>'C'</code>、<code>initial_order</code> は <code>auto</code> 初回順（<code>'ABC'</code> の並べ替え、既定 <code>'ABC'</code>）</td>
+</tr>
+<tr>
+<td><code>outer%update(source, status, message)</code></td>
+<td>新しい放出源で解き直す。<strong>失敗した場合は直前の放出源・根・条件をそのまま保持</strong>し、<code>status</code>/<code>message</code> に理由を返す</td>
+</tr>
+<tr>
+<td><code>outer%conditions()</code></td>
+<td>受理済みの <code>sheath_matching_conditions</code>（初期化前は <code>valid = .false.</code>）</td>
+</tr>
+<tr>
+<td><code>outer%source()</code></td>
+<td>受理済みの <code>emission_source</code></td>
+</tr>
+<tr>
+<td><code>outer%accepted_solves()</code></td>
+<td>初回を含む受理済み求解回数（<code>integer(i32)</code>）</td>
+</tr>
+<tr>
+<td><code>outer%relative_change()</code></td>
+<td>最後に受理した更新での「外向き数流束の相対変化」と「平均法線エネルギーの相対変化」の大きい方</td>
+</tr>
+<tr>
+<td><code>outer%write_state(unit, status, message)</code></td>
+<td>状態を <code>unformatted</code> の <code>unit</code> へ書き出す</td>
+</tr>
+<tr>
+<td><code>outer%read_state(unit, plasma, solver, status, message)</code></td>
+<td><code>write_state</code> で書いた状態を、渡した <code>plasma</code> と <code>solver</code> で復元する</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>Type の試行順</strong>：<code>branch</code> を明示するとその Type のみ試します。<code>'auto'</code> では初回に <code>initial_order</code> 順（例：低太陽高度で C から始めたい場合は <code>initial_order = 'CAB'</code>）、更新では「現在の Type を先頭、残りを A, B, C 順」に現在の根を初期値として試します。この継続順は数値的な選択であり、動的安定性の選択ではありません。</li>
+<li><strong>上流帯の設定</strong>：正ドリフト A / C を許容する場合は、<code>solver%search</code> に <code>upstream_band_tolerance</code> または <code>upstream_field_floor_v_m</code> を設定して渡します。</li>
+<li><strong><code>message</code> 長</strong>：試行した各 Type の失敗理由を連結するため、512 文字程度を推奨します。</li>
+<li><strong>収束判定と失敗時対応</strong>：<code>relative_change()</code> のしきい値、更新間隔、<code>update</code> 失敗時に前条件で継続するか停止するかは利用側が決めます。</li>
+</ul>
+<h3 id="checkpointwrite_state--read_state">checkpoint（<code>write_state</code> / <code>read_state</code>）<a class="headerlink" href="#checkpointwrite_state--read_state" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>write_state</code> は版番号・<code>branch</code> 方針・根の Type／電位／<span class="arithmatex">\(N_e\)</span>・受理回数・相対変化・放出源を書き出します（<code>plasma</code> と <code>solver</code> は書きません）。<code>unit</code> のアクセス方式は <code>stream</code> / <code>sequential</code> のどちらも可で、開閉・位置管理は利用側が行います。</li>
+<li><code>read_state</code> は保存した放出源と渡した <code>plasma</code> を用いて、<strong>保存した Type だけ</strong>を保存した根を初期値に解き直します。別の Type への自動フォールバックは行わず、再現できない場合や版不一致はエラーになります。再開時は checkpoint 作成時と同じ <code>plasma</code>・<code>solver</code> を渡してください。</li>
+</ul>
+<hr />
+<p><a id="combined-matching"></a></p>
+<h2 id="6-更新方式-b電場と電流を合わせる候補選択">6. 更新方式 B：電場と電流を合わせる候補選択<a class="headerlink" href="#6-更新方式-b電場と電流を合わせる候補選択" title="Permanent link">&para;</a></h2>
+<p>接合面に面電荷を置かない場合、面の直下で観測した内側電場 <span class="arithmatex">\(E(H^-)\)</span> と外部解の電場 <span class="arithmatex">\(E(H^+)\)</span> が一致し、かつ正味電流 <span class="arithmatex">\(J_z = 0\)</span> となる状態が目標です。</p>
+<p><img alt="接合候補の選択の模式図。左で規格化した電場残差と電流残差が原点に最も近い候補を目標にする。右で前の電位から提案電位を作り、目標と同じ Type の候補を採用する。" src="../figures/matching_selection_schematic.png" /></p>
+<blockquote>
+<p>左が各候補の規格化残差、右が同じ候補を面電位 <span class="arithmatex">\(\phi_H\)</span> 軸上に並べた図です。目標（Target）が Type B のため、前の電位から緩和・上限適用した提案電位（Proposal）に最も近い Type B 候補を採用（Selected）します。</p>
+</blockquote>
+<h3 id="手順と目的関数">手順と目的関数<a class="headerlink" href="#手順と目的関数" title="Permanent link">&para;</a></h3>
+<ol>
+<li><strong>候補の列挙（<code>matching_states_at</code>）</strong>：前の面電位を含む電位格子を用意し、各電位 <span class="arithmatex">\(\phi_H\)</span> で最新の放出源を持つ <code>plasma_input</code> から接続可能な外部候補（<span class="arithmatex">\(\phi_H\)</span> の符号に応じた B または C、および上流接続を満たす A）を列挙します。</li>
+<li><strong>目標の決定と緩和選択（<code>select_combined_matching_conditions</code>）</strong>：全電位の候補を 1 つの配列にまとめて渡し、規格化残差</li>
+</ol>
+<div class="arithmatex">\[
+S_i = \sqrt{\left(\frac{E_i(H^+) - E(H^-)}{\sigma_E}\right)^2 + \left(\frac{J_i / (e\Gamma_{i,\mathrm{in}})}{\sigma_J}\right)^2}
+\]</div>
+<p>が最小となる候補を <code>target_index</code> とします。次に、前の面電位 <span class="arithmatex">\(\phi_{\mathrm{prev}}\)</span> から目標電位までの差に緩和係数 <code>relaxation</code> を掛け、上限 <code>max_step_v</code> を適用した提案電位 <span class="arithmatex">\(\phi_{\mathrm{prop}}\)</span> を作ります。目標と<strong>同じ Type</strong> の候補のうち</p>
+<div class="arithmatex">\[
+\lvert \phi_{H,i} - \phi_{\mathrm{prop}} \rvert + 10^{-3}\,\lvert \phi_{e,\mathrm{path},i} - \phi_{e,\mathrm{path},\mathrm{target}} \rvert
+\]</div>
+<p>が最小の候補を <code>selected_index</code> として返します（同点は配列先頭側を優先。上限は提案電位に適用するため、採用電位には離散格子への丸めが入ります）。
+3. <strong>採用</strong>：<code>status == SHEATH_OK</code> を確認し、<code>candidates(selected_index)</code> を次の窓の条件に使います。</p>
+<h3 id="手続きと引数一覧">手続きと引数一覧<a class="headerlink" href="#手続きと引数一覧" title="Permanent link">&para;</a></h3>
+<h4 id="matching_states_at"><code>matching_states_at</code><a class="headerlink" href="#matching_states_at" title="Permanent link">&para;</a></h4>
+<div class="highlight"><pre><span></span><code><span class="k">call </span><span class="n">matching_states_at</span><span class="p">(</span><span class="n">input</span><span class="p">,</span><span class="w"> </span><span class="n">plane_potential_v</span><span class="p">,</span><span class="w"> </span><span class="n">candidates</span><span class="p">,</span><span class="w"> </span><span class="n">status</span><span class="p">,</span><span class="w"> </span><span class="n">message</span><span class="w"> </span><span class="p">&amp;</span>
+<span class="w">    </span><span class="p">[,</span><span class="w"> </span><span class="n">minimum_gaps_v</span><span class="p">,</span><span class="w"> </span><span class="n">search</span><span class="p">])</span>
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>引数</th>
+<th>制約・意味</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>input</code></td>
+<td>最新の放出源を含む <code>plasma_input</code></td>
+</tr>
+<tr>
+<td><code>plane_potential_v</code></td>
+<td>試行する面電位 <span class="arithmatex">\(\phi_H\)</span> [V]（有限値）</td>
+</tr>
+<tr>
+<td><code>candidates(:)</code></td>
+<td><code>type(sheath_matching_conditions), allocatable, intent(out)</code>。候補なしは長さ 0・<code>SHEATH_NO_PHYSICAL_SOLUTION</code></td>
+</tr>
+<tr>
+<td><code>minimum_gaps_v(:)</code></td>
+<td>（省略可）Type A の極小を走査する <span class="arithmatex">\(\min(\phi_H, 0) - \phi_m\)</span> [V] の正・厳密増加・2 点以上の配列。既定は 0.1 mV〜<span class="arithmatex">\(\sqrt{10}\)</span> V の対数 33 点</td>
+</tr>
+<tr>
+<td><code>search</code></td>
+<td>（省略可）<code>sheath_search_options</code>。正ドリフト A / C の上流帯許容値などを指定（既定は厳密判定）</td>
+</tr>
+</tbody>
+</table>
+<h4 id="select_combined_matching_conditions"><code>select_combined_matching_conditions</code><a class="headerlink" href="#select_combined_matching_conditions" title="Permanent link">&para;</a></h4>
+<div class="highlight"><pre><span></span><code><span class="k">call </span><span class="n">select_combined_matching_conditions</span><span class="p">(</span><span class="n">candidates</span><span class="p">,</span><span class="w"> </span><span class="n">previous</span><span class="p">,</span><span class="w"> </span><span class="n">inner_field_v_m</span><span class="p">,</span><span class="w"> </span><span class="p">&amp;</span>
+<span class="w">    </span><span class="n">sigma_field_v_m</span><span class="p">,</span><span class="w"> </span><span class="n">sigma_current</span><span class="p">,</span><span class="w"> </span><span class="n">relaxation</span><span class="p">,</span><span class="w"> </span><span class="n">max_step_v</span><span class="p">,</span><span class="w"> </span><span class="p">&amp;</span>
+<span class="w">    </span><span class="n">selected_index</span><span class="p">,</span><span class="w"> </span><span class="n">target_index</span><span class="p">,</span><span class="w"> </span><span class="n">status</span><span class="p">,</span><span class="w"> </span><span class="n">message</span><span class="p">)</span>
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>引数</th>
+<th>制約・意味</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>candidates(:)</code></td>
+<td>全電位から集めた <code>sheath_matching_conditions</code> の配列</td>
+</tr>
+<tr>
+<td><code>previous</code></td>
+<td>前の窓の有効な <code>sheath_matching_conditions</code>（<code>previous%valid</code> 必須）</td>
+</tr>
+<tr>
+<td><code>inner_field_v_m</code></td>
+<td>面の直下で測定した内側電場 <span class="arithmatex">\(E(H^-)\)</span> [V/m]</td>
+</tr>
+<tr>
+<td><code>sigma_field_v_m</code></td>
+<td>電場不確かさの尺度 <span class="arithmatex">\(\sigma_E\)</span> [V/m]（正）</td>
+</tr>
+<tr>
+<td><code>sigma_current</code></td>
+<td>無次元電流 <span class="arithmatex">\(J / (e\Gamma_{i,\mathrm{in}})\)</span> の尺度 <span class="arithmatex">\(\sigma_J\)</span>（正）</td>
+</tr>
+<tr>
+<td><code>relaxation</code></td>
+<td>緩和係数（<code>0 &lt; relaxation &lt;= 1</code>）</td>
+</tr>
+<tr>
+<td><code>max_step_v</code></td>
+<td>1 回の提案電位変化量の上限 [V]（非負。<code>0</code> で上限無効化）</td>
+</tr>
+<tr>
+<td><code>selected_index</code>, <code>target_index</code></td>
+<td>採用候補・目標候補の 1 始まり添字（見つからない場合は <code>0</code>）</td>
+</tr>
+</tbody>
+</table>
+<h3 id="呼び出し例">呼び出し例<a class="headerlink" href="#呼び出し例" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><span class="k">program </span><span class="n">combined_matching_example</span>
+<span class="w">  </span><span class="k">use </span><span class="n">sheath_model</span>
+<span class="w">  </span><span class="k">implicit none</span>
+<span class="k">  type</span><span class="p">(</span><span class="n">plasma_input</span><span class="p">)</span><span class="w"> </span><span class="kd">::</span><span class="w"> </span><span class="n">plasma</span>
+<span class="w">  </span><span class="k">type</span><span class="p">(</span><span class="n">sheath_matching_conditions</span><span class="p">)</span><span class="w"> </span><span class="kd">::</span><span class="w"> </span><span class="n">previous</span>
+<span class="w">  </span><span class="k">type</span><span class="p">(</span><span class="n">sheath_matching_conditions</span><span class="p">),</span><span class="w"> </span><span class="k">allocatable</span><span class="w"> </span><span class="kd">::</span><span class="w"> </span><span class="n">at_phi</span><span class="p">(:),</span><span class="w"> </span><span class="n">all_candidates</span><span class="p">(:)</span>
+<span class="w">  </span><span class="kt">integer</span><span class="p">(</span><span class="n">i32</span><span class="p">)</span><span class="w"> </span><span class="kd">::</span><span class="w"> </span><span class="n">status</span>
+<span class="w">  </span><span class="kt">integer</span><span class="w"> </span><span class="kd">::</span><span class="w"> </span><span class="n">k</span><span class="p">,</span><span class="w"> </span><span class="n">sel</span><span class="p">,</span><span class="w"> </span><span class="n">tgt</span>
+<span class="w">  </span><span class="kt">real</span><span class="p">(</span><span class="n">dp</span><span class="p">)</span><span class="w"> </span><span class="kd">::</span><span class="w"> </span><span class="n">phi</span>
+<span class="w">  </span><span class="kt">character</span><span class="p">(</span><span class="nb">len</span><span class="o">=</span><span class="mi">256</span><span class="p">)</span><span class="w"> </span><span class="kd">::</span><span class="w"> </span><span class="n">message</span>
+
+<span class="w">  </span><span class="n">plasma</span><span class="p">%</span><span class="n">electron_drift_mps</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.0_dp</span>
+<span class="w">  </span><span class="n">plasma</span><span class="p">%</span><span class="n">emission</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">maxwellian_emission</span><span class="p">(</span><span class="mi">5</span><span class="mf">5.42562584220407e6_dp</span><span class="p">,</span><span class="w"> </span><span class="mf">2.2_dp</span><span class="p">)</span>
+
+<span class="w">  </span><span class="k">allocate</span><span class="w"> </span><span class="p">(</span><span class="n">all_candidates</span><span class="p">(</span><span class="mi">0</span><span class="p">))</span>
+<span class="w">  </span><span class="k">do </span><span class="n">k</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">20</span>
+<span class="w">    </span><span class="n">phi</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">2.0_dp</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mf">0.2_dp</span><span class="o">*</span><span class="kt">real</span><span class="p">(</span><span class="n">k</span><span class="p">,</span><span class="w"> </span><span class="n">dp</span><span class="p">)</span>
+<span class="w">    </span><span class="k">call </span><span class="n">matching_states_at</span><span class="p">(</span><span class="n">plasma</span><span class="p">,</span><span class="w"> </span><span class="n">phi</span><span class="p">,</span><span class="w"> </span><span class="n">at_phi</span><span class="p">,</span><span class="w"> </span><span class="n">status</span><span class="p">,</span><span class="w"> </span><span class="n">message</span><span class="p">)</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">status</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">SHEATH_OK</span><span class="p">)</span><span class="w"> </span><span class="n">all_candidates</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="n">all_candidates</span><span class="p">,</span><span class="w"> </span><span class="n">at_phi</span><span class="p">]</span>
+<span class="w">  </span><span class="k">end do</span>
+
+<span class="w">  </span><span class="c">! ここでは例として先頭候補を前状態とし、観測内側電場 1.62 V/m に向かって選択する</span>
+<span class="w">  </span><span class="n">previous</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">all_candidates</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+<span class="w">  </span><span class="k">call </span><span class="n">select_combined_matching_conditions</span><span class="p">(</span><span class="w"> </span><span class="p">&amp;</span>
+<span class="w">      </span><span class="n">candidates</span><span class="o">=</span><span class="n">all_candidates</span><span class="p">,</span><span class="w"> </span><span class="n">previous</span><span class="o">=</span><span class="n">previous</span><span class="p">,</span><span class="w"> </span><span class="p">&amp;</span>
+<span class="w">      </span><span class="n">inner_field_v_m</span><span class="o">=</span><span class="mf">1.62_dp</span><span class="p">,</span><span class="w"> </span><span class="n">sigma_field_v_m</span><span class="o">=</span><span class="mf">0.05_dp</span><span class="p">,</span><span class="w"> </span><span class="n">sigma_current</span><span class="o">=</span><span class="mf">0.05_dp</span><span class="p">,</span><span class="w"> </span><span class="p">&amp;</span>
+<span class="w">      </span><span class="n">relaxation</span><span class="o">=</span><span class="mf">0.5_dp</span><span class="p">,</span><span class="w"> </span><span class="n">max_step_v</span><span class="o">=</span><span class="mf">0.5_dp</span><span class="p">,</span><span class="w"> </span><span class="p">&amp;</span>
+<span class="w">      </span><span class="n">selected_index</span><span class="o">=</span><span class="n">sel</span><span class="p">,</span><span class="w"> </span><span class="n">target_index</span><span class="o">=</span><span class="n">tgt</span><span class="p">,</span><span class="w"> </span><span class="n">status</span><span class="o">=</span><span class="n">status</span><span class="p">,</span><span class="w"> </span><span class="n">message</span><span class="o">=</span><span class="n">message</span><span class="p">)</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">status</span><span class="w"> </span><span class="o">/=</span><span class="w"> </span><span class="n">SHEATH_OK</span><span class="p">)</span><span class="w"> </span><span class="k">stop </span><span class="mi">1</span>
+<span class="w">  </span><span class="k">print</span><span class="w"> </span><span class="s1">'(a,a,2f10.4)'</span><span class="p">,</span><span class="w"> </span><span class="s1">'Selected Type '</span><span class="p">,</span><span class="w"> </span><span class="n">all_candidates</span><span class="p">(</span><span class="n">sel</span><span class="p">)%</span><span class="n">branch</span><span class="p">,</span><span class="w"> </span><span class="p">&amp;</span>
+<span class="w">      </span><span class="n">all_candidates</span><span class="p">(</span><span class="n">sel</span><span class="p">)%</span><span class="n">plane_potential_v</span><span class="p">,</span><span class="w"> </span><span class="n">all_candidates</span><span class="p">(</span><span class="n">tgt</span><span class="p">)%</span><span class="n">plane_potential_v</span>
+<span class="k">end program </span><span class="n">combined_matching_example</span>
+</code></pre></div>
+<p>電位格子の分担・収集、内側電場と不確かさの推定、更新間隔、選択状態の保存は利用側で管理します。検証テストは <a href="https://github.com/Nkzono99/sheath-model/blob/main/test/test_matching.f90">test/test_matching.f90</a> にあります。</p>
+<blockquote>
+<p><strong>実測の目安</strong>：この閉じ方を用いた EMSES の準 1 次元柱（4 × 4 セル）では、matching plane を極小の 2.5 m 下からシースの外（約 10 <span class="arithmatex">\(\lambda_D\)</span>）まで動かしても、面電位は単体解と 0.01〜0.05 V で一致しました。シース外では <span class="arithmatex">\(E(H^+)\)</span> が小さくなるため、差は <span class="arithmatex">\(E(H^-)\)</span> の窓平均雑音に敏感になります。</p>
+</blockquote>
+<hr />
+<p><a id="fixed-reservoir-coupling"></a></p>
+<h2 id="7-固定入射モデルを外部解にする">7. 固定入射モデルを外部解にする<a class="headerlink" href="#7-固定入射モデルを外部解にする" title="Permanent link">&para;</a></h2>
+<p><a href="../model/fixed/#fixed-reservoir">固定入射モデル</a> は、遠方の電子分布と密度を固定したまま外部シースを解きます。Zhao モデルのように <span class="arithmatex">\(N_e\)</span> を調整しないため、上流の電子分布を観測値などで決めたい場合に使います。閉じ方は <code>fixed_reservoir_solver%closure</code> で選びます。</p>
+<ul>
+<li><code>'finite_column'</code>：面から高さ <code>height_m</code> に 0 V の上端を置く有限箱（枝 <code>A</code> / <code>B</code> / <code>C</code>）</li>
+<li><code>'presheath'</code>：無衝突シースの外に電子置換のある準中性の外側領域（枝 <code>A</code> / <code>B_out</code> / <code>B_nw</code> / <code>C</code>）。置換則は <code>presheath_replacement</code> で選びます（<a href="../model/fixed/replacement/#置換則">置換則</a>）。数を保存する置換（<code>'conserving'</code>）は零電流の面の解だけを持ち、面電位を指定する候補の列挙（<code>matching_states_at</code>）では <code>SHEATH_INVALID_ARGUMENT</code> を返します</li>
+</ul>
+<p>基本ワークフロー（<a href="#結合の流れ">第 2 節</a>）と放出源の作り方（<a href="#流出スペクトルから放出源を作る">第 4 節</a>）は同じです。初期化から更新・checkpoint 往復までのサンプルが <a href="https://github.com/Nkzono99/sheath-model/blob/main/example/fixed_matching_plane.f90">example/fixed_matching_plane.f90</a> にあります（引数で閉じ方を選びます。既定は <code>presheath</code>）。</p>
+<div class="highlight"><pre><span></span><code>fpm<span class="w"> </span>run<span class="w"> </span>--example<span class="w"> </span>fixed_matching_plane<span class="w"> </span>--<span class="w"> </span>finite_column
+</code></pre></div>
+<h3 id="zhao-モデルとの対応">Zhao モデルとの対応<a class="headerlink" href="#zhao-モデルとの対応" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>役割</th>
+<th>Zhao モデル</th>
+<th>固定入射モデル</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>上流と放出源</td>
+<td><code>plasma_input</code></td>
+<td><code>fixed_reservoir_input</code>（<a href="../fortran-api/#fixed-reservoir-input">Fortran API</a>）</td>
+</tr>
+<tr>
+<td>数値設定</td>
+<td><code>sheath_solver</code></td>
+<td><code>fixed_reservoir_solver</code>（<code>closure</code> で閉じ方を選ぶ）</td>
+</tr>
+<tr>
+<td>面上の条件</td>
+<td><code>sheath_matching_conditions</code></td>
+<td><code>fixed_reservoir_matching_conditions</code></td>
+</tr>
+<tr>
+<td>条件の生成</td>
+<td><code>evaluate_matching_conditions(input, root, ...)</code></td>
+<td>同じ総称名。<code>root</code> は <code>finite_column_result</code> または <code>presheath_result</code></td>
+</tr>
+<tr>
+<td>方式 A</td>
+<td><code>sheath_matching_iteration</code></td>
+<td><code>fixed_reservoir_matching_iteration</code>（型束縛手続きは同じ）</td>
+</tr>
+<tr>
+<td>方式 B</td>
+<td><code>matching_states_at(input, phi, ...)</code></td>
+<td><code>matching_states_at(reservoir, solver, phi, ...)</code>。選択は同じ総称名</td>
+</tr>
+<tr>
+<td>到達・脱出の判定</td>
+<td><code>plane_*</code> の純関数</td>
+<td>同じ総称名。追加で <code>plane_electron_reflection_threshold_ev</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="条件型の違いfixed_reservoir_matching_conditions">条件型の違い（<code>fixed_reservoir_matching_conditions</code>）<a class="headerlink" href="#条件型の違いfixed_reservoir_matching_conditions" title="Permanent link">&para;</a></h3>
+<p>面電位・面電場・経路電位・流束・電流の成分は <a href="#面上の条件を取り出す">第 3 節</a> と同じ名前・単位です。違うのは次の成分です。</p>
+<table>
+<thead>
+<tr>
+<th>成分</th>
+<th>単位・意味</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>closure</code>, <code>branch</code></td>
+<td>閉じ方（<code>'finite_column'</code> / <code>'presheath'</code>）と枝（5 文字）</td>
+</tr>
+<tr>
+<td><code>electron_path_minimum_v</code></td>
+<td>面と遠方の間で電子が越える最低電位 [V]。外側領域付きでは 0 V、外側領域の最低電位、<code>A</code>・<code>B_out</code> の谷のうち最も低いもの（谷が正の <code>A</code> では 0 V）。有限箱では <code>A</code> の谷、他は 0 V</td>
+</tr>
+<tr>
+<td><code>electrons(:)</code>, <code>electron_mass_kg</code></td>
+<td>遠方の電子成分と電子質量（Zhao モデルの <span class="arithmatex">\(N_e\)</span>・温度・ドリフトの代わり）</td>
+</tr>
+<tr>
+<td><code>electron_reflection_potential_v</code></td>
+<td>面を出た電子のうち、そのまま戻る電子の最も低い折り返し電位 [V]（外側領域付きの <code>A</code> は谷、<code>B_out</code>・<code>B_nw</code> は準中性域の端、他は経路の最低電位）</td>
+</tr>
+<tr>
+<td><code>emitted_reflected_flux_m2_s</code></td>
+<td>戻る放出電子 <code>emitted_return_flux_m2_s</code> のうち、変化せずに戻る分 [m⁻² s⁻¹]</td>
+</tr>
+<tr>
+<td><code>replaced_return_energy_edges_ev(:)</code>, <code>replaced_return_flux_m2_s(:)</code></td>
+<td>外側領域で置換されて面へ戻る電子の遠方エネルギー <span class="arithmatex">\(E\)</span> の bin 境界 [eV] と bin ごとの数流束 [m⁻² s⁻¹]。境界は解の <code>replaced_return_energy_ev</code>、流束は <code>replaced_return_bin_flux_m2_s</code> そのもの。面での法線エネルギーは <span class="arithmatex">\(K = E + \phi_{\mathrm{loc}}\)</span>。置換がなければ空</td>
+</tr>
+</tbody>
+</table>
+<p>上流の帯の成分（<code>upstream_negative_band_v</code> など）はありません。<code>plane_electron_inward_flux_m2_s(conditions, phi_loc_v, electron_mass_kg)</code> は電子成分ごとの到達流束の和で、<code>electron_mass_kg</code> が 0 以下なら条件に保存した質量を使います。注入では各成分の壁向き半分を <span class="arithmatex">\(K_\infty \ge K_{\mathrm{acc},e}\)</span> に制限して標本化します。</p>
+<p><a id="fixed-reflection"></a></p>
+<h3 id="流出電子の-3-区分">流出電子の 3 区分<a class="headerlink" href="#流出電子の-3-区分" title="Permanent link">&para;</a></h3>
+<p>面を外へ出た電子は、法線エネルギー <span class="arithmatex">\(K\)</span> で 3 つに分けます。<span class="arithmatex">\(K_{\mathrm{refl}} =\)</span> <code>plane_electron_reflection_threshold_ev(plane, phi_loc_v)</code>、<span class="arithmatex">\(K_{\mathrm{esc}} =\)</span> <code>plane_electron_escape_threshold_ev(plane, phi_loc_v)</code> です。</p>
+<table>
+<thead>
+<tr>
+<th>法線エネルギー</th>
+<th>扱い</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><span class="arithmatex">\(K \le K_{\mathrm{refl}}\)</span></td>
+<td>無衝突シース内で折り返す。同じ <span class="arithmatex">\(K\)</span> で面へ戻す（反射）</td>
+</tr>
+<tr>
+<td><span class="arithmatex">\(K_{\mathrm{refl}} &lt; K &lt; K_{\mathrm{esc}}\)</span></td>
+<td>外側領域で折り返して置換される。計算領域から除き（外部モデルが吸収）、代わりに <code>replaced_return_*</code> の表のスペクトルで注入する</td>
+</tr>
+<tr>
+<td><span class="arithmatex">\(K \ge K_{\mathrm{esc}}\)</span></td>
+<td>遠方へ脱出する。計算領域から除く</td>
+</tr>
+</tbody>
+</table>
+<p>置換が起きるのは外側領域付きの谷が正の <code>A</code>、<code>B_out</code>、<code>B_nw</code> だけです。他の枝では <span class="arithmatex">\(K_{\mathrm{refl}} = K_{\mathrm{esc}}\)</span> となり、<a href="#粒子の注入反射除去">第 3 節</a> の 2 区分と同じです。流出の集計（<a href="#流出スペクトルから放出源を作る">第 4 節</a>）では、除く電子も含めてすべての外向き通過を反射処理の前に数えます。</p>
+<div class="highlight"><pre><span></span><code><span class="n">k_refl</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">plane_electron_reflection_threshold_ev</span><span class="p">(</span><span class="n">plane</span><span class="p">,</span><span class="w"> </span><span class="n">phi_loc_v</span><span class="p">)</span>
+<span class="n">k_esc</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">plane_electron_escape_threshold_ev</span><span class="p">(</span><span class="n">plane</span><span class="p">,</span><span class="w"> </span><span class="n">phi_loc_v</span><span class="p">)</span>
+<span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">electron_normal_energy_ev</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="n">k_refl</span><span class="p">)</span><span class="w"> </span><span class="k">then</span>
+<span class="w">  </span><span class="c">! 同じ法線エネルギーで面へ戻す</span>
+<span class="k">else</span>
+<span class="w">  </span><span class="c">! 計算領域から除く（k_esc 未満なら置換分として表のスペクトルで注入する）</span>
+<span class="k">end if</span>
+</code></pre></div>
+<h3 id="方式-afixed_reservoir_matching_iteration">方式 A（<code>fixed_reservoir_matching_iteration</code>）<a class="headerlink" href="#方式-afixed_reservoir_matching_iteration" title="Permanent link">&para;</a></h3>
+<p>型束縛手続きと失敗時の扱いは <a href="#外部解を更新する">第 5 節</a> と同じです（<code>initialize(reservoir, solver, ...)</code>、<code>read_state(unit, reservoir, solver, ...)</code>）。</p>
+<ul>
+<li><strong><code>branch</code></strong>：<code>'auto'</code>（既定）または閉じ方の枝の 1 つ。明示した枝だけを試します。</li>
+<li><strong>初回の試行順（<code>auto</code>）</strong>：<code>initial_order</code> に枝名を空白区切りで渡せます（例：<code>'B_out B_nw A C'</code>）。省略時は、有限箱では <code>solve_finite_column</code> の既定の探索（0 V で全放出が脱出するなら <code>C</code>、そうでなければ <code>B</code> の単調解を試し、箱の高さに届かなければ谷のある <code>A</code>）、外側領域では <code>solve_presheath</code> の <code>'auto'</code> と同じ順（<a href="../model/fixed/branches/#presheath-branches">試す順</a>）です。</li>
+<li><strong>更新</strong>：現在の枝を先頭に、それと連続につながる枝を次に試し、残りを続けます。負の面では <code>A</code>（谷が面の上）と <code>C</code>（面が最低点）は <span class="arithmatex">\(E(H^+) = 0\)</span> でつながる 1 つの零電流の族なので、負の面の <code>A</code> は <code>C</code> を、<code>C</code> は <code>A</code>（外側領域では次に <code>B_nw</code>）を 2 番目に試します。fold 端の <code>B_out</code> は前回の解の <code>seed</code> から解き始め、それで収束しなければ初期値なしで解き直します。</li>
+<li><strong>零電流の反復と面の電場</strong>：方式 A は面の電場を使いません。観測窓の放出源が数 % 変わるだけで面の解は <code>A</code> と <code>C</code> の間を移ります（例では 4 % で面電位が約 0.19 V 動く）。計算領域が緩和する前の窓で更新すると、面の電場が内側と食い違ったまま（例：<code>C</code> で <span class="arithmatex">\(E(H^+) \approx -0.14\)</span> V/m に対し <span class="arithmatex">\(E(H^-) \approx +0.09\)</span> V/m）でも、その状態の放出が同じ根を返して反復が留まることがあります。最初の更新は内側の電場が落ち着いてから行うか、電場も合わせる <a href="#fixed-combined">方式 B</a> を使ってください。</li>
+<li><strong>checkpoint</strong>：<code>read_state</code> は保存した放出源で保存した枝だけを解き直します（fold 端の <code>B_out</code> は保存した <code>seed</code> から）。<code>closure</code> と、外側領域では <code>presheath_replacement</code> が、渡した <code>solver</code> と一致する必要があります。状態ファイルの版は 4 で、ほかの版のファイルは読みません。</li>
+</ul>
+<p><a id="fixed-init-from-wall"></a></p>
+<h3 id="表面の解から始めるinitialize_from_wall">表面の解から始める（<code>initialize_from_wall</code>）<a class="headerlink" href="#表面の解から始めるinitialize_from_wall" title="Permanent link">&para;</a></h3>
+<p>面を表面から高さ <span class="arithmatex">\(H\)</span> の位置に置く場合、表面の放出源をそのまま <code>initialize</code> に渡すと、面を表面とみなした解（面電位が壁電位と同じ正の値）から反復が始まります。この初期状態のあいだに箱の中に電子が閉じ込められ、零電流の反復が誤った状態に留まることがあります。<code>initialize_from_wall</code> は表面から解いた外部解を面で評価し、その状態から反復を始めます。</p>
+<div class="highlight"><pre><span></span><code><span class="k">call </span><span class="n">outer</span><span class="p">%</span><span class="n">initialize_from_wall</span><span class="p">(</span><span class="n">reservoir</span><span class="p">,</span><span class="w"> </span><span class="n">solver</span><span class="p">,</span><span class="w"> </span><span class="n">plane_height_m</span><span class="p">,</span><span class="w"> </span><span class="n">status</span><span class="p">,</span><span class="w"> </span><span class="n">message</span><span class="w"> </span><span class="p">&amp;</span>
+<span class="w">    </span><span class="p">[,</span><span class="w"> </span><span class="n">initial_order</span><span class="p">,</span><span class="w"> </span><span class="n">potential_tolerance_v</span><span class="p">])</span>
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>引数</th>
+<th>意味</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>reservoir</code></td>
+<td>遠方の条件と <strong>表面</strong> の放出源（<code>reservoir%emission</code>）</td>
+</tr>
+<tr>
+<td><code>solver</code></td>
+<td>面の外部モデルの設定。有限箱の <code>height_m</code> は <strong>面より上</strong> の箱の高さで、表面からの解は高さ <code>plane_height_m + height_m</code> で解く</td>
+</tr>
+<tr>
+<td><code>plane_height_m</code></td>
+<td>表面から面までの高さ [m]（正）。外側領域付きモデルでは表面の解の無衝突シースの中（<code>sheath_z_m</code> の範囲内）にある必要がある</td>
+</tr>
+<tr>
+<td><code>initial_order</code></td>
+<td>表面からの解の試行順（<code>initialize</code> と同じ）</td>
+</tr>
+<tr>
+<td><code>potential_tolerance_v</code></td>
+<td>面の零電流根と表面の解の面電位の許容差 [V]（既定 <code>1e-3</code>）</td>
+</tr>
+</tbody>
+</table>
+<ol>
+<li>表面の放出源で、表面から零電流解を解く。</li>
+<li>その解の面での電位 <span class="arithmatex">\(\phi_H\)</span>・電場と、表面から面までの最低電位を求める。</li>
+<li>面を上向きに横切る電子から面の放出源を作る（下表）。</li>
+<li>面の放出源で面の零電流根を、面が見る枝だけで解く。面電位が <span class="arithmatex">\(\phi_H\)</span> と許容差以内で一致しなければ <code>SHEATH_NUMERICAL_FAILURE</code> を返す。</li>
+</ol>
+<table>
+<thead>
+<tr>
+<th>表面から面までの電位</th>
+<th>面が見る枝</th>
+<th>面の放出源</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>面へ単調に下がる（<code>A</code> で谷が面より上、<code>B</code>、<code>B_out</code>、<code>B_nw</code>）</td>
+<td>表面の解と同じ枝（<code>A</code> は同じ谷）</td>
+<td>降下 <span class="arithmatex">\(W - \phi_H\)</span> を越えた表面の放出電子。Maxwell 源は同じ温度で流束が <span class="arithmatex">\(\exp(-(W-\phi_H)/T)\)</span> 倍、bin 化した源はエネルギーをずらしたもの</td>
+</tr>
+<tr>
+<td>面より低い点を通る（<code>A</code> で谷が面より下、<code>C</code>）</td>
+<td><code>C</code></td>
+<td>最低点を越えた表面の放出電子と、面を下向きに通過して面より下で折り返した遠方の電子。bin 化した源として作る</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>成功すると枝の方針は <code>auto</code> になり、保持する放出源・根・条件は面の問題のものです。以後の <code>update</code>・<code>write_state</code>・<code>read_state</code> は <code>initialize</code> の後と同じに使えます（checkpoint の形式も同じ）。</li>
+<li>外側領域と置換されて戻る電子の表（<code>replaced_return_*</code>。谷が正の <code>A</code>、<code>B_out</code>、<code>B_nw</code>）は、表面の解と同じものになります。置換された電子は面を下向きに通って表面へ吸収され、面を再び上向きには横切りません。</li>
+<li>失敗した場合（表面の解・面の解が得られない、面がシースの外、根が一致しない）は初期化されません（<code>conditions()%valid</code> が偽）。</li>
+<li>計算時間の目安（release・1 コア）：有限箱（<code>column_points = 2049</code>、遠方 10 eV・面 8.5 m の例）で約 0.9 s です。外側領域は表面と面の零電流解を 1 回ずつ解くので、その 2 回分かかります（枝ごとの時間は <a href="../fortran-api/#fixed-reservoir-solver">ソルバーの目安</a>）。どの枝も解を持たない窓では、全枝の失敗を待つ分だけ長くなります。</li>
+</ul>
+<p><a id="fixed-combined"></a></p>
+<h3 id="方式-b壁電位を指定した候補">方式 B（壁電位を指定した候補）<a class="headerlink" href="#方式-b壁電位を指定した候補" title="Permanent link">&para;</a></h3>
+<p>固定入射モデルでも、各面電位で零電流の条件を外して解いた候補（<a href="../model/fixed/at-wall/#fixed-reservoir-at-wall">壁電位を指定した解</a>）から、<a href="#combined-matching">第 6 節</a> と同じ目的関数で選びます。</p>
+<div class="highlight"><pre><span></span><code><span class="k">call </span><span class="n">matching_states_at</span><span class="p">(</span><span class="n">reservoir</span><span class="p">,</span><span class="w"> </span><span class="n">solver</span><span class="p">,</span><span class="w"> </span><span class="n">plane_potential_v</span><span class="p">,</span><span class="w"> </span><span class="n">candidates</span><span class="p">,</span><span class="w"> </span><span class="n">status</span><span class="p">,</span><span class="w"> </span><span class="n">message</span><span class="w"> </span><span class="p">[,</span><span class="w"> </span><span class="n">seed</span><span class="p">])</span>
+<span class="k">call </span><span class="n">select_combined_matching_conditions</span><span class="p">(</span><span class="n">candidates</span><span class="p">,</span><span class="w"> </span><span class="n">previous</span><span class="p">,</span><span class="w"> </span><span class="n">inner_field_v_m</span><span class="p">,</span><span class="w"> </span><span class="p">&amp;</span>
+<span class="w">    </span><span class="n">sigma_field_v_m</span><span class="p">,</span><span class="w"> </span><span class="n">sigma_current</span><span class="p">,</span><span class="w"> </span><span class="n">relaxation</span><span class="p">,</span><span class="w"> </span><span class="n">max_step_v</span><span class="p">,</span><span class="w"> </span><span class="p">&amp;</span>
+<span class="w">    </span><span class="n">selected_index</span><span class="p">,</span><span class="w"> </span><span class="n">target_index</span><span class="p">,</span><span class="w"> </span><span class="n">status</span><span class="p">,</span><span class="w"> </span><span class="n">message</span><span class="p">)</span>
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>閉じ方</th>
+<th>1 つの面電位で返す候補</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>finite_column</code></td>
+<td>面電位が正なら <code>B</code>、負なら <code>C</code> と、谷の深さの走査で見つかった <code>A</code> の全根</td>
+</tr>
+<tr>
+<td><code>presheath</code></td>
+<td>負なら <code>C</code> と <code>A</code>、0 V 以上なら <code>A</code>・<code>B_out</code>（<code>A</code> が見つからないときだけ）・<code>B_nw</code></td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><code>reservoir</code> は最新の放出源を <code>emission</code> に持つ入力、<code>solver%closure</code> が閉じ方を決めます。<code>seed</code>（<code>outer_well_seed</code>）は外側領域の fold 端の <code>B_out</code> を近い谷から継続するときに渡します（有限箱では指定不可）。</li>
+<li>候補がなければ長さ 0 の配列と、<code>SHEATH_NO_PHYSICAL_SOLUTION</code> または <code>SHEATH_NUMERICAL_FAILURE</code> を返します。有限の走査のため、格子より狭い有効な深さの窓や近接した 2 根は見落とすことがあります（<a href="../fortran-api/#fixed-reservoir-solver">ソルバーの注意</a>）。</li>
+<li><code>select_combined_matching_conditions</code> は <code>previous</code> と <code>closure</code> が異なる候補を使いません。</li>
+<li>1 電位あたりの計算時間（release・1 コア）は、有限箱（<code>column_points = 1025</code>）で 0.3〜0.5 s、外側領域で枝により 1 s 未満〜約 40 s です（大半は解けない枝の失敗を待つ時間です。<a href="../fortran-api/#fixed-reservoir-solver">ソルバーの目安</a>）。</li>
+</ul>
+<p>前の状態のまわりの電位格子で候補を集めて選ぶ例が <a href="https://github.com/Nkzono99/sheath-model/blob/main/example/fixed_combined_matching.f90">example/fixed_combined_matching.f90</a> にあります（引数 <code>finite_column</code>（既定）または <code>presheath</code>）。</p>
+<div class="highlight"><pre><span></span><code>fpm<span class="w"> </span>run<span class="w"> </span>--example<span class="w"> </span>fixed_combined_matching<span class="w"> </span>--<span class="w"> </span>presheath
+</code></pre></div>
+<hr />
+<p><a id="mpi-での使い方"></a></p>
+<h2 id="8-mpi-での運用と利用側の責務">8. MPI での運用と利用側の責務<a class="headerlink" href="#8-mpi-での運用と利用側の責務" title="Permanent link">&para;</a></h2>
+<h3 id="mpi-での推奨分担">MPI での推奨分担<a class="headerlink" href="#mpi-での推奨分担" title="Permanent link">&para;</a></h3>
+<p>本ライブラリ自身は MPI 通信を行いません。並列シミュレータでは次の運用を推奨します。</p>
+<ul>
+<li><strong>流出の集計</strong>：各ランクで物理粒子重みを bin 集計し、窓の終わりに全ランクで <code>allreduce</code> 合算する。</li>
+<li><strong>方式 A の更新</strong>：全ランクが同じ放出源で <code>outer%update</code> を呼ぶ（同じバイナリ・入力なら全ランクで同じ根が得られる。念のため <code>status</code> を照合すると不一致を検出できる）。</li>
+<li><strong>checkpoint</strong>：代表 1 ランクが <code>write_state</code> で書き、再開時は全ランクが同じファイルを <code>read_state</code> で読む。</li>
+<li><strong>方式 B の候補列挙</strong>：電位格子をランク間に分割して <code>matching_states_at</code> を並列実行し、候補配列を一定順序で集約してから <code>select_combined_matching_conditions</code> を呼ぶ。固定入射モデルでは 1 電位あたり 0.3〜1.2 s 程度かかるため（<a href="#fixed-combined">第 7 節</a>）、分割の効果が大きい。</li>
+</ul>
+<h3 id="利用側が担う責務チェックリスト">利用側が担う責務チェックリスト<a class="headerlink" href="#利用側が担う責務チェックリスト" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>責務</th>
+<th>実装・確認すべき事項</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>幾何と単位換算</strong></td>
+<td>面の位置・法線・面積を定義し、シミュレータ規格化単位と SI / eV を相互換算する</td>
+</tr>
+<tr>
+<td><strong>入射と反射</strong></td>
+<td>粒子種を上流電子・イオン・放出電子に対応づけ、接線方向を含めた注入・反射・除去を実装し、入射数流束を <code>electron_inward_flux_m2_s</code>・<code>ion_inward_flux_m2_s</code> と照合する。固定入射モデルの谷が正の <code>A</code>、<code>B_out</code>、<code>B_nw</code> では置換されて戻る電子も注入する（<a href="#fixed-reflection">流出電子の 3 区分</a>）</td>
+</tr>
+<tr>
+<td><strong>電位・電場</strong></td>
+<td><span class="arithmatex">\(\phi_H\)</span> の Dirichlet か <span class="arithmatex">\(E(H^+)\)</span> の Neumann かを選び、符号と基準を <code>plane_potential_v</code>・<code>plane_field_v_m</code> と揃える</td>
+</tr>
+<tr>
+<td><strong>流出の集計</strong></td>
+<td>由来を問わず外向き通過電子を<strong>反射処理の前</strong>に数え（Type A で上から戻る遅い電子も放出源に含まれる）、<code>emitted_*_flux_m2_s</code> と照合する</td>
+</tr>
+<tr>
+<td><strong>更新の制御</strong></td>
+<td>時間積分・更新間隔・失敗時の扱い・<code>relative_change()</code> による収束判断を管理する</td>
+</tr>
+<tr>
+<td><strong>checkpoint</strong></td>
+<td>ファイル unit の開閉を管理し、保存前と再開直後の条件が一致することを確認する（<a href="https://github.com/Nkzono99/sheath-model/blob/main/example/matching_plane.f90">example/matching_plane.f90</a>）</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p>参考：BEACH での結合実装は、BEACH リポジトリの <code>src/runtime/sheath/bem_surface_current_model.f90</code>（条件の写像）と <code>src/runtime/sheath/bem_zhao_outflow_refresh.f90</code>（窓集計・更新・checkpoint）にあります。</p>
+</blockquote>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  ページトップへ戻る
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="フッター" >
+        
+          
+          <a href="../conventions/" class="md-footer__link md-footer__link--prev" aria-label="前: 共通の規約">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                前
+              </span>
+              <div class="md-ellipsis">
+                共通の規約
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../numerics/" class="md-footer__link md-footer__link--next" aria-label="次: 数値解法と検証">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                次
+              </span>
+              <div class="md-ellipsis">
+                数値解法と検証
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.sections", "navigation.indexes", "navigation.top", "navigation.footer", "toc.follow", "content.code.copy"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "\u30b3\u30d4\u30fc\u3057\u307e\u3057\u305f", "clipboard.copy": "\u30af\u30ea\u30c3\u30d7\u30dc\u30fc\u30c9\u3078\u30b3\u30d4\u30fc", "search.result.more.one": "\u3053\u306e\u30da\u30fc\u30b8\u5185\u306b\u3082\u30461\u4ef6\u898b\u3064\u304b\u308a\u307e\u3057\u305f", "search.result.more.other": "\u3053\u306e\u30da\u30fc\u30b8\u5185\u306b\u3042\u3068#\u4ef6\u898b\u3064\u304b\u308a\u307e\u3057\u305f", "search.result.none": "\u4f55\u3082\u898b\u3064\u304b\u308a\u307e\u305b\u3093\u3067\u3057\u305f", "search.result.one": "1\u4ef6\u898b\u3064\u304b\u308a\u307e\u3057\u305f", "search.result.other": "#\u4ef6\u898b\u3064\u304b\u308a\u307e\u3057\u305f", "search.result.placeholder": "\u691c\u7d22\u30ad\u30fc\u30ef\u30fc\u30c9\u3092\u5165\u529b\u3057\u3066\u304f\u3060\u3055\u3044", "search.result.term.missing": "\u691c\u7d22\u306b\u542b\u307e\u308c\u306a\u3044", "select.version": "\u30d0\u30fc\u30b8\u30e7\u30f3\u5207\u308a\u66ff\u3048"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../javascripts/mathjax.js"></script>
+      
+        <script src="https://unpkg.com/mathjax@3/es5/tex-mml-chtml.js"></script>
+      
+        <script src="../javascripts/sheath-widgets.js"></script>
+      
+    
+  </body>
+</html>
