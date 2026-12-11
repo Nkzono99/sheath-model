@@ -22,6 +22,7 @@ theme:
   language: ja
   features:
     - navigation.sections
+    - navigation.indexes
     - navigation.top
     - navigation.footer
     - toc.follow
@@ -69,7 +70,27 @@ markdown_extensions:
 nav:
   - ホーム: index.md
   - 導入と最初の計算: getting-started.md
-  - 物理モデル: model.md
+  - 物理モデル:
+      - model/index.md
+      - Zhao モデル:
+          - model/zhao/index.md
+          - 背景電子: model/zhao/background-electrons.md
+          - イオン流体: model/zhao/ions.md
+          - 放出電子: model/zhao/emission.md
+          - 電位の形（Type A / B / C）: model/zhao/potential-types.md
+          - 閉じ方と未知数: model/zhao/closures.md
+          - 物理解の判定条件: model/zhao/admissibility.md
+          - ドリフトのある A/C と上流の帯: model/zhao/upstream-band.md
+      - 固定入射モデル:
+          - model/fixed/index.md
+          - 局所的な分岐判定: model/fixed/branch-criterion.md
+          - bin スペクトルの連続再構成: model/fixed/binned-emission.md
+          - 有限箱: model/fixed/finite-column.md
+          - 外側領域付きモデル: model/fixed/presheath.md
+          - 置換則: model/fixed/replacement.md
+          - 外側領域付きモデルの枝: model/fixed/branches.md
+          - 壁電位を指定した解: model/fixed/at-wall.md
+      - 適用範囲と限界: model/limits.md
   - 仮定と解釈: interpretation.md
   - 共通の規約: conventions.md
   - 粒子シミュレータとの結合: coupling.md

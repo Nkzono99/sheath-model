@@ -167,7 +167,7 @@ print(f"J_net   = {fluxes['J_net_Apm2']:.3e} A/m^2")
 >
 > 用途に応じて次のどちらかを選択してください。
 > - **無ドリフトの背景電子として解く**（標準的な比較や代表プロファイル）：`electron_drift_mode = 'zero'`（`plasma_input` / `FixedEntryParams` では既定でドリフト 0）を指定します。
-> - **正ドリフトを保ったまま A / C を解く**：上流の負 $`E^2`$ 帯の許容条件（`upstream_band_tolerance` または `upstream_field_floor_v_m`）を設定します。物理的な意味は [ドリフトのある A/C と上流の帯](model.md#ドリフトのある-ac-と上流の帯) を参照してください。
+> - **正ドリフトを保ったまま A / C を解く**：上流の負 $`E^2`$ 帯の許容条件（`upstream_band_tolerance` または `upstream_field_floor_v_m`）を設定します。物理的な意味は [ドリフトのある A/C と上流の帯](model/zhao/upstream-band.md#ドリフトのある-ac-と上流の帯) を参照してください。
 
 ---
 
@@ -185,5 +185,5 @@ python -m unittest discover -s tests -v
 ## 次に読むドキュメント
 
 - 単位・座標・符号・エラー処理を確認する → [共通の規約](conventions.md)
-- 物理仮定と方程式を理解する → [物理モデル](model.md)
+- 物理仮定と方程式を理解する → [物理モデル](model/index.md)
 - 実行可能なサンプルコードを探す → [実行例の一覧](examples.md#実行例の一覧)

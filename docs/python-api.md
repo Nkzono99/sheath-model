@@ -89,7 +89,7 @@ print(f"VDF grid points={len(vdf['swe']['vz_mps'])}")
 
 #### `ZhaoParams`
 
-太陽高度と全風速から法線条件と光電子源を構成します（[変換規則](model.md#太陽風と照射角からの入力)）。属性と既定値は Fortran の `zhao_equilibrium_input` と同一です。
+太陽高度と全風速から法線条件と光電子源を構成します（[変換規則](model/zhao/closures.md#太陽風と照射角からの入力)）。属性と既定値は Fortran の `zhao_equilibrium_input` と同一です。
 
 | 属性 | 既定値 | 意味 |
 | --- | --- | --- |
@@ -102,7 +102,7 @@ print(f"VDF grid points={len(vdf['swe']['vz_mps'])}")
 | `ion_mass_kg`, `electron_mass_kg` | 陽子・電子質量 | 粒子質量 |
 | `electron_drift_mode` | `"normal"` | `"normal"`, `"full"`, `"zero"`（無ドリフトの A / C には `"zero"` を指定） |
 | `ion_drift_mode` | `"normal"` | `"normal"`, `"full"` |
-| `electron_distribution` | `"orbit"` | 背景電子の分布。`"orbit"`（上流の分布をエネルギー保存で運ぶ）または `"separable"`（Zhao et al. 2021 の式 (5)。[分離形](model.md#分離形)）。`"separable"` は解マップを付けたソルバーでは `ValueError` |
+| `electron_distribution` | `"orbit"` | 背景電子の分布。`"orbit"`（上流の分布をエネルギー保存で運ぶ）または `"separable"`（Zhao et al. 2021 の式 (5)。[分離形](model/zhao/background-electrons.md#分離形)）。`"separable"` は解マップを付けたソルバーでは `ValueError` |
 
 両入力型とも、読み取り専用の導出プロパティとして `length_scale_m`、`density_scale_m3`、`v_swe_th_mps`、`v_emission_th_mps`、`cs_mps`、`mach`、`u`、`tau` を持ちます（`ZhaoParams` はさらに `alpha_rad`, `normal_wind_speed_mps`, `electron_drift_mps`, `ion_entry_speed_mps`, `emission_density_m3`, `emission_temperature_ev` を提供します）。
 
@@ -224,7 +224,7 @@ Fortran が保存した bin スペクトルの記録も読み込めますが、P
 
 ## Part 2：遠方の電子分布を固定するモデル
 
-遠方 0 V のリザーバーで全速度域の電子分布と密度を固定するモデル群です（物理モデルと模式図は [物理モデル：固定入射モデル](model.md#fixed-reservoir) を参照してください）。
+遠方 0 V のリザーバーで全速度域の電子分布と密度を固定するモデル群です（物理モデルと模式図は [物理モデル：固定入射モデル](model/fixed/index.md#fixed-reservoir) を参照してください）。
 
 - 入射速度は壁向き（$`-z`$ 向き）を正、温度は eV、放出は外向き数流束 [m⁻² s⁻¹] で指定します。
 - 有限箱では 0 V の上端からの入射分を用い、外側領域付きモデルでは遠方で全電子密度 $`=`$ イオン密度（準中性）である必要があります。
@@ -266,7 +266,7 @@ print("presheath:", outer.branch, f"phi_band={outer.band_potential_v:.3f} V, phi
 | `KappaElectrons(density_m3, core_temperature_ev, kappa)` | 全速度域の密度（正）、コア温度（正、eV）、$`\kappa > 1`$（中心静止） |
 | `FixedReservoir(electrons, ion_density_m3, ion_speed_mps, ion_temperature_ev=0.0, ion_pressure_factor=1.0, ion_mass_kg=..., electron_mass_kg=...)` | 電子成分の列（空不可）、正のイオン密度・速度・質量。温イオンの入口は超音速が必要 |
 | `MaxwellianEmission(flux_m2_s, temperature_ev)` | 半 Maxwell 放出の総外向き数流束（非負、プロファイルソルバーは正）と温度（正、eV） |
-| `BinnedEmission(energy_edges_ev, bin_flux_m2_s)` | 厳密に増加する非負のエネルギー境界 [eV] と各 bin の積分数流束（非負）。各 bin の流束を保つ連続なスペクトルに再構成する（[再構成の定義](model.md#fixed-binned-emission)）。`flux_above`・`differential_flux` はこの再構成を返す |
+| `BinnedEmission(energy_edges_ev, bin_flux_m2_s)` | 厳密に増加する非負のエネルギー境界 [eV] と各 bin の積分数流束（非負）。各 bin の流束を保つ連続なスペクトルに再構成する（[再構成の定義](model/fixed/binned-emission.md#fixed-binned-emission)）。`flux_above`・`differential_flux` はこの再構成を返す |
 | `EmissionSpectrum`（`Protocol`） | 任意の放出スペクトル用プロトコル。`flux_above(barrier_ev)` [m⁻² s⁻¹] と `differential_flux(energy_ev)` [m⁻² s⁻¹ eV⁻¹]（スカラー／配列対応）を実装する |
 
 `FixedReservoir` の補助メソッド（規格化速度 $`u = v / \sqrt{2e/m_e}`$、単位 $`\sqrt{\mathrm{eV}}`$）：
@@ -283,7 +283,7 @@ print("presheath:", outer.branch, f"phi_band={outer.band_potential_v:.3f} V, phi
 | `classify_branch(reservoir, emission, *, ratio_tolerance=1e-7, scan_points=96) -> BranchCriterion` | 仮の中性谷底を探し、位相空間密度比 $`R`$ で判定する。`ratio_tolerance > 0`, `scan_points >= 8` |
 | `turning_field_difference(reservoir, emission, depth_v, barrier_ev, offset_v) -> float` | 谷から `offset_v` [V] 高い両側での $`E_{\mathrm{wall}}^2 - E_{\mathrm{up}}^2`$ [V²/m²]。`0 <= offset_v <= min(depth_v, barrier_ev)` |
 | `solve_finite_column(reservoir, emission, height_m, *, branch=None, points=2049, order=80) -> FiniteColumnSolution` | 高さ `height_m > 0`・上端 0 V（電場自由）の零電流解。`branch` は `"A"`, `"B"`, `"C"`, または `None`（単調解（0 V で全放出が脱出するなら `C`、そうでなければ `B`）を先に試し、高さに届かなければ `A`）。`points >= 129`, `order >= 24`。正の外向き流束を持つ `MaxwellianEmission` または `BinnedEmission` |
-| `solve_presheath(reservoir, emission, branch=None, *, seed=None, nodes=33, order=96, far_tau=16.0, replacement="time") -> PresheathSolution` | 外側領域付きの零電流解。`branch` は `"A"`, `"B_out"`, `"B_nw"`, `"C"`、または `None`（[決まった順](model.md#presheath-branches) に試し、最初に解けた枝を返す。順は計算時間のためで、安定性による選択ではない）。遠方は準中性で、放出は正の外向き流束を持つ `MaxwellianEmission` または `BinnedEmission`。`seed` は `"B_out"` か `None` のときだけ渡せる。`nodes` は外側の collocation 節点数（fold 端の `B_out` では折り返し領域の、谷が正の `A`・`B_nw`・正則な端の `B_out` では外側全体の）で 9 以上の奇数、`order >= 24` は軌道積分の求積次数、`far_tau` は外側を解く距離 $`\tau`$ の上限で 1〜50、`replacement` は外側領域の置換則で `"time"`（滞在時間に比例）、`"distance"`（距離に比例）、`"conserving"`（数を保存）のどれか（[置換則](model.md#置換則)）。`"conserving"` は遠方の分布が電流を持たない入力（電子の正味流束とイオンの流束の差が相対 $`10^{-6}`$ 以内）だけを受け付け、`A` と `C` の外側も `nodes` 点の節点で、fold 端の `B_out` は谷の先をさらに `nodes - 1` 点で解く（[数を保存する置換](model.md#数を保存する置換)） |
+| `solve_presheath(reservoir, emission, branch=None, *, seed=None, nodes=33, order=96, far_tau=16.0, replacement="time") -> PresheathSolution` | 外側領域付きの零電流解。`branch` は `"A"`, `"B_out"`, `"B_nw"`, `"C"`、または `None`（[決まった順](model/fixed/branches.md#presheath-branches) に試し、最初に解けた枝を返す。順は計算時間のためで、安定性による選択ではない）。遠方は準中性で、放出は正の外向き流束を持つ `MaxwellianEmission` または `BinnedEmission`。`seed` は `"B_out"` か `None` のときだけ渡せる。`nodes` は外側の collocation 節点数（fold 端の `B_out` では折り返し領域の、谷が正の `A`・`B_nw`・正則な端の `B_out` では外側全体の）で 9 以上の奇数、`order >= 24` は軌道積分の求積次数、`far_tau` は外側を解く距離 $`\tau`$ の上限で 1〜50、`replacement` は外側領域の置換則で `"time"`（滞在時間に比例）、`"distance"`（距離に比例）、`"conserving"`（数を保存）のどれか（[置換則](model/fixed/replacement.md#置換則)）。`"conserving"` は遠方の分布が電流を持たない入力（電子の正味流束とイオンの流束の差が相対 $`10^{-6}`$ 以内）だけを受け付け、`A` と `C` の外側も `nodes` 点の節点で、fold 端の `B_out` は谷の先をさらに `nodes - 1` 点で解く（[数を保存する置換](model/fixed/replacement.md#数を保存する置換)） |
 | `replacement_targets(reservoir, energy_ev) -> tuple` | 外側領域の置換先（外向き、内向き）の分布（単位は `reservoir.phase` と共通）。遠方の法線エネルギー `energy_ev` [eV] が負のところは遠方の速度 0 の値 |
 
 ### 戻り値クラスと例外
@@ -302,7 +302,7 @@ print("presheath:", outer.branch, f"phi_band={outer.band_potential_v:.3f} V, phi
   - 残差・継続：`current_residual_a_m2`, `outer_neutrality_residual_m3`, `outer_well_seed`（fold 端の `B_out` のみ。他は `None`）
 - **`OuterWellSeed(minimum_depth_v, band_above_minimum_v, minimum_tau, escaping_flux_m2_s, turning_path=())`**：
   - fold 端の `B_out` の継続用シード。近い条件の解の `outer.outer_well_seed` を次の `solve_presheath(..., seed=...)` へ渡すと、折り返し領域をその形から解き始めます。`turning_path` は谷を 0、準中性域の端を 1 とする昇順座標と $`\tau`$ の組です。
-- **例外**：両プロファイルソルバーは引数不正で `ValueError`、解が見つからないときに `ArithmeticError` を送出します。`solve_presheath` の `ArithmeticError` の文は枝ごとの理由を `"; "` でつなぎ、物理条件による棄却（[受理の条件](model.md#presheath-branches)）と収束しなかったものを区別して書きます。主な文は次のとおりです。
+- **例外**：両プロファイルソルバーは引数不正で `ValueError`、解が見つからないときに `ArithmeticError` を送出します。`solve_presheath` の `ArithmeticError` の文は枝ごとの理由を `"; "` でつなぎ、物理条件による棄却（[受理の条件](model/fixed/branches.md#presheath-branches)）と収束しなかったものを区別して書きます。主な文は次のとおりです。
 
 | 文（抜粋） | 意味 |
 | --- | --- |
@@ -347,4 +347,4 @@ python -m sheath_model --branch A --alpha 60 --electron-drift-mode zero --ion-dr
 | `--electron-distribution` | `orbit`, `separable` | `orbit` |
 
 > [!WARNING]
-> CLI のドリフトモードの既定値は **`full`** であり、`ZhaoParams` の既定値（`normal`）とも異なります。正ドリフトの Type A / C は棄却されるため（[物理モデル](model.md#ドリフトのある-ac-と上流の帯)）、通常は `--electron-drift-mode zero` を明示してください。
+> CLI のドリフトモードの既定値は **`full`** であり、`ZhaoParams` の既定値（`normal`）とも異なります。正ドリフトの Type A / C は棄却されるため（[物理モデル](model/zhao/upstream-band.md#ドリフトのある-ac-と上流の帯)）、通常は `--electron-drift-mode zero` を明示してください。

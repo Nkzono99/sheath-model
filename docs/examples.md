@@ -11,17 +11,17 @@
 
 | 図 | 内容・対応する解説 |
 | --- | --- |
-| [境界と粒子集団](figures/sheath_overview.png) | Type A の入射・反射・放出・脱出の軌道構成 → [物理モデル：Zhao モデル](model.md#zhao-モデル) |
-| [固定入射モデルの電位](figures/fixed_reservoir_schematic.png) | 有限箱、外側領域付きの A と `B_out` で電位の谷が現れる位置の比較 → [有限箱と外側領域](model.md#有限箱と外側領域) |
-| [外側領域付きモデルの枝ごとの電位](figures/presheath_branches.png) | `solve_presheath` の 7 つの零電流解（`A` の 3 形、`B_out` の 2 種の端、`B_nw`、`C`）と、同じ条件を距離に比例する置換で解いた解 → [枝](model.md#presheath-branches)、条件は [第 3 節](#presheath-maps) |
-| [数を保存する置換](figures/presheath_conserving.png) | 遠方で電流を持たない 4 つの入力（`A`、`C`、fold 端の `B_out`、`B_nw`）の外側の電位、外側の電流、時間に比例する率の割合と置換先の倍率を、距離に比例する置換と比べた図 → [数を保存する置換](model.md#数を保存する置換)、条件は [第 3 節](#presheath-conserving) |
-| [外側領域での電子の置き換え](figures/presheath_replacement.png)（[距離に比例する置換](figures/presheath_replacement_distance.png)） | 固定入射モデル `A` の外側領域で、距離 $`\tau`$ ごとの法線速度分布と置換先の分布。滞在時間に比例する置換と距離に比例する置換の 2 枚 → [外側領域付きモデル](model.md#presheath-replacement) |
+| [境界と粒子集団](figures/sheath_overview.png) | Type A の入射・反射・放出・脱出の軌道構成 → [物理モデル：Zhao モデル](model/zhao/index.md#zhao-モデル) |
+| [固定入射モデルの電位](figures/fixed_reservoir_schematic.png) | 有限箱、外側領域付きの A と `B_out` で電位の谷が現れる位置の比較 → [有限箱と外側領域](model/fixed/index.md#有限箱と外側領域) |
+| [外側領域付きモデルの枝ごとの電位](figures/presheath_branches.png) | `solve_presheath` の 7 つの零電流解（`A` の 3 形、`B_out` の 2 種の端、`B_nw`、`C`）と、同じ条件を距離に比例する置換で解いた解 → [枝](model/fixed/branches.md#presheath-branches)、条件は [第 3 節](#presheath-maps) |
+| [数を保存する置換](figures/presheath_conserving.png) | 遠方で電流を持たない 4 つの入力（`A`、`C`、fold 端の `B_out`、`B_nw`）の外側の電位、外側の電流、時間に比例する率の割合と置換先の倍率を、距離に比例する置換と比べた図 → [数を保存する置換](model/fixed/replacement.md#数を保存する置換)、条件は [第 3 節](#presheath-conserving) |
+| [外側領域での電子の置き換え](figures/presheath_replacement.png)（[距離に比例する置換](figures/presheath_replacement_distance.png)） | 固定入射モデル `A` の外側領域で、距離 $`\tau`$ ごとの法線速度分布と置換先の分布。滞在時間に比例する置換と距離に比例する置換の 2 枚 → [外側領域付きモデル](model/fixed/presheath.md#presheath-replacement) |
 | [計算領域と外部シースの結合](figures/matching_plane_coupling.png) | matching plane を境にした領域分担と観測窓ごとの弱連成ループ → [シミュレータとの結合](coupling.md#構成) |
 | [接合面の候補選択](figures/matching_selection_schematic.png) | 電場・電流残差による目標決定と、緩和・上限付きでの同 Type 候補選択 → [電場と電流を合わせる候補選択](coupling.md#combined-matching) |
 | [二つのモデルの未知数](figures/interpretation_model_families.png) | Type A の電位で、背景電子の規格化と準中性域の電位のどちらを解くかを比較 → [仮定と解釈 第 3 節](interpretation.md#式と未知数) |
 | [谷底の R と分岐](figures/interpretation_branch_ratio.png) | 仮の中性谷底で比べる分布値と、準中性域ができる側 → [仮定と解釈 第 6 節](interpretation.md#分岐の量) |
 | [有限箱の三つの電位プロファイル](figures/interpretation_finite_column.png) | 壁のシース、平らな準中性域、上端付近の非中性層と谷の位置 → [仮定と解釈 第 7 節](interpretation.md#上の閉じ方) |
-| [数を保存する置換の率と倍率](figures/interpretation_conserving_replacement.png) | 外側領域の一つの高さでの電子の出入りと、電位が負・正の準中性域の端での法線速度分布（置換先との差に 2 つの率がどう働くか） → [数を保存する置換](model.md#数を保存する置換) |
+| [数を保存する置換の率と倍率](figures/interpretation_conserving_replacement.png) | 外側領域の一つの高さでの電子の出入りと、電位が負・正の準中性域の端での法線速度分布（置換先との差に 2 つの率がどう働くか） → [数を保存する置換](model/fixed/replacement.md#数を保存する置換) |
 | [月の昼側につながった磁束管](figures/interpretation_lunar_connection.png) | 表面由来の電子がいる領域と、電位差を担う層の候補 → [仮定と解釈 第 9 節](interpretation.md#現実との対応) |
 
 粒子集団と領域結合の 2 枚は本文の仕様と照合した概念図です。固定入射モデルと候補選択の 2 枚は、Matplotlib を導入した環境で次を実行すると再生成できます（[examples/plot_schematics.py](../examples/plot_schematics.py)）。
@@ -63,7 +63,7 @@ python examples/plot_replacement.py
 | 座標・電位基準 | 上流 0 V、$`+z`$ は境界から上流向き、$`E_z = -d\phi/dz`$ |
 
 > [!NOTE]
-> 背景電子の規格化 $`N_e`$ は $`J_z = 0`$ と $`E_H`$ 指定の両方で未知数として解いています。また電子ドリフトを正にすると厳密な半無限境界で Type A / C が成立しなくなるため（[物理モデル](model.md#ドリフトのある-ac-と上流の帯)）、代表図では無ドリフトにしています。
+> 背景電子の規格化 $`N_e`$ は $`J_z = 0`$ と $`E_H`$ 指定の両方で未知数として解いています。また電子ドリフトを正にすると厳密な半無限境界で Type A / C が成立しなくなるため（[物理モデル](model/zhao/upstream-band.md#ドリフトのある-ac-と上流の帯)）、代表図では無ドリフトにしています。
 
 ---
 
@@ -175,7 +175,7 @@ python examples/plot_readme_figures.py
 
 - **月面の既定**：`ZhaoParams` の既定値（イオン密度 8.7 cm⁻³、$`T_e`$ = 12 eV、冷たいイオン 468 km/s × $`\sin\alpha`$、光電子 64 cm⁻³ × $`\sin\alpha`$・2.2 eV）。ドリフトありは電子ドリフト = イオンの法線速度。
 - **一様な流れ**：密度 20 cm⁻³、電子ドリフトとイオン速度 400 km/s、イオン温度 10 eV、2.2 eV の半 Maxwell 放出（[仮定と解釈](interpretation.md#確認条件) の境目確認用の条件）。
-- **実線と破線**：実線は既定の滞在時間に比例する置換、破線は同じ入力を距離に比例する置換で解いた解です（[置換則](model.md#置換則)）。同じ枝が見つからない場合は、`branch` を省略して決まった順に試した最初の枝を描いています。
+- **実線と破線**：実線は既定の滞在時間に比例する置換、破線は同じ入力を距離に比例する置換で解いた解です（[置換則](model/fixed/replacement.md#置換則)）。同じ枝が見つからない場合は、`branch` を省略して決まった順に試した最初の枝を描いています。
 
 次を実行すると 7 例を 2 つの置換則で解き直し（7 並列で約 4 分。距離に比例する置換で谷が正の `A` を試して棄却する分が長い）、図と電位データ（[presheath_branches.json](figures/data/presheath_branches.json)。`distance` の下に距離に比例する置換の解）を書き出します。`--reuse` を付けると保存済みの JSON から図だけを描き直します。図の文字には日本語フォントが必要です。
 
@@ -217,7 +217,7 @@ python examples/plot_conserving_replacement.py --workers 2
 - **ドリフトなし（左列）**：太陽高度が高い側の `A` は谷が正です。$`T_e \lesssim 5`$ eV では `B_nw` になり、放出が弱い側にはどの枝も見つからない広い範囲があります（[仮定と解釈 10.1 節](interpretation.md#未解決)）。
 - 有限個の格子点を独立に解いた結果で、灰色の点で解が存在しないことは示していません。
 
-同じ格子を距離に比例する置換で解くと、次のようになります（[置換則](model.md#置換則)）。
+同じ格子を距離に比例する置換で解くと、次のようになります（[置換則](model/fixed/replacement.md#置換則)）。
 
 [![外側領域付きモデル（距離に比例する置換）の型マップ。並びは滞在時間に比例する置換の型マップと同じ。](figures/presheath_type_maps_distance.png)](figures/presheath_type_maps_distance.png)
 
@@ -258,9 +258,9 @@ fpm run --example presheath_point --profile release -- 8.7e6 12 405300 405300 0 
 | --- | --- |
 | 上流の密度 | 20 cm⁻³（イオン・電子とも） |
 | イオン | 陽子、法線入射 400 km/s、等温の圧力 $`T_i = 10`$ eV（圧力係数 1） |
-| 背景電子 | 単一の Maxwell 分布、$`T_e = 1`$〜100 eV の 34 点。壁向きのドリフトは固定入射モデルで 400 km/s、Zhao モデルで 0（正のドリフトでは A・C が成り立たないため。[物理モデル](model.md#ドリフトのある-ac-と上流の帯)） |
+| 背景電子 | 単一の Maxwell 分布、$`T_e = 1`$〜100 eV の 34 点。壁向きのドリフトは固定入射モデルで 400 km/s、Zhao モデルで 0（正のドリフトでは A・C が成り立たないため。[物理モデル](model/zhao/upstream-band.md#ドリフトのある-ac-と上流の帯)） |
 | 放出電子 | 半 Maxwell 源、2.2 eV、$`J = 0.1`$〜100 µA/m² |
-| 高さの換算（固定入射モデル） | 既定の滞在時間に比例する置換で解き、外側領域の距離 $`\tau`$ に置換長 $`\ell = v_{\mathrm{ref}} t_{\mathrm{conv}}`$ を掛ける。入れ替わる時間 $`t_{\mathrm{conv}}`$ は月半径 ÷ 400 km/s ≈ 4.3 s、$`v_{\mathrm{ref}} = \sqrt{2eT_e/m_e}`$ なので、$`\ell`$ は $`T_e`$ とともに伸びる（12 eV で約 8900 km）。外側の部分は図を並べるための目安で、高度の分布ではない（[置換則](model.md#置換則)） |
+| 高さの換算（固定入射モデル） | 既定の滞在時間に比例する置換で解き、外側領域の距離 $`\tau`$ に置換長 $`\ell = v_{\mathrm{ref}} t_{\mathrm{conv}}`$ を掛ける。入れ替わる時間 $`t_{\mathrm{conv}}`$ は月半径 ÷ 400 km/s ≈ 4.3 s、$`v_{\mathrm{ref}} = \sqrt{2eT_e/m_e}`$ なので、$`\ell`$ は $`T_e`$ とともに伸びる（12 eV で約 8900 km）。外側の部分は図を並べるための目安で、高度の分布ではない（[置換則](model/fixed/replacement.md#置換則)） |
 
 半 Maxwell 源では、どの密度も放出電流 $`J`$ と壁電位 $`W`$ の組み合わせ $`J e^{-W/T_{\mathrm{em}}}`$ だけで決まります。そのため A・B の解は $`J = 100`$ µA/m² で一度解けば、小さい電流の解は同じ電位曲線を、壁を $`T_{\mathrm{em}} \ln(100\,\mu\mathrm{A\,m^{-2}}/J)`$ だけ下げた位置で切ったものになります。壁が谷底（B では準中性域の端）まで下がると、その型は終わります。C の解は電流ごとに解いており、対話図は最も近い計算点の解を表示します。
 
@@ -268,10 +268,10 @@ fpm run --example presheath_point --profile release -- 8.7e6 12 405300 405300 0 
 
 <div class="sm-widget" data-widget="type-explorer" data-model="fixed"></div>
 
-- A と B の境は放出電流によらず、電子温度だけで決まります。計算点では 4.75 eV 以上が A、3.5〜4.5 eV が fold 端の `B_out`、1.5〜3.25 eV が正則な端の `B_out`（外側に 0 V の数〜数十 mV 下の浅い谷）で、A と `B_out` の境は谷底の位相空間密度比 $`R = 1`$ となる 4.64 eV です。$`R`$ が放出電流によらないこと（[物理モデル 3.1 節](model.md#fixed-reservoir)）と同じ理由です。
+- A と B の境は放出電流によらず、電子温度だけで決まります。計算点では 4.75 eV 以上が A、3.5〜4.5 eV が fold 端の `B_out`、1.5〜3.25 eV が正則な端の `B_out`（外側に 0 V の数〜数十 mV 下の浅い谷）で、A と `B_out` の境は谷底の位相空間密度比 $`R = 1`$ となる 4.64 eV です。$`R`$ が放出電流によらないこと（[物理モデル 3.1 節](model/fixed/index.md#fixed-reservoir)）と同じ理由です。
 - A・B の中では、放出電流は月面の電位を動かすだけで、準中性域と谷は変わりません（灰色の線）。4.5 µA/m² では 14 eV 以上で月面が負になります。
 - 電流を下げて壁が谷底（B では準中性域の端）まで下がると C に替わります。その電流は 1.5 eV の 0.43 µA/m² から 100 eV の 2.7 µA/m² へ上がります。
-- 2.5〜3.25 eV では、C の解が見つかる電流と `B_out` の縁の間に、どちらの解も見つからない帯が残ります。この間の電流では、C の外側の電位が途中で下がって棄却されるか（ドリフトのある遠方分布では、負のまま下がる解と 0 V を越えた後に 0 V より下がる解を扱わないため。[受理の条件](model.md#presheath-branches)）、負の電位の準中性域の端がなくなります。1.5〜2 eV では C が見つからず、1 eV ではどの型も見つかりませんでした。
+- 2.5〜3.25 eV では、C の解が見つかる電流と `B_out` の縁の間に、どちらの解も見つからない帯が残ります。この間の電流では、C の外側の電位が途中で下がって棄却されるか（ドリフトのある遠方分布では、負のまま下がる解と 0 V を越えた後に 0 V より下がる解を扱わないため。[受理の条件](model/fixed/branches.md#presheath-branches)）、負の電位の準中性域の端がなくなります。1.5〜2 eV では C が見つからず、1 eV ではどの型も見つかりませんでした。
 
 ### Zhao モデル
 
