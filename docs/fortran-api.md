@@ -123,6 +123,7 @@ Zhao モデルの bin 源では各 bin 内で $`g(K) =`$ `bin_flux` $`/ (K_{\mat
 | `ion_mass_kg`, `electron_mass_kg` | 陽子・電子質量 | 正 |
 | `electron_drift_mode` | `'normal'` | `'normal'`、`'full'`、`'zero'`（**小文字**） |
 | `ion_drift_mode` | `'normal'` | `'normal'`、`'full'`（**小文字**） |
+| `electron_distribution` | `'orbit'` | 背景電子の分布（9 文字、**小文字**）。`'orbit'`（上流の分布をエネルギー保存で運ぶ）または `'separable'`（Zhao et al. 2021 の式 (5)。[分離形](model.md#分離形)）。`'separable'` は解マップと接合条件では `SHEATH_INVALID_ARGUMENT` |
 
 ---
 
