@@ -95,13 +95,13 @@ def branch_ratio(output):
     valley.annotate(r"谷底で $v_z=0$", bottom, xytext=(0, -10), textcoords="offset points",
                     ha="center", va="top", size=11, color=INK)
     for x, start, end, color, label in (
-        (0.24, 0.12, 0.37, ORANGE, r"放出電子 $g_{\mathrm{em}}(0)$"),
-        (0.76, 0.85, 0.63, BLUE, r"背景電子 $g_{\mathrm{bg}}(0)$"),
+        (0.24, 0.12, 0.37, ORANGE, r"放出電子 $f_{\mathrm{em}}(0)$"),
+        (0.76, 0.85, 0.63, BLUE, r"背景電子 $f_{\mathrm{bg}}(0)$"),
     ):
         valley.text(x, 0.61, label, ha="center", size=12, color=color)
         valley.annotate("", (end, 0.53), (start, 0.53),
                         arrowprops={"arrowstyle": "->", "color": color, "lw": 1.6})
-    valley.text(0.5, 0.87, r"$R = g_{\mathrm{em}}(0) / g_{\mathrm{bg}}(0)$", ha="center", size=16, color=INK)
+    valley.text(0.5, 0.87, r"$R = f_{\mathrm{em}}(0) / f_{\mathrm{bg}}(0)$", ha="center", size=16, color=INK)
     valley.text(0.025, 0, "壁側", size=11, color=MUTED)
     valley.text(0.975, 0, "遠方側", ha="right", size=11, color=MUTED)
 

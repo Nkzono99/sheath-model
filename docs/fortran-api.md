@@ -3,7 +3,7 @@
 Fortran ライブラリの公開窓口は **`use sheath_model` のみ** です。`src/internal/` 内のモジュールや、このページおよび [粒子シミュレータとの結合](coupling.md) に記載のない型束縛手続きは内部実装であり、予告なく変更されます。
 
 - 単位・座標・符号・`status` 定数 → [共通の規約](conventions.md)
-- 方程式・Type A/B/C・物理解判定 → [物理モデル](model.md)
+- 方程式・Type A/B/C・物理解判定 → [物理モデル](model/index.md)
 - 粒子シミュレータとの結合 API → [粒子シミュレータとの結合](coupling.md)
 
 ## 目次
@@ -50,9 +50,9 @@ Fortran ライブラリの公開窓口は **`use sheath_model` のみ** です�
 | `ion_density_m3` | `8.7e6` | 正。上流イオン密度 $`n_{i\infty}`$ |
 | `ion_entry_speed_mps` | `405299.88897111727` | 正。上流での内向き法線速度 $`u_{i\infty}`$（既定値は 468 km/s × sin 60° に相当） |
 | `ion_temperature_ev` | `0.0` | 非負。`0` で冷たいイオン |
-| `ion_pressure_factor` | `1.0` | 正。温かいイオン圧力項の係数（[イオン](model.md#イオン)） |
+| `ion_pressure_factor` | `1.0` | 正。温かいイオン圧力項の係数（[イオン](model/zhao/ions.md#イオン)） |
 | `electron_temperature_ev` | `12.0` | 正。背景電子温度 $`T_e`$ |
-| `electron_drift_mps` | `0.0` | 背景電子の内向き法線ドリフト $`v_d`$。正にすると A / C は既定で棄却される（[詳細](model.md#ドリフトのある-ac-と上流の帯)） |
+| `electron_drift_mps` | `0.0` | 背景電子の内向き法線ドリフト $`v_d`$。正にすると A / C は既定で棄却される（[詳細](model/zhao/upstream-band.md#ドリフトのある-ac-と上流の帯)） |
 | `ion_mass_kg`, `electron_mass_kg` | 陽子・電子質量 | 正 |
 | `emission` | 密度 0・温度 2.2 eV の Maxwell 源 | 境界からの放出源（[`emission_source`](#放出源)） |
 
@@ -83,7 +83,7 @@ plasma%emission = binned_emission( &
 | `energy_edges_ev(N+1)` | 有限・非負・厳密に昇順、$`N \ge 1`$（先頭は 0 より大きくても可） |
 | `bin_flux_m2_s(N)` | 有限・非負（すべて `0` も可） |
 
-Zhao モデルの bin 源では各 bin 内で $`g(K) =`$ `bin_flux` $`/ (K_{\mathrm{high}} - K_{\mathrm{low}})`$ が一定、範囲外は 0 です（[放出電子](model.md#放出電子)）。固定入射モデルは同じ源を連続なスペクトルに再構成して使います（[bin スペクトルの再構成](model.md#fixed-binned-emission)）。配列はコピーされて所有されます。不正な源は求解・評価時に `SHEATH_INVALID_ARGUMENT` になります。
+Zhao モデルの bin 源では各 bin 内で $`g(K) =`$ `bin_flux` $`/ (K_{\mathrm{high}} - K_{\mathrm{low}})`$ が一定、範囲外は 0 です（[放出電子](model/zhao/emission.md#放出電子)）。固定入射モデルは同じ源を連続なスペクトルに再構成して使います（[bin スペクトルの再構成](model/fixed/binned-emission.md#fixed-binned-emission)）。配列はコピーされて所有されます。不正な源は求解・評価時に `SHEATH_INVALID_ARGUMENT` になります。
 
 **型束縛手続きと流束評価**：
 
@@ -109,7 +109,7 @@ Zhao モデルの bin 源では各 bin 内で $`g(K) =`$ `bin_flux` $`/ (K_{\mat
 
 #### `zhao_equilibrium_input`
 
-太陽高度と全太陽風速から法線条件と半 Maxwell 光電子源を自動構成する型です（変換規則は [物理モデル](model.md#太陽風と照射角からの入力)）。
+太陽高度と全太陽風速から法線条件と半 Maxwell 光電子源を自動構成する型です（変換規則は [物理モデル](model/zhao/closures.md#太陽風と照射角からの入力)）。
 
 | 成分 | 既定値 | 制約・意味 |
 | --- | --- | --- |
@@ -123,7 +123,7 @@ Zhao モデルの bin 源では各 bin 内で $`g(K) =`$ `bin_flux` $`/ (K_{\mat
 | `ion_mass_kg`, `electron_mass_kg` | 陽子・電子質量 | 正 |
 | `electron_drift_mode` | `'normal'` | `'normal'`、`'full'`、`'zero'`（**小文字**） |
 | `ion_drift_mode` | `'normal'` | `'normal'`、`'full'`（**小文字**） |
-| `electron_distribution` | `'orbit'` | 背景電子の分布（9 文字、**小文字**）。`'orbit'`（上流の分布をエネルギー保存で運ぶ）または `'separable'`（Zhao et al. 2021 の式 (5)。[分離形](model.md#分離形)）。`'separable'` は解マップと接合条件では `SHEATH_INVALID_ARGUMENT` |
+| `electron_distribution` | `'orbit'` | 背景電子の分布（9 文字、**小文字**）。`'orbit'`（上流の分布をエネルギー保存で運ぶ）または `'separable'`（Zhao et al. 2021 の式 (5)。[分離形](model/zhao/background-electrons.md#分離形)）。`'separable'` は解マップと接合条件では `SHEATH_INVALID_ARGUMENT` |
 
 ---
 
@@ -171,7 +171,7 @@ Zhao モデルの bin 源では各 bin 内で $`g(K) =`$ `bin_flux` $`/ (K_{\mat
 | `upstream_band_tolerance` | `0.0` | 0 以上 1 未満。正ドリフト A / C の上流帯許容幅（割合） |
 | `upstream_field_floor_v_m` | `0.0` | 非負。正ドリフト A / C の上流帯における場の不足上限 [V/m] |
 
-上流帯の 2 設定は $`J_z = 0`$・$`E_H`$ 指定の探索および `build_profile` に適用されます（[物理モデル](model.md#ドリフトのある-ac-と上流の帯)、探索法の詳細は [数値解法](numerics.md#根の探索)）。
+上流帯の 2 設定は $`J_z = 0`$・$`E_H`$ 指定の探索および `build_profile` に適用されます（[物理モデル](model/zhao/upstream-band.md#ドリフトのある-ac-と上流の帯)、探索法の詳細は [数値解法](numerics.md#根の探索)）。
 
 ### continuation 設定（`sheath_continuation_options`）
 
@@ -474,7 +474,7 @@ call solver%solve_equilibrium(query, root, status, message, diagnostics)
 
 ## 8. 固定入射モデル（`fixed_reservoir_solver`）
 
-遠方 0 V のリザーバーの電子分布と密度を固定し、有限箱または外側領域付きモデルで閉じる解法です（仮定と各枝の意味は [物理モデル：固定入射モデル](model.md#fixed-reservoir)）。Python の `classify_branch`・`solve_finite_column`・`solve_presheath` と同じ物理・同じ既定値を持ち、Fortran ではさらに壁電位を指定した解（壁電流が出力）を解けます。シミュレータとの結合は [固定入射モデルを外部解にする](coupling.md#fixed-reservoir-coupling) を参照してください。
+遠方 0 V のリザーバーの電子分布と密度を固定し、有限箱または外側領域付きモデルで閉じる解法です（仮定と各枝の意味は [物理モデル：固定入射モデル](model/fixed/index.md#fixed-reservoir)）。Python の `classify_branch`・`solve_finite_column`・`solve_presheath` と同じ物理・同じ既定値を持ち、Fortran ではさらに壁電位を指定した解（壁電流が出力）を解けます。シミュレータとの結合は [固定入射モデルを外部解にする](coupling.md#fixed-reservoir-coupling) を参照してください。
 
 ```fortran
 program fixed_reservoir_example
@@ -536,18 +536,18 @@ end program fixed_reservoir_example
 | `height_m` | `0.0` | 有限箱の高さ $`H`$ [m]。有限箱の求解では正が必要 |
 | `column_points`, `column_order` | `2049`, `80` | 有限箱の電位点数（129 以上）と求積次数（24 以上） |
 | `presheath_nodes`, `presheath_order`, `far_tau` | `33`, `96`, `16.0` | 外側領域の collocation 節点数（9 以上の奇数。fold 端の `B_out` では折り返し領域の、谷が正の `A`・`B_nw`・正則な端の `B_out` では外側全体の節点。数を保存する置換では `A` と `C` の外側もこの点数で、fold 端の `B_out` は谷の先をさらに `presheath_nodes - 1` 点で解く）、軌道積分の求積次数（24 以上）、外側を解く距離 $`\tau`$ の上限（1〜50） |
-| `presheath_replacement` | `'time'` | 外側領域の置換則（[置換則](model.md#置換則)）：`'time'`（滞在時間に比例）、`'distance'`（距離に比例）、`'conserving'`（数を保存）のどれか（10 文字）。Python の `replacement` と同じ。`'conserving'` は遠方の分布が電流を持たない入力（電子の正味流束とイオンの流束の差が相対 $`10^{-6}`$ 以内）だけを受け付け、違えば `SHEATH_INVALID_ARGUMENT`（[数を保存する置換](model.md#数を保存する置換)） |
+| `presheath_replacement` | `'time'` | 外側領域の置換則（[置換則](model/fixed/replacement.md#置換則)）：`'time'`（滞在時間に比例）、`'distance'`（距離に比例）、`'conserving'`（数を保存）のどれか（10 文字）。Python の `replacement` と同じ。`'conserving'` は遠方の分布が電流を持たない入力（電子の正味流束とイオンの流束の差が相対 $`10^{-6}`$ 以内）だけを受け付け、違えば `SHEATH_INVALID_ARGUMENT`（[数を保存する置換](model/fixed/replacement.md#数を保存する置換)） |
 | `ratio_tolerance`, `scan_points` | `1e-7`, `96` | 分岐判定の比の許容値（正）と谷の深さの走査点数（8 以上） |
 
 | メソッド | 動作 |
 | --- | --- |
-| `solver%classify_branch(input, criterion, status, message)` | 仮の中性谷底での分岐判定（[判定の定義](model.md#fixed-reservoir)）→ `fixed_branch_criterion` |
+| `solver%classify_branch(input, criterion, status, message)` | 仮の中性谷底での分岐判定（[判定の定義](model/fixed/branch-criterion.md#fixed-criterion)）→ `fixed_branch_criterion` |
 | `solver%solve_finite_column(input, column, status, message [, branch])` | 有限箱の零電流解 → `finite_column_result`。`branch` は `'auto'`（既定：0 V で全放出が脱出するなら `C`、そうでなければ `B` の単調解を先に試し、高さに届かなければ谷のある `A`）、`'A'`、`'B'`、`'C'` |
-| `solver%solve_presheath(input, branch, solution, status, message [, seed])` | 外側領域付きの零電流解 → `presheath_result`。`branch` は `'A'`、`'B_out'`、`'B_nw'`、`'C'`、または `'auto'`（[決まった順](model.md#presheath-branches) に試し、最初に解けた枝を返す。順は計算時間のためで、安定性による選択ではない）。`seed` は近い条件の fold 端の `B_out` 解の `solution%seed` で、`'B_out'` と `'auto'`（`B_out` を試すとき）に使う。`'auto'` で全枝が失敗したときの `message` は枝ごとの理由を縦棒で区切ってつなぎ、`status` はいずれかの枝が数値的に失敗していれば `SHEATH_NUMERICAL_FAILURE`、そうでなければ `SHEATH_NO_PHYSICAL_SOLUTION` |
+| `solver%solve_presheath(input, branch, solution, status, message [, seed])` | 外側領域付きの零電流解 → `presheath_result`。`branch` は `'A'`、`'B_out'`、`'B_nw'`、`'C'`、または `'auto'`（[決まった順](model/fixed/branches.md#presheath-branches) に試し、最初に解けた枝を返す。順は計算時間のためで、安定性による選択ではない）。`seed` は近い条件の fold 端の `B_out` 解の `solution%seed` で、`'B_out'` と `'auto'`（`B_out` を試すとき）に使う。`'auto'` で全枝が失敗したときの `message` は枝ごとの理由を縦棒で区切ってつなぎ、`status` はいずれかの枝が数値的に失敗していれば `SHEATH_NUMERICAL_FAILURE`、そうでなければ `SHEATH_NO_PHYSICAL_SOLUTION` |
 | `solver%solve_finite_column_at_wall(input, wall_potential_v, columns, status, message)` | 壁電位を指定した有限箱の解をすべて返す（`allocatable` 配列）。壁電位の符号に応じた単調解（正なら B、負なら C）と、谷の深さの走査で見つかった A の全根（深さの昇順） |
 | `solver%solve_presheath_at_wall(input, wall_potential_v, solutions, status, message [, branch, seed])` | 壁電位を指定した外側領域付きの解（`allocatable` 配列）。`branch` 既定 `'auto'` は、負の壁電位で `C`・`A`、0 V 以上で `A`・`B_out`・`B_nw` を試す（`B_out` は `A` が見つからないときだけ）。`seed` は `B_out` の継続に使う。`presheath_replacement = 'conserving'` では解かず、`SHEATH_INVALID_ARGUMENT` を返す（壁電流を遠方へ運ぶ解になり、電流を持たない遠方の分布とつながらないため） |
 
-- **壁電位を指定した解**：零電流の条件を外し、壁電流を `current_residual_a_m2` に出力します（[壁電位を指定した解](model.md#fixed-reservoir-at-wall)）。見つからない枝は飛ばし、配列が空のときは、いずれかの枝が数値的に失敗していれば `SHEATH_NUMERICAL_FAILURE`、そうでなければ `SHEATH_NO_PHYSICAL_SOLUTION` です。配列は失敗時も長さ 0 で確保されます。
+- **壁電位を指定した解**：零電流の条件を外し、壁電流を `current_residual_a_m2` に出力します（[壁電位を指定した解](model/fixed/at-wall.md#fixed-reservoir-at-wall)）。見つからない枝は飛ばし、配列が空のときは、いずれかの枝が数値的に失敗していれば `SHEATH_NUMERICAL_FAILURE`、そうでなければ `SHEATH_NO_PHYSICAL_SOLUTION` です。配列は失敗時も長さ 0 で確保されます。
 - **走査の限界**：有限箱の A は谷の深さを有限個の点で走査します。無効な軌道の格子点に挟まれた格子より狭い有効な深さの窓や、走査で分解できないほど近い 2 根は見落とすことがあります。
 - **計算時間の目安**（release ビルド・1 コア、既定設定）：有限箱は壁電位 1 点あたり（`column_points = 1025`）0.3〜0.5 s です。外側領域の零電流解（`'auto'`）は、谷が 0 V 以下の `A`、`C`、fold 端の `B_out` で約 1 s、正則な端の `B_out` で約 1.5 s、`B_nw` と谷が正の `A` で約 3 s です。壁電位を指定した解は、枝を指定すれば 1 点あたり 1〜3 s です。`'auto'` では解けない枝の失敗を待つ分だけ長くなり、fold 端の `B_out` で約 3 s、`B_nw` で約 5 s、正則な端の `B_out` で約 12 s、谷が正の `A` で約 40 s かかります。`presheath_order = 48` にしても、谷が 0 V 以下の `A` と `C` が 3〜4 割速くなるだけです。距離に比例する置換（`presheath_replacement = 'distance'`）では、谷が正の `A` の連立が収束せずに棄却されるまで時間がかかり、ドリフトなし 60° の `'auto'`（`B_nw` を返す）は約 145 s です（滞在時間に比例する置換では約 3 s）。数を保存する置換（`'conserving'`）は倍率 1 の解から外側を解き直すので、枝を指定して、端が負の `A` で約 4 s、`C` と `B_nw` で約 6 s、fold 端の `B_out` で約 25 s かかります（`B_nw` を `'auto'` で解くと約 42 s）。
 

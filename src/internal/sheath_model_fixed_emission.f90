@@ -2,7 +2,9 @@
 !> Emitted electrons for the fixed-reservoir models, in units of the far ion density and the speed unit.
 !! A binned source is reconstructed from the outward flux G above each edge: log G is the monotone cubic Hermite
 !! interpolant of the edge values, and in the last nonzero bin G itself is cubic and falls to zero with zero slope.
-!! Every bin keeps its flux, dGamma/dK is continuous and an exponential spectrum is reproduced exactly.
+!! Every bin keeps its flux and dGamma/dK is continuous below the last nonzero bin; it jumps at the lower edge of
+!! that bin where the cubic needs a gentler slope to stay monotone. An exponential spectrum whose cumulative fluxes
+!! lie on the edges from K = 0 is reproduced exactly below that bin.
 !! The Zhao models use bins as they are. K is the normal energy at the emitting wall [eV]; with wall potential W
 !! the far energy is E = K - W.
 module sheath_model_fixed_emission

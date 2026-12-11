@@ -327,10 +327,10 @@ end program combined_matching_example
 
 ## 7. 固定入射モデルを外部解にする
 
-[固定入射モデル](model.md#fixed-reservoir) は、遠方の電子分布と密度を固定したまま外部シースを解きます。Zhao モデルのように $`N_e`$ を調整しないため、上流の電子分布を観測値などで決めたい場合に使います。閉じ方は `fixed_reservoir_solver%closure` で選びます。
+[固定入射モデル](model/fixed/index.md#fixed-reservoir) は、遠方の電子分布と密度を固定したまま外部シースを解きます。Zhao モデルのように $`N_e`$ を調整しないため、上流の電子分布を観測値などで決めたい場合に使います。閉じ方は `fixed_reservoir_solver%closure` で選びます。
 
 - `'finite_column'`：面から高さ `height_m` に 0 V の上端を置く有限箱（枝 `A` / `B` / `C`）
-- `'presheath'`：無衝突シースの外に電子置換のある準中性の外側領域（枝 `A` / `B_out` / `B_nw` / `C`）。置換則は `presheath_replacement` で選びます（[置換則](model.md#置換則)）。数を保存する置換（`'conserving'`）は零電流の面の解だけを持ち、面電位を指定する候補の列挙（`matching_states_at`）では `SHEATH_INVALID_ARGUMENT` を返します
+- `'presheath'`：無衝突シースの外に電子置換のある準中性の外側領域（枝 `A` / `B_out` / `B_nw` / `C`）。置換則は `presheath_replacement` で選びます（[置換則](model/fixed/replacement.md#置換則)）。数を保存する置換（`'conserving'`）は零電流の面の解だけを持ち、面電位を指定する候補の列挙（`matching_states_at`）では `SHEATH_INVALID_ARGUMENT` を返します
 
 基本ワークフロー（[第 2 節](#結合の流れ)）と放出源の作り方（[第 4 節](#流出スペクトルから放出源を作る)）は同じです。初期化から更新・checkpoint 往復までのサンプルが [example/fixed_matching_plane.f90](../example/fixed_matching_plane.f90) にあります（引数で閉じ方を選びます。既定は `presheath`）。
 
@@ -394,7 +394,7 @@ end if
 型束縛手続きと失敗時の扱いは [第 5 節](#外部解を更新する) と同じです（`initialize(reservoir, solver, ...)`、`read_state(unit, reservoir, solver, ...)`）。
 
 - **`branch`**：`'auto'`（既定）または閉じ方の枝の 1 つ。明示した枝だけを試します。
-- **初回の試行順（`auto`）**：`initial_order` に枝名を空白区切りで渡せます（例：`'B_out B_nw A C'`）。省略時は、有限箱では `solve_finite_column` の既定の探索（0 V で全放出が脱出するなら `C`、そうでなければ `B` の単調解を試し、箱の高さに届かなければ谷のある `A`）、外側領域では `solve_presheath` の `'auto'` と同じ順（[試す順](model.md#presheath-branches)）です。
+- **初回の試行順（`auto`）**：`initial_order` に枝名を空白区切りで渡せます（例：`'B_out B_nw A C'`）。省略時は、有限箱では `solve_finite_column` の既定の探索（0 V で全放出が脱出するなら `C`、そうでなければ `B` の単調解を試し、箱の高さに届かなければ谷のある `A`）、外側領域では `solve_presheath` の `'auto'` と同じ順（[試す順](model/fixed/branches.md#presheath-branches)）です。
 - **更新**：現在の枝を先頭に、それと連続につながる枝を次に試し、残りを続けます。負の面では `A`（谷が面の上）と `C`（面が最低点）は $`E(H^+) = 0`$ でつながる 1 つの零電流の族なので、負の面の `A` は `C` を、`C` は `A`（外側領域では次に `B_nw`）を 2 番目に試します。fold 端の `B_out` は前回の解の `seed` から解き始め、それで収束しなければ初期値なしで解き直します。
 - **零電流の反復と面の電場**：方式 A は面の電場を使いません。観測窓の放出源が数 % 変わるだけで面の解は `A` と `C` の間を移ります（例では 4 % で面電位が約 0.19 V 動く）。計算領域が緩和する前の窓で更新すると、面の電場が内側と食い違ったまま（例：`C` で $`E(H^+) \approx -0.14`$ V/m に対し $`E(H^-) \approx +0.09`$ V/m）でも、その状態の放出が同じ根を返して反復が留まることがあります。最初の更新は内側の電場が落ち着いてから行うか、電場も合わせる [方式 B](#fixed-combined) を使ってください。
 - **checkpoint**：`read_state` は保存した放出源で保存した枝だけを解き直します（fold 端の `B_out` は保存した `seed` から）。`closure` と、外側領域では `presheath_replacement` が、渡した `solver` と一致する必要があります。状態ファイルの版は 4 で、ほかの版のファイルは読みません。
@@ -437,7 +437,7 @@ call outer%initialize_from_wall(reservoir, solver, plane_height_m, status, messa
 
 ### 方式 B（壁電位を指定した候補）
 
-固定入射モデルでも、各面電位で零電流の条件を外して解いた候補（[壁電位を指定した解](model.md#fixed-reservoir-at-wall)）から、[第 6 節](#combined-matching) と同じ目的関数で選びます。
+固定入射モデルでも、各面電位で零電流の条件を外して解いた候補（[壁電位を指定した解](model/fixed/at-wall.md#fixed-reservoir-at-wall)）から、[第 6 節](#combined-matching) と同じ目的関数で選びます。
 
 ```fortran
 call matching_states_at(reservoir, solver, plane_potential_v, candidates, status, message [, seed])
