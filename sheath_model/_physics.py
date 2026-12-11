@@ -7,7 +7,7 @@ from typing import Dict, Literal
 
 import numpy as np
 from scipy.special import erf, erfc
-from ._orbits import electron_density, POTENTIAL_NODES, POTENTIAL_WEIGHTS
+from ._orbits import electron_density, separable_electron_density, POTENTIAL_NODES, POTENTIAL_WEIGHTS
 from ._ions import ion_density_ratio, ion_critical_potential
 
 from .params import FixedEntryParams, ZhaoParams
@@ -29,6 +29,8 @@ class SheathPhysics:
                 raise ValueError("electron_drift_mode must be zero, normal, or full")
             if params.ion_drift_mode not in {"normal", "full"}:
                 raise ValueError("ion_drift_mode must be normal or full")
+            if params.electron_distribution not in {"orbit", "separable"}:
+                raise ValueError("electron_distribution must be orbit or separable")
         for name in ("ion_density_m3", "density_scale_m3", "electron_temperature_ev",
                      "emission_temperature_ev", "ion_mass_kg", "electron_mass_kg", "ion_pressure_factor"):
             value = getattr(params, name)
@@ -45,6 +47,15 @@ class SheathPhysics:
         ion_critical_potential(0.5*params.electron_temperature_ev*params.mach**2,
                                params.ion_pressure_factor*params.ion_temperature_ev)
 
+
+    @property
+    def separable_electrons(self) -> bool:
+        return getattr(self.p, "electron_distribution", "orbit") == "separable"
+
+    def _electron_density(self, psi, barrier):
+        if self.separable_electrons:
+            return separable_electron_density(psi, barrier, self.p.u)
+        return electron_density(psi, barrier, self.p.u)
 
     def _ion_density_hat(self, phi_hat):
         p = self.p
@@ -174,7 +185,8 @@ class SheathPhysics:
             photo_edge = self.p.emission_density_m3 * math.exp(-phi0) / math.sqrt(math.pi * self.p.emission_temperature_ev)
             if ambient_edge - photo_edge > 128 * np.finfo(float).eps * max(abs(ambient_edge), abs(photo_edge)):
                 raise RuntimeError("Type B has negative field squared arbitrarily near upstream infinity")
-        drifting = branch in ("A", "C") and self.p.u > 0
+        # The orbit map has a u*h*log(1/h) density term next to upstream; the separable form is analytic there.
+        drifting = branch in ("A", "C") and self.p.u > 0 and not self.separable_electrons
         if drifting and tolerance <= 0 and field_floor_v_m <= 0:
             raise RuntimeError("algebraic root has no semi-infinite profile: inward drift with reflected slow "
                                "electrons makes E^2 negative near neutral infinity; specify zero electron drift "
@@ -256,7 +268,7 @@ class SheathPhysics:
 
         n_swi_hat = self._ion_density_hat(phi_hat)
 
-        free, reflected = electron_density(phi_hat / tau, phi_m_hat / tau, p.u)
+        free, reflected = self._electron_density(phi_hat / tau, phi_m_hat / tau)
         n_swe_f_hat = n_swe_inf_hat * free
         s_phe = np.sqrt(np.maximum(0.0, phi_hat - phi_m_hat))
         n_phe_f_hat = 0.5 * source_density_hat * np.exp(phi_hat - phi0_hat) * (1.0 - erf(s_phe))
@@ -299,7 +311,7 @@ class SheathPhysics:
             )
         elif branch == "B":
             s_phe = np.sqrt(np.maximum(0.0, phi_hat))
-            free, _ = electron_density(phi_hat / tau, 0.0, p.u)
+            free, _ = self._electron_density(phi_hat / tau, 0.0)
             n_swe_f_hat = n_swe_inf_hat * free
             n_swe_r_hat = np.zeros_like(phi_hat)
             n_phe_f_hat = (
@@ -307,7 +319,7 @@ class SheathPhysics:
             )
             n_phe_c_hat = source_density_hat * np.exp(phi_hat - phi0_hat) * erf(s_phe)
         elif branch == "C":
-            free, reflected = electron_density(phi_hat / tau, phi0_hat / tau, p.u)
+            free, reflected = self._electron_density(phi_hat / tau, phi0_hat / tau)
             s_phe = np.sqrt(np.maximum(0.0, phi_hat - phi0_hat))
             n_swe_f_hat = n_swe_inf_hat * free
             n_swe_r_hat = n_swe_inf_hat * reflected

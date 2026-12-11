@@ -31,6 +31,8 @@ def parameter_key(p):
     log(Te/Tpe), asinh(ue/vthe), log(ui/vthpe), log(mi/me),
     log1p(pressure_factor*Ti/Tpe), log1p(npe/ni).
     """
+    if getattr(p, "electron_distribution", "orbit") != "orbit":
+        raise ValueError("the atlas key describes the orbit electron map; separable electrons cannot use an atlas")
     return np.array([math.log(p.tau), math.asinh(p.u), math.log(p.ion_entry_speed_mps/p.v_emission_th_mps),
                      math.log(p.ion_mass_kg/p.electron_mass_kg), math.log1p(p.ion_pressure_factor*p.ion_temperature_ev/
                      p.emission_temperature_ev), math.log1p(p.emission_density_m3/p.ion_density_m3)])

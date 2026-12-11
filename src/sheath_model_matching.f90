@@ -222,6 +222,11 @@ contains
     if (.not. root%valid) return
     call prepare_equilibrium_params(input, p, status, message)
     if (status /= SHEATH_OK) return
+    if (p%separable_electrons) then
+      status = SHEATH_INVALID_ARGUMENT
+      message = 'Matching conditions trace electron orbits; separable electrons are not a Vlasov solution.'
+      return
+    end if
     call fill_conditions(p, root%branch, root%surface_potential_v, root%minimum_potential_v, &
         root%ambient_electron_density_m3, conditions, status, message)
     if (status /= SHEATH_OK) return

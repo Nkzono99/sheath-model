@@ -55,9 +55,10 @@ contains
       message = 'The electron normalization must be positive.'
       return
     end if
-    ! For A/C, n_e(-h)-n_e(0) contains +const*u*h*log(1/h).
+    ! For A/C, n_e(-h)-n_e(0) contains +const*u*h*log(1/h) in the orbit map.
     ! For u>0 this dominates the regular ion/PE terms and makes E^2<0 arbitrarily near infinity.
-    drifting_reflection = (branch == 'A' .or. branch == 'C') .and. p%u > 0.0_dp
+    ! The separable density is analytic in psi and has no such term.
+    drifting_reflection = (branch == 'A' .or. branch == 'C') .and. p%u > 0.0_dp .and. .not. p%separable_electrons
     if (drifting_reflection .and. p%search%upstream_band_tolerance <= 0.0_dp .and. &
         p%search%upstream_field_floor_v_m <= 0.0_dp) return
 

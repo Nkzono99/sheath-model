@@ -196,9 +196,14 @@ class ProfilePhysics(SheathPhysics):
         a = float(state["a_swe"])
         vcut = float(state["vcut_swe_mps"])
         w = vz / p.v_swe_th_mps
-        upstream_squared = w**2 - float(state["phi_hat"]) / p.tau
-        orbit = amp * np.exp(-(np.sqrt(np.maximum(upstream_squared, 0.0)) - p.u)**2)
-        orbit = np.where(upstream_squared >= 0.0, orbit, 0.0)
+        psi = float(state["phi_hat"]) / p.tau
+        upstream_squared = w**2 - psi
+        if self.separable_electrons:
+            # Zhao et al. (2021) Eq. (5); the speed cutoffs below keep it inside the accessible region.
+            orbit = amp * np.exp(psi - (np.abs(w) - p.u)**2)
+        else:
+            orbit = amp * np.exp(-(np.sqrt(np.maximum(upstream_squared, 0.0)) - p.u)**2)
+            orbit = np.where(upstream_squared >= 0.0, orbit, 0.0)
         free_in = orbit * (vz <= -vcut)
         if bool(state["swe_reflected_active"]):
             reflected_in = orbit * ((vz > -vcut) & (vz <= 0.0))
@@ -309,19 +314,23 @@ class ProfilePhysics(SheathPhysics):
         z: float,
         unit: ZUnit = "hat",
     ) -> Dict[str, float | str]:
-        """Exact orbit fluxes, independent of plotting resolution."""
+        """Fluxes of the model distributions at z, independent of plotting resolution."""
         state = self.sample_at_z(profile, z, unit=unit)
         p = self.p
         psi = float(state["phi_hat"]) / p.tau
         barrier = (0.0 if state["branch"] == "B" else float(state["phi_m_hat"]) / p.tau)
-        cutoff = math.sqrt(max(0.0, -barrier))
         coefficient = p.v_emission_th_mps / (2 * math.sqrt(math.pi))
-        free_e = coefficient * self._swe_free_current_term(float(state["n_swe_inf_m3"]), cutoff - p.u)
-        reflected_e = 0.0
-        if state["swe_reflected_active"]:
-            accessible = coefficient * self._swe_free_current_term(float(state["n_swe_inf_m3"]),
-                                                                   math.sqrt(max(0., -psi)) - p.u)
-            reflected_e = max(0., accessible - free_e)
+        density = float(state["n_swe_inf_m3"])
+        if self.separable_electrons:
+            # Local drifting Maxwellian times exp(psi) beyond the local barrier speed; this flux varies with psi.
+            scale = coefficient * math.exp(psi)
+            free_e = scale * self._swe_free_current_term(density, math.sqrt(max(0., psi - barrier)) - p.u)
+            accessible = scale * self._swe_free_current_term(density, -p.u)
+        else:
+            # Energy conservation keeps the free flux at its upstream value.
+            free_e = coefficient * self._swe_free_current_term(density, math.sqrt(max(0.0, -barrier)) - p.u)
+            accessible = coefficient * self._swe_free_current_term(density, math.sqrt(max(0., -psi)) - p.u)
+        reflected_e = max(0., accessible - free_e) if state["swe_reflected_active"] else 0.0
         free_pe = coefficient*p.emission_density_m3*math.exp(barrier*p.tau - float(state["phi0_hat"]))
         captured_pe = 0.0
         if state["phe_captured_active"]:
