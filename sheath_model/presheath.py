@@ -9,7 +9,7 @@ from scipy.integrate import cumulative_trapezoid
 from scipy.optimize import brentq, root
 from ._constants import EPS0, QE
 from ._fixed_orbits import FixedReservoirOrbits
-from ._outer_kinetics import LocalReturn, OuterProfile, segment_exponents, since_turn
+from ._outer_kinetics import LocalReturn, OuterProfile, ScaledProfile, segment_exponents, since_turn
 from ._outer_well import OuterWellSeed, replacement_targets as replacement_targets, solve_turning_region
 from .branch import BinnedEmission, FixedReservoir, MaxwellianEmission, classify_branch
 
@@ -18,13 +18,20 @@ from .branch import BinnedEmission, FixedReservoir, MaxwellianEmission, classify
 class PresheathSolution:
     """Thin collisionless sheath in m and outer region in replacement lengths tau.
 
-    replacement is the replacement law of the outer region the solution was solved with ("time" or "distance").
+    replacement is the replacement law of the outer region the solution was solved with ("time", "distance" or
+    "conserving").
 
     outer_current_a_m2 is the normal current density at each outer node [A/m^2], with the sign of
     current_residual_a_m2 (electrons toward the wall positive): e (electron flux toward the wall - ion flux). The
-    collisionless sheath carries the wall current to the edge (tau = 0); the replacement creates and removes
-    electrons but not ions, so the current changes across the outer region toward the far value
-    e (n_e u_d - ion flux) of the far reservoir with electron drift u_d toward the wall.
+    collisionless sheath carries the wall current to the edge (tau = 0). With "time" and "distance" the replacement
+    creates and removes electrons but not ions, so the current changes across the outer region toward the far value
+    e (n_e u_d - ion flux) of the far reservoir with electron drift u_d toward the wall; with "conserving" every
+    node carries the current of the edge.
+
+    outer_time_share and outer_amplitude describe the replacement on each interval between consecutive outer nodes:
+    the share a of the rate that is fixed in time (1 for "time", 0 for "distance"), and the amplitude of the
+    replacement targets of the outward and bound electrons (1 for "time" and "distance"). time_share_coefficient is
+    kappa [V^-1/2] of a / (1 - a) = kappa sqrt(-phi) for "conserving", and None otherwise.
 
     replaced_return_* tabulate the emitted electrons that turn in the outer region and return replaced: far energies
     [eV], the number flux they bring back to the wall per unit far energy [m^-2 s^-1 eV^-1] and the number flux
@@ -33,13 +40,16 @@ class PresheathSolution:
     """
 
     branch: Literal["A", "B_out", "B_nw", "C"]
-    replacement: Literal["time", "distance"]
+    replacement: Literal["time", "distance", "conserving"]
     wall_potential_v: float
     band_potential_v: float
     minimum_potential_v: float | None
     outer_tau: np.ndarray
     outer_potential_v: np.ndarray
     outer_current_a_m2: np.ndarray
+    outer_time_share: np.ndarray
+    outer_amplitude: np.ndarray
+    time_share_coefficient: float | None
     sheath_z_m: np.ndarray
     sheath_potential_v: np.ndarray
     sheath_field_v_m: np.ndarray
@@ -55,11 +65,56 @@ class _Presheath(FixedReservoirOrbits):
     def __init__(self, reservoir, emission, order, replacement):
         super().__init__(reservoir, emission, order)
         self.replacement = replacement
-        self.distance = replacement == "distance"
+        self.conserving = replacement == "conserving"
+        if self.conserving:
+            # Every height can carry the ion flux only if the far reservoir does.
+            far_flux = np.dot(self.weights*self.q, self.wind(self.q**2, 1) - self.wind(self.q**2, -1))
+            if not abs(far_flux - self.ion_flux) <= 1e-6*self.ion_flux:
+                raise ValueError("the conserving replacement needs a far reservoir without current: its net electron "
+                                 f"flux toward the wall is {far_flux/self.ion_flux:.6g} of the ion flux")
+        self.kappa = self.time_share_coefficient() if self.conserving else None
+
+    def time_share_coefficient(self):
+        """kappa [V^-1/2] of the conserving time share a / (1 - a) = kappa sqrt(-phi).
+
+        Where only far electrons are present at a small negative potential -psi, the incoming ones hold their far
+        values and the electron flux equals the ion flux, the replacement creates no net electrons if
+        a / (1 - a) = D / H. D = 1/2 int_0^psi (F_in - F_out) dE is the net flux of the far electrons that do not
+        reach -psi, which the outward electrons lack against their target, and H = c (n_i - n_F) is the clock times
+        their density excess over the target (the far electrons carried to -psi). D / (H sqrt(psi)) tends to kappa
+        as psi goes to 0; it is taken from two small depths.
+        """
+        def ratio(psi):
+            root = math.sqrt(psi)
+            q = root*self.x
+            lacking = root*np.dot(self.w, q*(self.wind(q*q, 1) - self.wind(q*q, -1)))
+            target = self.passing(np.asarray(psi), 0.0, 1) + self.passing(np.asarray(psi), 0.0, -1)
+            return float(lacking/(self.clock*(self.ions(-psi) - target)*root))
+
+        psi = 1e-3*self.clock**2
+        kappa = 2*ratio(psi) - ratio(2*psi)
+        if not (math.isfinite(kappa) and kappa >= 0):
+            raise ArithmeticError("the conserving replacement has no time share: just below 0 V the far electrons "
+                                  "carried there do not fall short of the ion density with a net flux toward the "
+                                  "wall")
+        return kappa
+
+    def time_share(self, low, high):
+        """Share of the replacement rate that is fixed in time on segments with the end potentials low and high."""
+        if not self.conserving:
+            return 1.0 if self.replacement == "time" else 0.0
+        b = self.kappa*np.sqrt(np.maximum(-(np.asarray(low, dtype=float) + np.asarray(high, dtype=float))/2, 0.0))
+        return b/(1 + b)
 
     def exponents(self, energy, low, high, dtau):
         """Replacement exponent of each linear segment (see segment_exponents)."""
-        return segment_exponents(energy, low, high, dtau, self.clock, self.distance)[0]
+        return segment_exponents(energy, low, high, dtau, self.clock, self.time_share(low, high))[0]
+
+    def profile(self, tau, potential, tail, wall, floor, amplitude=None):
+        """Orbit moments on an outer profile, with an amplitude of the replacement targets per interval if given."""
+        if amplitude is None:
+            return OuterProfile(self, tau, potential, tail, wall, floor)
+        return ScaledProfile(self, tau, potential, tail, wall, floor, amplitude)
 
     def march(self, depth, wall, tau, potential, end):
         """Follow the outer neutral potential from the last point of a known profile to tau = end.
@@ -127,8 +182,56 @@ class _Presheath(FixedReservoirOrbits):
         speed = speeds[:-1, None] + np.diff(speeds)[:, None]*np.sin(angle)**2
         weight = np.diff(speeds)[:, None]*np.pi*np.sin(angle)*np.cos(angle)*self.w
         energy = speed*speed - phi
-        theta = since_turn(energy, low, high, widths, self.clock, self.distance)
+        theta = since_turn(energy, low, high, widths, self.clock, self.time_share(low, high))
         return np.sum(weight*(self.wind(energy, 1) - self.wind(energy, -1))*np.exp(-theta))
+
+    def conserve_outer(self, tau, potential, wall, floor, start_tau, start_potential, amplitude, new):
+        """Outer potentials and amplitudes on the last new nodes of tau that keep the electron flux of the node
+        before them.
+
+        potential and amplitude hold the nodes and intervals already solved (at least the edge). The equations are
+        neutrality at every new node and the same electron flux there as at the last solved node, in one quadrature.
+        The start is interpolated from a profile solved with amplitude 1. Returns the potentials, the amplitudes and
+        the largest neutrality residual; neutrality is also checked halfway between the new nodes.
+        """
+        tau = np.asarray(tau, dtype=float)
+        first = tau.size - new
+        tail = max(1.0, 0.25*tau[-1])
+        fixed, fixed_amplitude = np.asarray(potential, dtype=float), np.asarray(amplitude, dtype=float)
+
+        def build(state):
+            return self.profile(tau, np.r_[fixed, state[:new]], tail, wall, floor, np.r_[fixed_amplitude, state[new:]])
+
+        def residual(state):
+            if (not np.all(np.isfinite(state)) or np.max(state[:new]) >= self.ion_limit
+                    or not 0 < np.min(state[new:]) <= np.max(state[new:]) <= 3):
+                return np.full(state.shape, 1e2)
+            profile = build(state)
+            flux = profile.node_fluxes()
+            return np.r_[profile.densities(range(first, tau.size)) - self.ions(state[:new]),
+                         flux[first:] - flux[first - 1]]
+
+        state, error = _solve_square(residual, np.r_[np.interp(tau[first:], start_tau, start_potential), np.ones(new)])
+        if not error < 1e-8:
+            raise ArithmeticError(f"the conserving outer collocation did not converge (residual {error:.2g})")
+        profile = build(state)
+        middle_tau = (tau[first - 1:-1] + tau[first:])/2
+        middle = (profile.potential[first - 1:-1] + profile.potential[first:])/2
+        where = range(first, tau.size)
+        probe = self.profile(np.insert(tau, where, middle_tau), np.insert(profile.potential, where, middle), tail,
+                             wall, floor, np.r_[fixed_amplitude, np.repeat(state[new:], 2)])
+        mismatch = np.abs(probe.densities(range(first, probe.potential.size, 2)) - self.ions(middle))
+        if np.max(mismatch) > 1e-2:
+            raise ArithmeticError(f"the outer neutral potential jumps between nodes (midpoint residual "
+                                  f"{np.max(mismatch):.2g} at tau={middle_tau[np.argmax(mismatch)]:.3g})")
+        return profile.potential, profile.amplitude[:-1], float(np.max(np.abs(residual(state)[:new])))
+
+    def conserve_decoupled(self, tau, potential, wall, floor, nodes, extent):
+        """Conserving outer profile above a sheath that no outer electron but the incoming far ones enters (A with
+        a negative edge, C): the wall, valley and edge stay, and the outer potential is solved on
+        tau = extent * (k / (nodes - 1))**3 from a profile marched with amplitude 1."""
+        grid = extent*np.linspace(0.0, 1.0, nodes)**3
+        return (grid, *self.conserve_outer(grid, potential[:1], wall, floor, tau, potential, np.empty(0), nodes - 1))
 
     def edge_above_valley(self, depth):
         """Neutral edge height above a valley at -depth and the mean charge excess below it.
@@ -163,7 +266,7 @@ class _Presheath(FixedReservoirOrbits):
             integral = np.sum(self.panel(excess, np.array([0.0, depth]), np.array([depth, edge])))
         return edge, integral / edge
 
-    def inside_well(self, depth_hint, extent):
+    def inside_well(self, depth_hint, extent, nodes):
         candidate = self.edge_above_valley
         # An edge above 0 V can sit over a valley much shallower than the seed.
         scan = depth_hint * np.r_[np.geomspace(1e-4, 0.4, 30, endpoint=False), 1 - np.geomspace(0.6, 1e-10, 90)]
@@ -223,7 +326,14 @@ class _Presheath(FixedReservoirOrbits):
         band = h - d
         wall = self.barrier(d) - d
         self.check_wall(wall, -d)
+        if self.conserving and band >= 0:
+            # Bound electrons then enter the sheath, whose valley, edge and outer amplitudes must be solved together.
+            raise ArithmeticError("the conserving replacement does not solve an edge at or above 0 V over a valley "
+                                  "at or below 0 V")
         tau, outer_phi, err = self.march(d, wall, [0.0], [band], extent)
+        amplitude = None
+        if self.conserving:
+            tau, outer_phi, amplitude, err = self.conserve_decoupled(tau, outer_phi, wall, -d, nodes, extent)
 
         left = self.sheath_segment(lambda h: self.surface_excess(h, d, wall), -d, wall, 1)
         right = self.sheath_segment(lambda h: self.upstream_edge_excess(h, d, wall), -d, band, 1,
@@ -231,7 +341,7 @@ class _Presheath(FixedReservoirOrbits):
         z = np.r_[left[0][-1] - left[0][::-1], left[0][-1] + right[0][1:]]
         phi = np.r_[left[1][::-1], right[1][1:]]
         field = np.r_[left[2][::-1], -right[2][1:]]
-        return self.result("A", wall, band, -d, tau, outer_phi, (z, phi, field), 0, err)
+        return self.result("A", wall, band, -d, tau, outer_phi, (z, phi, field), 0, err, amplitude=amplitude)
 
     def outer_well(self, seed, nodes, extent):
         """B_out whose edge is the fold of the outer neutral curve."""
@@ -244,10 +354,26 @@ class _Presheath(FixedReservoirOrbits):
         band = region.seed.band_above_minimum_v - depth
         self.check_wall(wall, band)
         tau, phi, err = self.march(depth, wall, region.tau, region.potential_v, region.tau[-1] + extent)
+        amplitude = None
+        if self.conserving:
+            # The solution with amplitude 1 seeds the turning region and the profile beyond the valley. Beyond it
+            # the nodes are fixed and spaced quadratically: the density of the electrons turning at the valley varies
+            # as a square root there, and a thin interval next to it makes the neutral root ill-conditioned.
+            start_tau, start = tau[region.tau.size - 1:] - region.tau[-1], phi[region.tau.size - 1:]
+            region = solve_turning_region(self, region.seed, nodes, conserve=True)
+            depth = region.seed.minimum_depth_v
+            if region.seed.band_above_minimum_v <= 1e-9*depth:
+                raise ArithmeticError("the fold edge lies on the outer valley (the A solution)")
+            wall = region.wall
+            band = region.seed.band_above_minimum_v - depth
+            self.check_wall(wall, band)
+            tau = np.r_[region.tau, region.tau[-1] + extent*np.linspace(0.0, 1.0, nodes)[1:]**2]
+            phi, amplitude, err = self.conserve_outer(tau, region.potential_v, wall, band, region.tau[-1] + start_tau,
+                                                      start, region.amplitude, nodes - 1)
         inner = self.flip(self.sheath_segment(self.wall_side(band, wall, region.profile), band, wall, 1,
                                               asymptotic_start=True))
         return self.result("B_out", wall, band, -depth, tau, phi, inner, region.current,
-                           max(err, region.neutrality_error), region.profile, region.seed)
+                           max(err, region.neutrality_error), region.profile, region.seed, amplitude)
 
     def coupled(self, branch, nodes, extent):
         """A with a positive valley, B_nw, or B_out with a regular edge: sheath and outer profile solved together.
@@ -266,22 +392,29 @@ class _Presheath(FixedReservoirOrbits):
         count = nodes
         x, w = self.x, self.w
 
+        base = count + 1 + valley
+
         def unpack(state):
+            """Outer potentials, wall and lowest sheath potential, and the amplitudes if the state carries them."""
             p = state[:count]
-            return p, state[count], state[count + 1] if valley else p[0]
+            return p, state[count], state[count + 1] if valley else p[0], state[base:] if state.size > base else None
 
         def residual(state):
-            p, wall, floor = unpack(state)
+            p, wall, floor, amplitude = unpack(state)
             if (not np.all(np.isfinite(state)) or not 0 < floor <= p[0] < wall < self.ion_limit
-                    or np.max(p) >= self.ion_limit or (valley and floor >= p[0])):
+                    or np.max(p) >= self.ion_limit or (valley and floor >= p[0])
+                    or (amplitude is not None and not 0 < np.min(amplitude) <= np.max(amplitude) <= 3)):
                 return np.full(state.shape, 1e2)
-            profile = OuterProfile(self, tau, p, tail, wall, floor)
-            density = np.array([profile.node_density(k) for k in range(count)])
+            profile = self.profile(tau, p, tail, wall, floor, amplitude)
             current = profile.wall_flux() - self.emission.flux_above(wall - floor) - self.ion_flux
-            values = np.r_[density - self.ions(p), current]
+            values = np.r_[profile.densities() - self.ions(p), current]
             if valley:
                 span = p[0] - floor
                 values = np.r_[values, np.dot(2*x*w, self.upstream_side(floor, wall, profile)(span*x*x))]
+            if amplitude is not None:
+                # The same electron flux at every node as at the edge, where the wall equation sets it.
+                flux = profile.node_fluxes()
+                values = np.r_[values, flux[1:] - flux[0]]
             return values
 
         seeds = []
@@ -301,14 +434,20 @@ class _Presheath(FixedReservoirOrbits):
                 fit = root(residual, state, method="hybr", options={"xtol": 1e-12})
                 if not np.max(np.abs(residual(fit.x))) < 1e-9:
                     continue
+                solved = fit.x
+                if self.conserving:
+                    solved, error = _solve_square(residual, np.r_[solved, np.ones(count - 1)])
+                    if not error < 1e-8:
+                        failure = f"the conserving outer collocation did not converge (residual {error:.2g})"
+                        continue
                 try:
-                    return self.accept_coupled(branch, fit.x, tau, tail, unpack, residual)
+                    return self.accept_coupled(branch, solved, tau, tail, unpack, residual)
                 except ArithmeticError as error:
                     failure = str(error)
         raise ArithmeticError(failure)
 
     def accept_coupled(self, branch, state, tau, tail, unpack, residual):
-        p, wall, floor = unpack(state)
+        p, wall, floor, amplitude = unpack(state)
         dip = float(np.min(p))
         if branch != "A" and p[1] > p[0]:
             # The sheath falls to the edge, so a rising outer potential would make the edge a valley.
@@ -322,16 +461,16 @@ class _Presheath(FixedReservoirOrbits):
         # node leaves one in later intervals, far above the interpolation error of a smooth profile (below 3e-3).
         middle_tau, middle = (tau[:-1] + tau[1:])/2, (p[:-1] + p[1:])/2
         inner_nodes = range(1, tau.size)
-        probe = OuterProfile(self, np.insert(tau, inner_nodes, middle_tau), np.insert(p, inner_nodes, middle), tail,
-                             wall, floor)
-        mismatch = np.array([abs(probe.node_density(2*k + 1) - self.ions(middle[k])) for k in range(middle.size)])
+        probe = self.profile(np.insert(tau, inner_nodes, middle_tau), np.insert(p, inner_nodes, middle), tail,
+                             wall, floor, None if amplitude is None else np.repeat(amplitude, 2))
+        mismatch = np.abs(probe.densities(range(1, probe.potential.size, 2)) - self.ions(middle))
         if mismatch[0] > 1e-3:
             raise ArithmeticError(f"the outer neutral potential jumps at the {branch} edge (midpoint residual "
                                   f"{mismatch[0]:.2g})")
         if np.max(mismatch) > 1e-2:
             raise ArithmeticError(f"the outer neutral potential jumps between nodes (midpoint residual "
                                   f"{np.max(mismatch):.2g} at tau={middle_tau[np.argmax(mismatch)]:.3g})")
-        profile = OuterProfile(self, tau, p, tail, wall, floor)
+        profile = self.profile(tau, p, tail, wall, floor, amplitude)
         values = residual(state)
         self.check_wall(wall, floor)
         if branch == "A":
@@ -345,7 +484,7 @@ class _Presheath(FixedReservoirOrbits):
                                                   asymptotic_start=True))
             minimum = dip if branch == "B_out" else None
         return self.result(branch, wall, p[0], minimum, tau, p, inner, values[len(p)],
-                           np.max(np.abs(values[:len(p)])), profile)
+                           np.max(np.abs(values[:len(p)])), profile, amplitude=amplitude)
 
     def local_wall(self, floor, eta):
         """Zero-current wall potential of the local closure with a positive lowest sheath potential."""
@@ -401,7 +540,7 @@ class _Presheath(FixedReservoirOrbits):
         valley = brentq(lambda v: candidate(v)[1], *bracket, xtol=1e-14)
         return self.local_wall(valley, eta), valley + candidate(valley)[0], valley
 
-    def weak_emission(self, extent):
+    def weak_emission(self, extent, nodes):
         def balance(depth):
             return self.escape_for_zero_current(depth) - self.source
 
@@ -418,13 +557,16 @@ class _Presheath(FixedReservoirOrbits):
         if edge is None or edge >= d:
             raise ArithmeticError("no negative-potential neutral edge found above the wall")
         tau, outer_phi, err = self.march(d, -d, [0.0], [-edge], extent)
+        amplitude = None
+        if self.conserving:
+            tau, outer_phi, amplitude, err = self.conserve_decoupled(tau, outer_phi, -d, -d, nodes, extent)
         inner = self.sheath_segment(
             lambda x: -self.upstream_edge_excess(d-edge-x, d, -d), -edge, -d, -1,
             asymptotic_start=True
         )
         z, phi, field = inner
         return self.result("C", -d, -edge, -d, tau, outer_phi,
-                           (z[-1]-z[::-1], phi[::-1], -field[::-1]), balance(d), err)
+                           (z[-1]-z[::-1], phi[::-1], -field[::-1]), balance(d), err, amplitude=amplitude)
 
     def check_wall(self, wall, lower):
         if not lower < wall < self.ion_limit:
@@ -488,7 +630,8 @@ class _Presheath(FixedReservoirOrbits):
         z = cumulative_trapezoid(integrand, y, initial=0)
         return z, start + direction*y*y, e
 
-    def result(self, branch, wall, band, minimum, taus, outer, inner, current, error, returns=None, seed=None):
+    def result(self, branch, wall, band, minimum, taus, outer, inner, current, error, returns=None, seed=None,
+               amplitude=None):
         end = float(outer[-1])
         if abs(end) > 0.01*self.clock**2:
             # The far reservoir can have another neutral potential, which the outer region then settles at.
@@ -499,10 +642,26 @@ class _Presheath(FixedReservoirOrbits):
         taus, outer = np.asarray(taus, dtype=float), np.asarray(outer, dtype=float)
         # Emission above -floor leaves the sheath: the valley for A and the wall for C, the edge otherwise.
         floor = minimum if branch in ("A", "C") else band
-        fluxes = OuterProfile(self, taus, outer, max(1.0, 0.25*taus[-1]), wall, floor).node_fluxes()
+        fluxes = self.profile(taus, outer, max(1.0, 0.25*taus[-1]), wall, floor, amplitude).node_fluxes()
+        share = np.broadcast_to(self.time_share(np.minimum(outer[:-1], outer[1:]), np.maximum(outer[:-1], outer[1:])),
+                                (taus.size - 1,)).copy()
+        amplitude = np.ones(taus.size - 1) if amplitude is None else np.array(amplitude, dtype=float)
         return PresheathSolution(branch, self.replacement, wall, band, minimum, taus, outer,
-                                 (fluxes - self.ion_flux)*QE*unit, *inner, current*QE*unit, error*self.density,
-                                 energy, 0.5*phase*unit, bins*unit, seed)
+                                 (fluxes - self.ion_flux)*QE*unit, share, amplitude, self.kappa, *inner,
+                                 current*QE*unit, error*self.density, energy, 0.5*phase*unit, bins*unit, seed)
+
+
+def _solve_square(residual, state):
+    """Root of a square system and its largest residual. The far nodes barely feel their amplitudes, so where the
+    hybrid step stalls a Levenberg-Marquardt pass is tried from its result (or from the start, if that went far)."""
+    fit = root(residual, state, method="hybr", options={"xtol": 1e-12})
+    error = np.max(np.abs(residual(fit.x)))
+    if not error < 1e-9:
+        other = root(residual, fit.x if error < 1e-4 else state, method="lm",
+                     options={"xtol": 1e-13, "ftol": 1e-13, "maxiter": 60*len(state)})
+        if np.max(np.abs(residual(other.x))) < error:
+            fit = other
+    return fit.x, float(np.max(np.abs(residual(fit.x))))
 
 
 def _sign_change(function, grid):
@@ -586,7 +745,7 @@ def solve_presheath(reservoir: FixedReservoir, emission: MaxwellianEmission | Bi
                     branch: Literal["A", "B_out", "B_nw", "C"] | None = None, *,
                     seed: OuterWellSeed | None = None, nodes: int = 33, order: int = 96,
                     far_tau: float = 16.0,
-                    replacement: Literal["time", "distance"] = "time") -> PresheathSolution:
+                    replacement: Literal["time", "distance", "conserving"] = "time") -> PresheathSolution:
     """Solve the collisionless sheath plus quasi-neutral outer region with zero wall current.
 
     branch is A, B_out, B_nw or C. None returns the first branch that solves in the order C, A, B_nw, B_out when
@@ -600,11 +759,19 @@ def solve_presheath(reservoir: FixedReservoir, emission: MaxwellianEmission | Bi
     "time" replaces electrons at a fixed rate in time, l = v_ref t_conv with v_ref = sqrt(2 e T_ref / m_e) and t_conv
     the replacement time, theta = int sqrt(T_ref) dtau / sqrt(E + phi) with T_ref the largest far electron (core)
     temperature in eV and E + phi the local normal kinetic energy; "distance" replaces them at a fixed rate per
-    length, l the replacement length, theta = int dtau along the path, the same for every speed.
+    length, l the replacement length, theta = int dtau along the path, the same for every speed. "conserving"
+    creates no net electrons at any height: the rate is [(1 - a) |v| + a v_ref] / l with the time share
+    a / (1 - a) = kappa sqrt(-phi) below 0 V and a = 0 above (kappa follows from the far reservoir), and the targets
+    of the outward and the bound (E < 0) electrons carry an amplitude on every interval between outer nodes, set by
+    the same electron flux at every node; the incoming far electrons keep their far target. It needs a far reservoir
+    without current (net electron flux toward the wall equal to the ion flux within 1e-6, else ValueError) and
+    starts each branch from its solution with amplitude 1; an A edge at or above 0 V over a valley at or below 0 V
+    is not solved.
     A numerical failure, or no branch solving, raises ArithmeticError. A nearby B_out solution's outer_well_seed
     continues an outer valley whose edge is a fold of the outer neutral curve.
     nodes counts the outer collocation nodes: of the B_out turning region between the valley and a fold edge, or of
-    the whole outer profile for A with a positive valley, B_nw and B_out with a regular edge.
+    the whole outer profile for A with a positive valley, B_nw and B_out with a regular edge. "conserving" also puts
+    the outer profile of A and C on nodes nodes, and continues a fold-edge B_out on nodes - 1 more beyond the valley.
     """
     if not isinstance(emission, (MaxwellianEmission, BinnedEmission)) or not emission.flux_above(0.0) > 0:
         raise ValueError("the presheath solver requires positive Maxwellian or binned emission")
@@ -616,8 +783,8 @@ def solve_presheath(reservoir: FixedReservoir, emission: MaxwellianEmission | Bi
         raise ValueError("only B_out uses an outer-well seed")
     if branch not in ("A", "B_out", "B_nw", "C", None):
         raise ValueError("branch must be A, B_out, B_nw, C or None")
-    if replacement not in ("time", "distance"):
-        raise ValueError("replacement must be time or distance")
+    if replacement not in ("time", "distance", "conserving"):
+        raise ValueError("replacement must be time, distance or conserving")
     if seed is not None:
         if not all(math.isfinite(v) and v > 0 for v in (
             seed.minimum_depth_v, seed.band_above_minimum_v, seed.minimum_tau, seed.escaping_flux_m2_s
@@ -643,7 +810,7 @@ def solve_presheath(reservoir: FixedReservoir, emission: MaxwellianEmission | Bi
 def _solve_branch(reservoir, emission, branch, seed, nodes, order, far_tau, replacement):
     model = _Presheath(reservoir, emission, order, replacement)
     if branch == "C":
-        return model.weak_emission(far_tau)
+        return model.weak_emission(far_tau, nodes)
     if branch == "B_nw":
         return model.coupled("B_nw", nodes, far_tau)
     if seed is not None:
@@ -655,7 +822,7 @@ def _solve_branch(reservoir, emission, branch, seed, nodes, order, far_tau, repl
         # A valley at or below 0 V decouples the sheath from the outer region; a positive one does not.
         if depth is not None:
             try:
-                return model.inside_well(depth, far_tau)
+                return model.inside_well(depth, far_tau, nodes)
             except ArithmeticError as error:
                 failures.append(f"valley at or below 0 V: {error}")
         try:

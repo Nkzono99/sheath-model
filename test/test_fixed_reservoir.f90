@@ -5,6 +5,9 @@ program test_fixed_reservoir
   use sheath_model
   use sheath_model_reservoir, only: reservoir_phase, reservoir_inward_flux, reservoir_passing_density
   use sheath_model_fixed_emission, only: fixed_emission
+  use sheath_model_fixed_orbits, only: fixed_orbits
+  use sheath_model_outer_kinetics, only: outer_returns, profile_returns, segment_exponent
+  use sheath_model_presheath_core, only: set_replacement
   implicit none
   real(dp), parameter :: qe = 1.602176634e-19_dp, me = 9.1093837015e-31_dp, pi = acos(-1.0_dp)
   type(fixed_reservoir_solver) :: solver
@@ -138,6 +141,8 @@ program test_fixed_reservoir
   call binned_cross_check()
   call grazing_incidence()
   call distance_replacement()
+  call scaled_targets()
+  call conserving_replacement()
   print *, 'Fixed-reservoir moments, branch criterion, finite column and presheath checks passed.'
 
 contains
@@ -386,6 +391,10 @@ contains
         'outer current starts at the zero wall current')
     call near(edge%outer_current_a_m2(60), -6.380424409662037e-08_dp, 1e-10_dp, 'outer current at the hill')
     call near(edge%outer_current_a_m2(n), -3.2570719366110334e-07_dp, 1e-10_dp, 'outer current toward the far value')
+    ! The plain laws report their time share and amplitude on every interval as well.
+    call check(size(edge%outer_time_share) == n - 1 .and. size(edge%outer_amplitude) == n - 1 .and. &
+        all(edge%outer_time_share == 1.0_dp) .and. all(edge%outer_amplitude == 1.0_dp) .and. &
+        edge%time_share_coefficient == 0.0_dp, 'time replacement: time share 1 and amplitude 1')
     call still%solve_presheath(still_wind(39.0_dp), 'A', edge, status, message)
     call ok('presheath A with a valley just below 0 V')
     call near(edge%minimum_potential_v, -0.008511470963935418_dp, 1e-8_dp, 'valley just below 0 V')
@@ -424,6 +433,8 @@ contains
         'distance: the outer potential falls from the edge')
     call near(edge%outer_current_a_m2(size(edge%outer_current_a_m2)), -3.2615631100382013e-07_dp, 1e-10_dp, &
         'distance: outer current toward the far value')
+    call check(all(edge%outer_time_share == 0.0_dp) .and. all(edge%outer_amplitude == 1.0_dp), &
+        'distance replacement: time share 0 and amplitude 1')
     call lengths%solve_presheath(still_wind(45.0_dp, 3.0_dp), 'B_nw', edge, status, message)
     call ok('distance replacement: B_nw')
     call near(edge%wall_potential_v, 6.9429242403632205_dp, 1e-8_dp, 'distance: B_nw wall')
@@ -432,6 +443,246 @@ contains
     call lengths%solve_presheath(still_wind(45.0_dp, 3.0_dp), 'B_nw', edge, status, message)
     call check(status == SHEATH_INVALID_ARGUMENT, 'an unknown replacement law is rejected')
   end subroutine distance_replacement
+
+  !> A share between the laws weights their exponents on a crossed segment and on one with a turning point. The
+  !! profile with amplitudes follows every orbit by sweeps over the segments: with amplitude 1 on a profile with a
+  !! positive edge, a valley below 0 V and a hill above it (orbits from the wall, reflected in the sheath, turning on
+  !! either side and closed between two turning points) it has the moments of the profile without amplitudes. An
+  !! amplitude scales what the outward electrons relax to, not the incoming far ones.
+  subroutine scaled_targets()
+    type(fixed_orbits) :: orbits
+    type(outer_returns) :: plain, scaled, halved
+    real(dp), parameter :: energy(3) = [0.5_dp, -0.2_dp, -2.0_dp]
+    real(dp), parameter :: tau(6) = [0.0_dp, 0.1_dp, 0.3_dp, 0.7_dp, 1.5_dp, 3.0_dp]
+    real(dp), parameter :: potential(6) = [0.3_dp, 0.1_dp, -0.2_dp, -0.05_dp, 0.1_dp, 0.02_dp]
+    real(dp), parameter :: sample(7) = [-0.29_dp, -0.15_dp, -0.04_dp, 0.03_dp, 0.12_dp, 0.25_dp, 1.0_dp]
+    character(len=10), parameter :: laws(3) = [character(len=10) :: 'time', 'distance', 'conserving']
+    real(dp), allocatable :: plain_flux(:), scaled_flux(:)
+    real(dp) :: clock, length(3), time(3), outward, inward, emitted, target
+    integer :: i, k
+    clock = sqrt(12.0_dp)
+    length = segment_exponent(energy, 0.0_dp, 1.0_dp, 0.3_dp, clock, 0.0_dp)
+    time = segment_exponent(energy, 0.0_dp, 1.0_dp, 0.3_dp, clock, 1.0_dp)
+    call near(length(1), 0.3_dp, 1e-15_dp, 'length of a crossed segment')
+    call near(length(2), 0.3_dp*0.8_dp, 1e-15_dp, 'length from a turning point')
+    call near(time(1), 2.0_dp*clock*0.3_dp/(sqrt(0.5_dp) + sqrt(1.5_dp)), 1e-15_dp, 'time on a crossed segment')
+    call near(time(2), 2.0_dp*clock*0.3_dp*sqrt(0.8_dp), 1e-15_dp, 'time from a turning point')
+    call check(length(3) == 0.0_dp .and. time(3) == 0.0_dp, 'an inaccessible segment contributes nothing')
+    do i = 1, 3
+      call near(segment_exponent(energy(i), 0.0_dp, 1.0_dp, 0.3_dp, clock, 0.25_dp), 0.75_dp*length(i) + 0.25_dp*time(i), &
+          1e-15_dp, 'a time share weights the two exponents')
+    end do
+    input = wind(4.0_dp, maxwellian_flux(36e-6_dp/qe))
+    do i = 1, size(laws)
+      call orbits%initialize(input, 48)
+      call set_replacement(orbits, laws(i), status, message)
+      call ok('replacement law '//trim(laws(i)))
+      call profile_returns(orbits, tau, potential, 1.0_dp, 5.0_dp, 0.3_dp, plain)
+      call profile_returns(orbits, tau, potential, 1.0_dp, 5.0_dp, 0.3_dp, scaled, [(1.0_dp, k=1, size(tau) - 1)])
+      do k = 1, size(tau)
+        call near(scaled%node_density(orbits, k), plain%node_density(orbits, k), 1e-12_dp, &
+            trim(laws(i))//': density with amplitude 1')
+      end do
+      call plain%node_fluxes(orbits, plain_flux)
+      call scaled%node_fluxes(orbits, scaled_flux)
+      call within(scaled_flux, plain_flux, 1e-13_dp, trim(laws(i))//': node fluxes with amplitude 1')
+      call check(abs(scaled%wall_flux(orbits) - plain%wall_flux(orbits)) < 1e-13_dp, &
+          trim(laws(i))//': wall flux with amplitude 1')
+      do k = 1, size(sample)
+        call near(scaled%edge_return(orbits, sample(k)), plain%edge_return(orbits, sample(k)), 1e-12_dp, &
+            trim(laws(i))//': edge return with amplitude 1')
+      end do
+    end do
+    ! Above 0 V the conserving rate is that of the distance law: the exponent of the interval is its length.
+    call profile_returns(orbits, tau(:2), [0.3_dp, 0.2_dp], 1.0_dp, 5.0_dp, 0.3_dp, halved, [0.5_dp])
+    call halved%legs(orbits, 1.0_dp, 2, outward, inward)
+    emitted = orbits%photo(1.0_dp, 5.0_dp)
+    target = orbits%wind(1.0_dp, -1)
+    call check(abs(outward - (0.5_dp*target + (emitted - 0.5_dp*target)*exp(-0.1_dp))) < 1e-14_dp, &
+        'an amplitude scales the target of the outward electrons')
+    call check(abs(inward - orbits%wind(1.0_dp, 1)) < 1e-14_dp, 'the incoming far electrons keep their far target')
+  end subroutine scaled_targets
+
+  !> Replacement that creates no net electrons at any height: the time share follows the local potential and the
+  !! targets of the outward and bound electrons carry an amplitude on every interval between outer nodes, set by the
+  !! same electron flux at every node (values from Python solve_presheath with replacement="conserving", nodes=17,
+  !! order=48 and far_tau=10).
+  subroutine conserving_replacement()
+    type(fixed_reservoir_solver) :: keeping, lengths
+    type(presheath_result) :: kept, plain
+    type(presheath_result), allocatable :: prescribed(:)
+    real(dp), parameter :: a_potential(17) = [ &
+        -1.9123852168859656_dp, -1.8996050651116108_dp, -1.8248091259374468_dp, &
+        -1.6706632351611956_dp, -1.4541359277629025_dp, -1.2006216020779408_dp, &
+        -0.9356879532014447_dp, -0.6832732536516203_dp, -0.4632277400566902_dp, &
+        -0.28842847341487493_dp, -0.16295829282764338_dp, -0.08247435749806521_dp, &
+        -0.036909050376530576_dp, -0.014427071700408212_dp, -0.004871836204300505_dp, &
+        -0.0014082217115434412_dp, -0.00034589763971415205_dp]
+    real(dp), parameter :: a_amplitude(16) = [ &
+        1.0008994307388992_dp, 1.0008305486778266_dp, 1.0006599037375312_dp, &
+        1.0004377451093283_dp, 1.000228901286718_dp, 1.000070957304286_dp, &
+        0.9999763828277005_dp, 0.999938162758098_dp, 0.9999378085120773_dp, &
+        0.9999548705364921_dp, 0.9999740957842506_dp, 0.9999880250462386_dp, &
+        0.9999955631189674_dp, 0.9999986988924621_dp, 0.9999997021473308_dp, &
+        0.9999999474082062_dp]
+    real(dp), parameter :: nw_potential(17) = [ &
+        0.3301397582579319_dp, 0.3293874306880086_dp, 0.32413240350013955_dp, &
+        0.3099846909348292_dp, 0.2830422122396438_dp, 0.24097820883326307_dp, &
+        0.18551064074963583_dp, 0.1252709666989293_dp, 0.07325381832347266_dp, &
+        0.037436970381106424_dp, 0.01695134964770663_dp, 0.00681586437097875_dp, &
+        0.0024069637290428034_dp, 0.0007323707523533688_dp, 0.0001878082504673099_dp, &
+        3.97174860345645e-05_dp, 6.78900705519406e-06_dp]
+    real(dp), parameter :: nw_amplitude(16) = [ &
+        0.968854642036252_dp, 0.9691786150354766_dp, 0.9702354912993123_dp, &
+        0.972517757814478_dp, 0.9764514434722997_dp, 0.9821089483481981_dp, &
+        0.9886737871168472_dp, 0.994400289583348_dp, 0.9979271807325227_dp, &
+        0.9994294939643542_dp, 0.9998821608664179_dp, 0.9999817423033927_dp, &
+        0.9999979164251658_dp, 0.9999998302273997_dp, 0.9999999904811595_dp, &
+        0.9999999996482657_dp]
+    real(dp), parameter :: fold_potential(33) = [ &
+        -0.14332069810964979_dp, -0.14342310232455174_dp, -0.14372058037229823_dp, &
+        -0.14418518544194034_dp, -0.14477434673208053_dp, -0.1454362682538622_dp, &
+        -0.14611635788353103_dp, -0.1467637638688929_dp, -0.14733709186459806_dp, &
+        -0.14780850993688813_dp, -0.14816570101402876_dp, -0.14841145333964229_dp, &
+        -0.1485610390787995_dp, -0.14863786458631528_dp, -0.14866813235190204_dp, &
+        -0.14867539549142736_dp, -0.14867588978291416_dp, -0.14706301161371105_dp, &
+        -0.13730245729180268_dp, -0.11952743061296588_dp, -0.0973982667241894_dp, &
+        -0.07459247577029297_dp, -0.053831348008970846_dp, -0.03666029193407603_dp, &
+        -0.0235759948747276_dp, -0.014320863494296742_dp, -0.008217355963830974_dp, &
+        -0.004454461244460733_dp, -0.0022815615669982644_dp, -0.0011045105030444322_dp, &
+        -0.000505577757579842_dp, -0.00021893296783610943_dp, -8.974246808385839e-05_dp]
+    real(dp), parameter :: fold_amplitude(32) = [ &
+        0.9995341131562722_dp, 0.9995539010388593_dp, 0.9995915958963878_dp, &
+        0.9996437047509769_dp, 0.9997055860154614_dp, 0.9997720424418554_dp, &
+        0.9998379477674469_dp, 0.9998988180631243_dp, 0.9999512566608437_dp, &
+        0.9999932262625099_dp, 1.0000241262608036_dp, 1.0000446791865287_dp, &
+        1.0000566693761206_dp, 1.0000623143194332_dp, 1.0000648229731612_dp, &
+        1.0000682775941816_dp, 1.0001463432424393_dp, 1.0001101885035637_dp, &
+        1.0000493247480888_dp, 1.0000075608930412_dp, 0.9999840265694045_dp, &
+        0.9999755866582147_dp, 0.9999768843880215_dp, 0.9999825156753204_dp, &
+        0.9999886900864071_dp, 0.9999935658496597_dp, 0.9999967359128199_dp, &
+        0.9999985118958554_dp, 0.9999993873416639_dp, 0.9999997714260416_dp, &
+        0.9999999225048596_dp, 0.999999976065585_dp]
+    real(dp), parameter :: c_potential(17) = [ &
+        -0.33769029792402644_dp, -0.336295518908496_dp, -0.3282057908989582_dp, &
+        -0.3098838439909671_dp, -0.28053325762379844_dp, -0.241755371172676_dp, &
+        -0.19697130073229285_dp, -0.15062243822100888_dp, -0.10722204291587319_dp, &
+        -0.07040639949401663_dp, -0.04222174494510891_dp, -0.02288273092985546_dp, &
+        -0.011091767273698133_dp, -0.004761935654699148_dp, -0.0017954565028525014_dp, &
+        -0.0005905117365605207_dp, -0.0001685888652409894_dp]
+    real(dp), parameter :: c_amplitude(16) = [ &
+        1.0006305330516259_dp, 1.0004724375875418_dp, 1.0004233229340844_dp, &
+        1.000314041195582_dp, 1.0001851257457497_dp, 1.0000661536789073_dp, &
+        0.9999796755614866_dp, 0.9999352252839488_dp, 0.999927478815188_dp, &
+        0.9999419302353822_dp, 0.9999631971288616_dp, 0.9999810842404143_dp, &
+        0.9999921065794097_dp, 0.999997344524265_dp, 0.9999992857284925_dp, &
+        0.999999846853897_dp]
+    real(dp) :: ion, b(16)
+    integer :: n, k
+
+    keeping%presheath_nodes = 17
+    keeping%presheath_order = 48
+    keeping%far_tau = 10.0_dp
+    keeping%presheath_replacement = 'conserving'
+    lengths = keeping
+    lengths%presheath_replacement = 'distance'
+
+    ! A at 60 degrees with electrons drifting at the ion speed. The valley is below 0 V and so is the edge, so the
+    ! sheath does not see the outer region: wall, valley and edge are those of any replacement law. The time share
+    ! takes nearly all of the current of the distance law; the amplitudes remove the rest.
+    input = flowing(60.0_dp)
+    ion = qe*input%ion_density_m3*input%ion_entry_speed_mps
+    call keeping%solve_presheath(input, 'A', kept, status, message)
+    call ok('conserving A')
+    call check(trim(kept%replacement) == 'conserving', 'result records the conserving replacement')
+    call near(kept%wall_potential_v, 1.1296130246884064_dp, 1e-9_dp, 'conserving A wall')
+    call near(kept%minimum_potential_v, -2.7623346624615177_dp, 1e-9_dp, 'conserving A valley')
+    call near(kept%band_potential_v, -1.9123852168859656_dp, 1e-9_dp, 'conserving A edge')
+    call near(kept%time_share_coefficient, 0.04492494004000998_dp, 1e-9_dp, 'conserving A kappa')
+    n = size(kept%outer_potential_v)
+    call within(kept%outer_tau, [(10.0_dp*(real(k, dp)/16.0_dp)**3, k=0, 16)], 1e-14_dp, 'conserving A outer nodes')
+    call within(kept%outer_potential_v, a_potential, 1e-9_dp, 'conserving A outer potential')
+    call within(kept%outer_amplitude, a_amplitude, 1e-8_dp, 'conserving A amplitudes')
+    b = kept%time_share_coefficient*sqrt(-0.5_dp*(kept%outer_potential_v(2:) + kept%outer_potential_v(:n - 1)))
+    call within(kept%outer_time_share, b/(1.0_dp + b), 1e-13_dp, 'conserving A time share')
+    call near(kept%outer_time_share(1), 0.05840025367147214_dp, 1e-8_dp, 'conserving A time share at the edge')
+    call check(maxval(abs(kept%outer_current_a_m2)) < 1e-9_dp*ion, 'conserving A carries the ion flux at every node')
+    call check(all(kept%outer_potential_v(2:) > kept%outer_potential_v(:n - 1)) .and. kept%outer_potential_v(n) < 0.0_dp, &
+        'conserving A outer potential rises to the far 0 V')
+    call lengths%solve_presheath(input, 'A', plain, status, message)
+    call ok('distance A with drifting electrons')
+    call near(kept%wall_potential_v, plain%wall_potential_v, 1e-12_dp, 'conserving A: decoupled wall')
+    call near(kept%minimum_potential_v, plain%minimum_potential_v, 1e-12_dp, 'conserving A: decoupled valley')
+    call near(kept%band_potential_v, plain%band_potential_v, 1e-12_dp, 'conserving A: decoupled edge')
+    call check(maxval(abs(plain%outer_current_a_m2)) > 5e-3_dp*ion, 'the distance law changes the current')
+
+    ! B_nw at 2.75 eV: the outer potential stays above 0 V, so the rate is that of the distance law and the
+    ! amplitudes carry all of the conservation. Filling the bound band (-band <= E < 0) adds electrons, and the
+    ! amplitudes below 1 take them from what the outward and bound electrons are replaced by.
+    input = wind(2.75_dp, maxwellian_flux(36e-6_dp/qe))
+    ion = qe*input%ion_density_m3*input%ion_entry_speed_mps
+    call keeping%solve_presheath(input, 'B_nw', kept, status, message)
+    call ok('conserving B_nw')
+    call near(kept%wall_potential_v, 9.861649091607527_dp, 1e-9_dp, 'conserving B_nw wall')
+    call near(kept%band_potential_v, 0.3301397582579319_dp, 1e-9_dp, 'conserving B_nw edge')
+    call near(kept%time_share_coefficient, 0.22282881658622006_dp, 1e-9_dp, 'conserving B_nw kappa')
+    call within(kept%outer_potential_v, nw_potential, 1e-9_dp, 'conserving B_nw outer potential')
+    call within(kept%outer_amplitude, nw_amplitude, 1e-8_dp, 'conserving B_nw amplitudes')
+    call check(all(kept%outer_time_share == 0.0_dp), 'conserving B_nw: the rate of the distance law above 0 V')
+    call check(all(kept%outer_amplitude <= 1.0_dp + 1e-9_dp) .and. &
+        all(kept%outer_amplitude(2:) - kept%outer_amplitude(:15) > -1e-9_dp), 'conserving B_nw amplitudes rise to 1')
+    call check(maxval(abs(kept%outer_current_a_m2)) < 1e-9_dp*ion .and. abs(kept%current_residual_a_m2) < 1e-9_dp*ion, &
+        'conserving B_nw carries the ion flux at every node')
+    call check(all(kept%outer_potential_v(2:) < kept%outer_potential_v(:16)) .and. kept%outer_potential_v(17) > 0.0_dp, &
+        'conserving B_nw outer potential falls to the far 0 V')
+
+    ! B_out with a fold edge at 4 eV: the turning region between the edge and the valley is solved with its
+    ! amplitudes, then the profile beyond the valley on nodes - 1 more nodes.
+    input = wind(4.0_dp, maxwellian_flux(36e-6_dp/qe))
+    ion = qe*input%ion_density_m3*input%ion_entry_speed_mps
+    call keeping%solve_presheath(input, 'B_out', kept, status, message)
+    call ok('conserving B_out')
+    call near(kept%wall_potential_v, 9.20373342840833_dp, 1e-9_dp, 'conserving B_out wall')
+    call near(kept%band_potential_v, -0.14332069810964979_dp, 1e-8_dp, 'conserving B_out edge')
+    call near(kept%minimum_potential_v, -0.14867588978291416_dp, 1e-8_dp, 'conserving B_out valley')
+    call near(kept%time_share_coefficient, 0.14390417732658387_dp, 1e-9_dp, 'conserving B_out kappa')
+    call check(size(kept%outer_tau) == 33 .and. kept%minimum_potential_v == kept%outer_potential_v(17), &
+        'conserving B_out: nodes - 1 more nodes beyond the valley')
+    call within(kept%outer_potential_v, fold_potential, 1e-9_dp, 'conserving B_out outer potential')
+    call within(kept%outer_amplitude, fold_amplitude, 1e-8_dp, 'conserving B_out amplitudes')
+    call check(maxval(abs(kept%outer_current_a_m2)) < 1e-9_dp*ion .and. abs(kept%current_residual_a_m2) < 1e-9_dp*ion, &
+        'conserving B_out carries the ion flux at every node')
+    call near(kept%seed%minimum_depth_v, -kept%minimum_potential_v, 1e-12_dp, 'conserving B_out seed depth')
+    call near(kept%seed%minimum_tau, 0.02618145779863574_dp, 1e-8_dp, 'conserving B_out valley distance')
+
+    ! C: the wall is the lowest potential and the outer profile rises from the edge as for A; auto tries C first.
+    input = wind(4.0_dp, maxwellian_flux(0.3e-6_dp/qe))
+    ion = qe*input%ion_density_m3*input%ion_entry_speed_mps
+    call keeping%solve_presheath(input, 'auto', kept, status, message)
+    call ok('conserving auto (C)')
+    call check(trim(kept%branch) == 'C', 'conserving auto solves C first')
+    call near(kept%wall_potential_v, -0.9489244751645355_dp, 1e-12_dp, 'conserving C wall')
+    call near(kept%band_potential_v, -0.33769029792402644_dp, 1e-10_dp, 'conserving C edge')
+    call within(kept%outer_potential_v, c_potential, 1e-9_dp, 'conserving C outer potential')
+    call within(kept%outer_amplitude, c_amplitude, 1e-8_dp, 'conserving C amplitudes')
+    call check(maxval(abs(kept%outer_current_a_m2)) < 1e-9_dp*ion, 'conserving C carries the ion flux at every node')
+
+    ! Electrons without drift bring no net flux from far away, so no height can carry the ion flux.
+    call keeping%solve_presheath(still_wind(30.0_dp), 'A', kept, status, message)
+    call check(status == SHEATH_INVALID_ARGUMENT .and. index(message, 'without current') > 0, &
+        'conserving needs a far reservoir without current')
+    ! A prescribed wall leaves the wall current free, which the far reservoir does not carry.
+    call keeping%solve_presheath_at_wall(input, -0.9_dp, prescribed, status, message)
+    call check(status == SHEATH_INVALID_ARGUMENT .and. size(prescribed) == 0, &
+        'conserving is not solved at a prescribed wall')
+  end subroutine conserving_replacement
+
+  !> still_wind with the electrons drifting at the ion speed, so that the far reservoir carries no current.
+  type(fixed_reservoir_input) function flowing(elevation_deg) result(r)
+    real(dp), intent(in) :: elevation_deg
+    r = still_wind(elevation_deg)
+    r%electrons(1)%drift_mps = r%ion_entry_speed_mps
+  end function flowing
 
   type(fixed_reservoir_input) function still_wind(elevation_deg, temperature_ev) result(r)
     real(dp), intent(in) :: elevation_deg
@@ -506,4 +757,18 @@ contains
       error stop 1
     end if
   end subroutine near
+
+  !> Arrays of the same size that differ by at most tolerance (absolute) in every element.
+  subroutine within(actual, expected, tolerance, label)
+    real(dp), intent(in) :: actual(:), expected(:), tolerance
+    character(len=*), intent(in) :: label
+    if (size(actual) /= size(expected)) then
+      print *, 'FAIL: ', label, size(actual), size(expected)
+      error stop 1
+    end if
+    if (.not. (all(ieee_is_finite(actual)) .and. all(abs(actual - expected) <= tolerance))) then
+      print *, 'FAIL: ', label, maxval(abs(actual - expected))
+      error stop 1
+    end if
+  end subroutine within
 end program test_fixed_reservoir

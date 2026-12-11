@@ -5,7 +5,7 @@ import unittest
 import numpy as np
 from scipy.integrate import quad
 from scipy.optimize import brentq
-from scipy.special import erfcx
+from scipy.special import dawsn, erfcx
 
 from sheath_model import (
     BinnedEmission,
@@ -21,7 +21,8 @@ from sheath_model import (
     turning_field_difference,
 )
 from sheath_model._constants import EPS0, ME, QE
-from sheath_model._outer_kinetics import segment_exponents
+from sheath_model._outer_kinetics import OuterProfile, ScaledProfile, segment_exponents
+from sheath_model.presheath import _Presheath
 
 
 def wind(temperature):
@@ -42,6 +43,13 @@ def still(elevation_deg, temperature=12.0):
     flux = 64e6*normal*np.sqrt(2*QE*2.2/ME)/(2*np.sqrt(np.pi))
     return (FixedReservoir((MaxwellianElectrons(8.7e6, temperature, 0.0),), 8.7e6, 468e3*normal),
             MaxwellianEmission(flux, 2.2))
+
+
+def flowing(elevation_deg, temperature=12.0):
+    """still() with the electrons drifting at the ion speed, so that the far reservoir carries no current."""
+    reservoir, emission = still(elevation_deg, temperature)
+    electrons = MaxwellianElectrons(reservoir.ion_density_m3, temperature, reservoir.ion_speed_mps)
+    return FixedReservoir((electrons,), reservoir.ion_density_m3, reservoir.ion_speed_mps), emission
 
 
 class BranchModelsTest(unittest.TestCase):
@@ -434,7 +442,7 @@ class BranchModelsTest(unittest.TestCase):
 
     def test_distance_replacement_keeps_the_decoupled_sheath(self):
         # A segment's exponent is its length, or the length from a turning point, for every speed.
-        theta, crossed = segment_exponents(np.array([0.5, -0.2, -2.0]), 0.0, 1.0, 0.3, np.sqrt(12.0), True)
+        theta, crossed = segment_exponents(np.array([0.5, -0.2, -2.0]), 0.0, 1.0, 0.3, np.sqrt(12.0), 0.0)
         np.testing.assert_allclose(theta, [0.3, 0.3*0.8, 0.0], rtol=1e-15)
         np.testing.assert_array_equal(crossed, [True, False, False])
         # With a valley below 0 V the sheath does not see the outer region: wall, valley and edge are those of the
@@ -532,8 +540,209 @@ class BranchModelsTest(unittest.TestCase):
         back = 0.5*speed*quad(returned, -band, -1e-9, points=kinks, epsabs=0, epsrel=1e-10, limit=200)[0]
         balance = back + reservoir.inward_flux(0.0) - emission.flux_above(wall - band) - reservoir.ion_flux_m2_s
         self.assertLess(abs(balance)/reservoir.ion_flux_m2_s, 1e-7)
-        with self.assertRaisesRegex(ValueError, "replacement must be time or distance"):
+        with self.assertRaisesRegex(ValueError, "replacement must be time, distance or conserving"):
             solve_presheath(reservoir, emission, "B_nw", replacement="length")
+
+    def test_scaled_targets_with_amplitude_one_are_the_plain_targets(self):
+        # A share between the laws weights their exponents on a crossed segment and on one with a turning point.
+        energy, clock = np.array([0.5, -0.2, -2.0]), np.sqrt(12.0)
+        length = segment_exponents(energy, 0.0, 1.0, 0.3, clock, 0.0)[0]
+        time = segment_exponents(energy, 0.0, 1.0, 0.3, clock, 1.0)[0]
+        np.testing.assert_allclose(time[:2], [2*clock*0.3/(np.sqrt(0.5) + np.sqrt(1.5)), 2*clock*0.3*np.sqrt(0.8)],
+                                   rtol=1e-15)
+        np.testing.assert_allclose(segment_exponents(energy, 0.0, 1.0, 0.3, clock, 0.25)[0], 0.75*length + 0.25*time,
+                                   rtol=1e-15)
+        # The amplitude profile follows every orbit by sweeps over the segments. On a profile with a positive edge,
+        # a valley below 0 V and a hill above it (orbits from the wall, reflected in the sheath, turning on either
+        # side and closed between two turning points) it returns the moments of the closed-form profile.
+        tau = np.array([0.0, 0.1, 0.3, 0.7, 1.5, 3.0])
+        potential = np.array([0.3, 0.1, -0.2, -0.05, 0.1, 0.02])
+        for law in ("time", "distance", "conserving"):
+            orbits = _Presheath(wind(4), MaxwellianEmission(36e-6/QE, 2.2), 48, law)
+            plain = OuterProfile(orbits, tau, potential, 1.0, 5.0, 0.3)
+            scaled = ScaledProfile(orbits, tau, potential, 1.0, 5.0, 0.3, np.ones(5))
+            np.testing.assert_allclose(scaled.densities(), plain.densities(), rtol=1e-12)
+            np.testing.assert_allclose(scaled.node_fluxes(), plain.node_fluxes(), rtol=0, atol=1e-13)
+            self.assertAlmostEqual(scaled.wall_flux(), plain.wall_flux(), places=13)
+            sample = np.array([-0.29, -0.15, -0.04, 0.03, 0.12, 0.25, 1.0])
+            np.testing.assert_allclose(scaled.edge_return(sample), plain.edge_return(sample), rtol=1e-12)
+        # An amplitude scales what the outward electrons relax to, not the incoming far ones.
+        halved = ScaledProfile(orbits, tau[:2], np.array([0.3, 0.2]), 1.0, 5.0, 0.3, [0.5])
+        outward, inward = halved.legs(np.array([1.0]), 1)
+        emitted, target = orbits.photo(1.0, 5.0), orbits.wind(1.0, -1)
+        self.assertAlmostEqual(outward[0], 0.5*target + (emitted - 0.5*target)*np.exp(-0.1), places=14)
+        self.assertAlmostEqual(inward[0], orbits.wind(1.0, 1), places=14)
+
+    def test_conserving_replacement_carries_the_ion_flux_below_0v(self):
+        # A at 60 degrees with electrons drifting at the ion speed. The valley is below 0 V and so is the edge, so the
+        # sheath does not see the outer region: wall, valley and edge are those of any replacement law.
+        reservoir, emission = flowing(60.0)
+        solution = solve_presheath(reservoir, emission, "A", nodes=17, order=48, far_tau=10, replacement="conserving")
+        plain = solve_presheath(reservoir, emission, "A", order=48, far_tau=10, replacement="distance")
+        self.assertEqual(solution.replacement, "conserving")
+        for name in ("wall_potential_v", "minimum_potential_v", "band_potential_v"):
+            self.assertAlmostEqual(getattr(solution, name), getattr(plain, name), places=12)
+        self.assertAlmostEqual(solution.wall_potential_v, 1.1296130, places=6)
+        self.assertAlmostEqual(solution.band_potential_v, -1.9123852, places=6)
+        # kappa of a drifting Maxwellian and cold ions: the far electrons below a small depth psi carry the net flux
+        # (2/3) F'(0) psi^(3/2) and their loss lowers the density by chi psi less than that of the ions.
+        temperature, speed = 12.0, reservoir.speed_unit
+        drift = reservoir.ion_speed_mps/speed
+        x = drift/np.sqrt(temperature)
+        chi = (1 - 2*x*dawsn(x))/temperature - 1/(2*reservoir.ion_energy_ev)
+        slope = 2*drift*reservoir.phase(0.0)/(reservoir.ion_density_m3*temperature)
+        kappa = 2*slope/(3*np.sqrt(temperature)*chi)
+        self.assertAlmostEqual(solution.time_share_coefficient/kappa, 1.0, places=6)
+        self.assertAlmostEqual(kappa, 0.04492494, places=7)
+        outer, taus = solution.outer_potential_v, solution.outer_tau
+        self.assertEqual(outer.size, 17)
+        middle = (outer[1:] + outer[:-1])/2
+        b = solution.time_share_coefficient*np.sqrt(-middle)
+        np.testing.assert_allclose(solution.outer_time_share, b/(1 + b), rtol=1e-12)
+        self.assertAlmostEqual(solution.outer_time_share[0], 0.0584, places=3)
+        # The time share takes nearly all of the current of the distance law; the amplitudes remove the rest.
+        ion = QE*reservoir.ion_flux_m2_s
+        self.assertGreater(np.max(np.abs(plain.outer_current_a_m2)), 5e-3*ion)
+        self.assertLess(np.max(np.abs(solution.outer_current_a_m2)), 1e-9*ion)
+        self.assertLess(np.max(np.abs(solution.outer_amplitude - 1)), 2e-3)
+        self.assertTrue(np.all(np.diff(outer) > 0) and outer[-1] < 0)
+        self.assertGreater(np.interp(1.0, taus, outer) - np.interp(1.0, plain.outer_tau, plain.outer_potential_v), 0.05)
+        # Rebuild the outward electrons orbit by orbit on the rising profile: emission above the valley energy, far
+        # electrons reflected in the sheath below it, and far electrons that turned in the outer region below the
+        # edge energy. Beyond the last node the potential returns linearly to 0 V over max(1, far_tau / 4).
+        outer, amplitude = np.r_[outer, 0.0], np.r_[solution.outer_amplitude, 1.0]
+        widths = np.r_[np.diff(taus), 2.5]
+        share = np.r_[solution.outer_time_share, 0.0]
+        wall, valley, clock = solution.wall_potential_v, solution.minimum_potential_v, np.sqrt(temperature)
+
+        def exponent(energy, j, turning=False):
+            low, high = outer[j], outer[j + 1]
+            if turning:
+                return widths[j]*((1 - share[j])*(energy + high)
+                                  + share[j]*2*clock*np.sqrt(energy + high))/(high - low)
+            return widths[j]*(1 - share[j] + share[j]*2*clock/(np.sqrt(energy + low) + np.sqrt(energy + high)))
+
+        def outward(energy, node):
+            target = reservoir.phase(-np.sqrt(energy))
+            if energy + outer[0] >= 0:
+                value = reservoir.phase(np.sqrt(energy))
+                if energy >= -valley:
+                    value = 2*emission.flux_m2_s/(2.2*speed)*np.exp(-(energy + wall)/2.2)
+                j = 0
+            else:
+                j = np.flatnonzero(outer[:node + 1] + energy < 0)[-1]
+                value = reservoir.phase(np.sqrt(energy))
+                value = amplitude[j]*target + (value - amplitude[j]*target)*np.exp(-exponent(energy, j, True))
+                j += 1
+            for i in range(j, node):
+                value = amplitude[i]*target + (value - amplitude[i]*target)*np.exp(-exponent(energy, i))
+            return value
+
+        for node in (0, 4, 9, 13, 16):
+            phi = outer[node]
+            kinks = np.unique(np.r_[-outer[:node], -valley])
+            net = quad(lambda e: reservoir.phase(np.sqrt(e)) - outward(e, node), -phi, 600, points=kinks[kinks > -phi],
+                       epsabs=0, epsrel=1e-11, limit=600)[0]
+            self.assertLess(abs(0.5*speed*net/reservoir.ion_flux_m2_s - 1), 1e-7)
+            points = np.unique(np.sqrt(np.maximum(np.r_[-outer[:node], -valley] + phi, 0.0)))
+            electrons = quad(lambda v: reservoir.phase(np.sqrt(v*v - phi)) + outward(v*v - phi, node), 0, 80,
+                             points=points, epsabs=0, epsrel=1e-11, limit=600)[0]
+            self.assertLess(abs(electrons/reservoir.ion_density(phi) - 1), 1e-7)
+
+    def test_conserving_replacement_scales_the_targets_above_0v(self):
+        # B_nw at 2.75 eV: the outer potential stays above 0 V, so the rate is that of the distance law and the
+        # amplitudes carry all of the conservation. Filling the bound band (-band <= E < 0) adds electrons, and the
+        # amplitudes below 1 take them from what the outward and bound electrons are replaced by.
+        reservoir, emission = wind(2.75), MaxwellianEmission(36e-6/QE, 2.2)
+        solution = solve_presheath(reservoir, emission, nodes=17, order=48, far_tau=10, replacement="conserving")
+        plain = solve_presheath(reservoir, emission, "B_nw", nodes=17, order=48, far_tau=10, replacement="distance")
+        self.assertEqual(solution.branch, "B_nw")
+        self.assertAlmostEqual(solution.wall_potential_v, 9.8616491, places=6)
+        self.assertAlmostEqual(solution.band_potential_v, 0.3301398, places=6)
+        self.assertAlmostEqual(plain.band_potential_v, 0.330114, places=5)
+        self.assertTrue(np.all(solution.outer_time_share == 0))
+        self.assertAlmostEqual(solution.outer_amplitude[0], 0.968855, places=5)
+        self.assertTrue(np.all(solution.outer_amplitude <= 1 + 1e-9) and np.all(np.diff(solution.outer_amplitude) > -1e-9))
+        ion = QE*reservoir.ion_flux_m2_s
+        self.assertGreater(np.max(np.abs(plain.outer_current_a_m2)), 3e-3*ion)
+        self.assertLess(np.max(np.abs(solution.outer_current_a_m2)), 1e-9*ion)
+        self.assertLess(abs(solution.current_residual_a_m2), 1e-9*ion)
+        outer, taus = np.r_[solution.outer_potential_v, 0.0], solution.outer_tau
+        self.assertTrue(np.all(np.diff(outer) < 0))
+        amplitude, widths = np.r_[solution.outer_amplitude, 1.0], np.r_[np.diff(taus), 2.5]
+        wall, speed, rest = solution.wall_potential_v, reservoir.speed_unit, reservoir.phase(0.0)
+
+        def legs(energy, node):
+            """Outward and inward phase densities at a node: emission relaxing along the path, turned back below 0."""
+            target = reservoir.phase(-np.sqrt(energy)) if energy >= 0 else rest
+            value = 2*emission.flux_m2_s/(2.2*speed)*np.exp(-(energy + wall)/2.2)
+            for j in range(node):
+                value = amplitude[j]*target + (value - amplitude[j]*target)*np.exp(-widths[j])
+            if energy >= 0:
+                return value, reservoir.phase(np.sqrt(energy))
+            back, j = value, node
+            while outer[j + 1] + energy >= 0:
+                back = amplitude[j]*rest + (back - amplitude[j]*rest)*np.exp(-widths[j])
+                j += 1
+            part = widths[j]*(outer[j] + energy)/(outer[j] - outer[j + 1])
+            back = amplitude[j]*rest + (back - amplitude[j]*rest)*np.exp(-2*part)
+            for i in range(j - 1, node - 1, -1):
+                back = amplitude[i]*rest + (back - amplitude[i]*rest)*np.exp(-widths[i])
+            return value, back
+
+        for node in (0, 3, 8, 12, 16):
+            phi = outer[node]
+            kinks = np.sort(-outer[node + 1:-1])
+            net = (quad(lambda e: np.subtract(*legs(e, node)[::-1]), -phi, 0, points=kinks[kinks > -phi], epsabs=0,
+                        epsrel=1e-11, limit=400)[0]
+                   + quad(lambda e: np.subtract(*legs(e, node)[::-1]), 0, 80, epsabs=0, epsrel=1e-11, limit=400)[0])
+            self.assertLess(abs(0.5*speed*net/reservoir.ion_flux_m2_s - 1), 1e-7)
+            points = np.unique(np.sqrt(np.r_[phi - outer[node + 1:], phi]))
+            electrons = quad(lambda v: sum(legs(v*v - phi, node)), 0, 40, points=points, epsabs=0, epsrel=1e-11,
+                             limit=400)[0]
+            self.assertLess(abs(electrons/reservoir.ion_density(phi) - 1), 1e-6)
+
+    def test_conserving_replacement_with_an_outer_valley_and_a_negative_wall(self):
+        # B_out with a fold edge at 4 eV: the turning region between the edge and the valley is solved with its
+        # amplitudes, then the profile beyond the valley on nodes - 1 more nodes.
+        emission = MaxwellianEmission(36e-6/QE, 2.2)
+        reservoir = wind(4)
+        solution = solve_presheath(reservoir, emission, "B_out", nodes=17, order=48, far_tau=10,
+                                   replacement="conserving")
+        plain = solve_presheath(reservoir, emission, "B_out", nodes=17, order=48, far_tau=10, replacement="distance")
+        self.assertEqual(solution.outer_tau.size, 33)
+        self.assertAlmostEqual(solution.wall_potential_v, 9.203733, places=5)
+        self.assertAlmostEqual(solution.band_potential_v, -0.143321, places=5)
+        self.assertAlmostEqual(solution.minimum_potential_v, -0.148676, places=5)
+        self.assertAlmostEqual(solution.minimum_potential_v, solution.outer_potential_v[16], places=12)
+        self.assertLess(abs(solution.band_potential_v - plain.band_potential_v), 2e-5)
+        ion = QE*reservoir.ion_flux_m2_s
+        self.assertGreater(np.max(np.abs(plain.outer_current_a_m2)), 2e-3*ion)
+        self.assertLess(np.max(np.abs(solution.outer_current_a_m2)), 1e-9*ion)
+        self.assertLess(np.max(np.abs(solution.outer_amplitude - 1)), 1e-3)
+        self.assertIsNotNone(solution.outer_well_seed)
+        self.assertAlmostEqual(solution.outer_well_seed.minimum_depth_v, -solution.minimum_potential_v, places=12)
+        # C: the wall is the lowest potential and the outer profile rises from the edge as for A.
+        weak = MaxwellianEmission(0.3e-6/QE, 2.2)
+        solution = solve_presheath(reservoir, weak, nodes=17, order=48, far_tau=10, replacement="conserving")
+        plain = solve_presheath(reservoir, weak, "C", order=48, far_tau=10, replacement="distance")
+        self.assertEqual(solution.branch, "C")
+        self.assertAlmostEqual(solution.wall_potential_v, plain.wall_potential_v, places=12)
+        self.assertAlmostEqual(solution.band_potential_v, plain.band_potential_v, places=12)
+        ion = QE*reservoir.ion_flux_m2_s
+        self.assertGreater(np.max(np.abs(plain.outer_current_a_m2)), 5e-3*ion)
+        self.assertLess(np.max(np.abs(solution.outer_current_a_m2)), 1e-9*ion)
+        self.assertLess(np.max(np.abs(solution.outer_amplitude - 1)), 1e-3)
+
+    def test_conserving_replacement_needs_a_far_reservoir_without_current(self):
+        # Electrons without drift bring no net flux from far away, so no height can carry the ion flux.
+        with self.assertRaisesRegex(ValueError, "without current"):
+            solve_presheath(*still(30.0), "A", replacement="conserving")
+        # The plain laws report their time share and amplitude as well.
+        solution = solve_presheath(*still(30.0), "A", order=48, far_tau=10)
+        self.assertIsNone(solution.time_share_coefficient)
+        self.assertTrue(np.all(solution.outer_time_share == 1) and np.all(solution.outer_amplitude == 1))
+        self.assertEqual(solution.outer_amplitude.size, solution.outer_tau.size - 1)
 
     def test_fold_edge_on_the_valley_is_the_a_solution(self):
         # Above R = 1 (4.7 eV) the turning region closes onto the A solution, with the edge on the valley to the

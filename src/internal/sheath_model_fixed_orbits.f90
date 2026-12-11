@@ -30,8 +30,11 @@ module sheath_model_fixed_orbits
     !> Residence-time clock sqrt(T_ref) [sqrt(eV)]: with replacement in time the outer exponent is
     !! clock * dtau / sqrt(E + phi).
     real(dp) :: clock = 0.0_dp
-    !> True for outer replacement at a fixed rate per length (exponent dtau) instead of per time.
-    logical :: distance = .false.
+    !> Replacement law of the outer region: 'time' (a fixed rate in time), 'distance' (a fixed rate per length) or
+    !! 'conserving' (a time share that follows the local potential, see time_share).
+    character(len=10) :: replacement = 'time'
+    !> kappa [V^-1/2] of the conserving time share a / (1 - a) = kappa sqrt(-phi).
+    real(dp) :: kappa = 0.0_dp
     !> True when no reservoir component drifts.
     logical :: symmetric = .true.
     real(dp), allocatable :: x(:), w(:), q(:), qw(:), tail_q(:), tail_w(:)
@@ -52,6 +55,7 @@ module sheath_model_fixed_orbits
     procedure :: upstream_edge_excess
     procedure :: surface_excess
     procedure :: targets => replacement_targets
+    procedure :: time_share
     procedure :: rich_valleys
   end type fixed_orbits
 
@@ -307,6 +311,22 @@ contains
     real(dp), intent(out) :: outward, inward
     call wind_pair(self, max(energy, 0.0_dp), outward, inward)
   end subroutine replacement_targets
+
+  !> Share of the replacement rate that is fixed in time on a segment with the end potentials low and high [V]:
+  !! 1 for 'time', 0 for 'distance', and b / (1 + b) with b = kappa sqrt(max(0, -(low + high) / 2)) for 'conserving'.
+  elemental real(dp) function time_share(self, low, high) result(share)
+    class(fixed_orbits), intent(in) :: self
+    real(dp), intent(in) :: low, high
+    real(dp) :: b
+    if (self%replacement == 'conserving') then
+      b = self%kappa*sqrt(max(-0.5_dp*(low + high), 0.0_dp))
+      share = b/(1.0_dp + b)
+    else if (self%replacement == 'distance') then
+      share = 0.0_dp
+    else
+      share = 1.0_dp
+    end if
+  end function time_share
 
   !> Depth intervals [lows(k), highs(k)] [V] where a valley below the prescribed wall potential is electron rich
   !! (positive excess at the valley with the emission above the barrier wall + depth escaping). The depths start at

@@ -14,7 +14,7 @@ module sheath_model_fixed_reservoir
   use sheath_model_fixed_orbits, only: fixed_orbits
   use sheath_model_fixed_branch, only: classify_fixed_branch
   use sheath_model_finite_column, only: column_solve, column_states_at
-  use sheath_model_presheath_core, only: presheath_solve
+  use sheath_model_presheath_core, only: presheath_solve, set_replacement
   implicit none
   private
   public :: fixed_reservoir_solver, presheath_branch_order
@@ -24,8 +24,16 @@ module sheath_model_fixed_reservoir
   !! defaults of the Python keywords: points/order of solve_finite_column, nodes/order/far_tau of solve_presheath,
   !! and ratio_tolerance/scan_points of classify_branch. presheath_nodes counts the outer collocation nodes: of the
   !! B_out turning region between the valley and a fold edge, or of the whole outer profile for A with a positive
-  !! valley, B_nw and B_out with a regular edge. presheath_replacement is the replacement law of the outer region,
-  !! 'time' (a fixed rate in time, Python replacement="time") or 'distance' (a fixed rate per length).
+  !! valley, B_nw and B_out with a regular edge. presheath_replacement is the replacement law of the outer region
+  !! (Python replacement): 'time' (a fixed rate in time), 'distance' (a fixed rate per length) or 'conserving'.
+  !! 'conserving' creates no net electrons at any height: the rate is [(1 - a) |v| + a v_ref] / l with the time share
+  !! a / (1 - a) = kappa sqrt(-phi) below 0 V and a = 0 above (kappa follows from the far reservoir), and the targets
+  !! of the outward and the bound (E < 0) electrons carry an amplitude on every interval between outer nodes, set by
+  !! the same electron flux at every node; the incoming far electrons keep their far target. It needs a far reservoir
+  !! without current (net electron flux toward the wall equal to the ion flux within 1e-6) and a zero-current wall
+  !! (solve_presheath), starts each branch from its solution with amplitude 1, and does not solve an A edge at or
+  !! above 0 V over a valley at or below 0 V. It also puts the outer profile of A and C on presheath_nodes nodes, and
+  !! continues a fold-edge B_out on presheath_nodes - 1 more beyond the valley.
   type :: fixed_reservoir_solver
     character(len=13) :: closure = 'presheath'
     real(dp) :: height_m = 0.0_dp
@@ -34,7 +42,7 @@ module sheath_model_fixed_reservoir
     integer :: presheath_nodes = 33
     integer :: presheath_order = 96
     real(dp) :: far_tau = 16.0_dp
-    character(len=8) :: presheath_replacement = 'time'
+    character(len=10) :: presheath_replacement = 'time'
     real(dp) :: ratio_tolerance = 1e-7_dp
     integer :: scan_points = 96
   contains
@@ -125,7 +133,9 @@ contains
   !! of A, B_out, B_nw, C. With auto, B_out is tried only when A is not found, since the two lie on opposite sides
   !! of the local branch criterion. A and B_out start from the depth where the valley below the wall stops being
   !! electron rich, or B_out from seed. A branch that fails is skipped; with an empty array the status is
-  !! SHEATH_NUMERICAL_FAILURE if any branch failed numerically, otherwise SHEATH_NO_PHYSICAL_SOLUTION.
+  !! SHEATH_NUMERICAL_FAILURE if any branch failed numerically, otherwise SHEATH_NO_PHYSICAL_SOLUTION. The conserving
+  !! replacement is not solved at a prescribed wall: it would carry the free wall current to the far reservoir, which
+  !! has none.
   subroutine solve_presheath_at_wall(self, input, wall_potential_v, solutions, status, message, branch, seed)
     class(fixed_reservoir_solver), intent(in) :: self
     type(fixed_reservoir_input), intent(in) :: input
@@ -151,6 +161,8 @@ contains
     status = SHEATH_INVALID_ARGUMENT
     message = 'The prescribed wall potential must be finite.'
     if (.not. ieee_is_finite(wall_potential_v)) return
+    message = 'The conserving replacement is solved only for a zero-current wall (solve_presheath).'
+    if (trim(self%presheath_replacement) == 'conserving') return
     if (trim(selected) /= 'auto') then
       tries(1) = selected
       count = 1
@@ -162,7 +174,8 @@ contains
       count = 3
     end if
     call model%initialize(input, self%presheath_order)
-    model%distance = trim(self%presheath_replacement) == 'distance'
+    call set_replacement(model, self%presheath_replacement, status, message)
+    if (status /= SHEATH_OK) return
     message = ''
     do i = 1, count
       if (trim(selected) == 'auto' .and. trim(tries(i)) == 'B_out' .and. size(solutions) > 0) then
@@ -208,7 +221,8 @@ contains
     call check_presheath(self, input, branch, seed, .false., status, message)
     if (status /= SHEATH_OK) return
     call model%initialize(input, self%presheath_order)
-    model%distance = trim(self%presheath_replacement) == 'distance'
+    call set_replacement(model, self%presheath_replacement, status, message)
+    if (status /= SHEATH_OK) return
     if (trim(branch) /= 'auto') then
       call presheath_solve(model, branch, self%presheath_nodes, self%far_tau, self%ratio_tolerance, self%scan_points, &
           solution, status, message, seed)
@@ -307,8 +321,12 @@ contains
     message = 'Use an odd node count >= 9, quadrature order >= 24 and far_tau in [1, 50].'
     if (self%presheath_nodes < 9 .or. mod(self%presheath_nodes, 2) /= 1 .or. self%presheath_order < 24) return
     if (.not. (self%far_tau >= 1.0_dp .and. self%far_tau <= 50.0_dp)) return
-    message = 'presheath_replacement must be time or distance.'
-    if (trim(self%presheath_replacement) /= 'time' .and. trim(self%presheath_replacement) /= 'distance') return
+    message = 'presheath_replacement must be time, distance or conserving.'
+    select case (trim(self%presheath_replacement))
+    case ('time', 'distance', 'conserving')
+    case default
+      return
+    end select
     message = 'branch must be auto, A, B_out, B_nw or C.'
     select case (trim(branch))
     case ('A', 'B_out', 'B_nw', 'C', 'auto')
