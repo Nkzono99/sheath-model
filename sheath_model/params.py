@@ -80,6 +80,11 @@ class ZhaoParams(_PlasmaScales):
     electron_mass_kg: float = ME
     electron_drift_mode: Literal["full", "normal", "zero"] = "normal"
     ion_drift_mode: Literal["full", "normal"] = "normal"
+    # Background electron density inside the sheath. "orbit" maps the upstream drifting Maxwellian by energy
+    # conservation; "separable" is Zhao et al. (2021) Eq. (5), the drifting Maxwellian in the local velocity times
+    # exp(e*phi/T_e). They agree at upstream and for zero drift. With drift the separable form is not a Vlasov
+    # solution, has no upstream E^2<0 band, and atlases refuse it.
+    electron_distribution: Literal["orbit", "separable"] = "orbit"
 
     @property
     def alpha_rad(self) -> float:

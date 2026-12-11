@@ -6,7 +6,7 @@ module sheath_model_core
   use sheath_model_emission, only: emission_source, DEFAULT_EMISSION, &
       emitted_density, emitted_fluxes, &
       emitted_density_integral, emitted_upper_delta_scaled
-  use sheath_model_orbits, only: electron_density, gauss_x, gauss_w
+  use sheath_model_orbits, only: electron_density, separable_electron_density, gauss_x, gauss_w
   use sheath_model_ions, only: ion_density_ratio
   use sheath_model_constants, only: dp, pi, eps0, qe
   use sheath_model_search, only: sheath_search_options, sheath_continuation_options
@@ -37,6 +37,8 @@ module sheath_model_core
     real(dp) :: u = 0.0d0
     real(dp) :: tau = 0.0d0
     real(dp) :: length_scale_m = 0.0d0
+    !> Background electron density from Zhao et al. (2021) Eq. (5) instead of the energy-conserving orbit map.
+    logical :: separable_electrons = .false.
   end type zhao_params_type
 
   public :: neutral_electron_density, evaluate_zhao_fluxes
@@ -364,7 +366,11 @@ contains
           0.5_dp*p%t_swe_ev*p%mach**2, p%ion_pressure_factor*p%t_swi_ev)
       if (.not. ieee_is_finite(ni)) return
     end if
-    call electron_density(phi/p%tau, phim/p%tau, p%u, free, reflected)
+    if (p%separable_electrons) then
+      call separable_electron_density(phi/p%tau, phim/p%tau, p%u, free, reflected)
+    else
+      call electron_density(phi/p%tau, phim/p%tau, p%u, free, reflected)
+    end if
     ne = density*free
     nr = density*reflected
     if (branch == 'B' .or. (branch == 'A' .and. side == 'lower')) then

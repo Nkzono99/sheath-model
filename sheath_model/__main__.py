@@ -16,12 +16,14 @@ def main() -> None:
     parser.add_argument("--zmax-hat", type=float, default=80.0)
     parser.add_argument("--electron-drift-mode", choices=["full", "normal", "zero"], default="full")
     parser.add_argument("--ion-drift-mode", choices=["full", "normal"], default="full")
+    parser.add_argument("--electron-distribution", choices=["orbit", "separable"], default="orbit")
     args = parser.parse_args()
 
     prm = ZhaoParams(
         sun_elevation_deg=args.alpha,
         electron_drift_mode=args.electron_drift_mode,
         ion_drift_mode=args.ion_drift_mode,
+        electron_distribution=args.electron_distribution,
     )
     solver = SheathSolver(profile=ProfileOptions(zmax_hat=args.zmax_hat))
     profile = solver.solve_profile(prm, branch=args.branch)
@@ -35,6 +37,7 @@ def main() -> None:
     print(f"turning height       = {profile.turning_height_m:.6f} m")
     print(f"electron drift mode  = {prm.electron_drift_mode}")
     print(f"ion drift mode       = {prm.ion_drift_mode}")
+    print(f"electron distribution = {prm.electron_distribution}")
 
 
 if __name__ == "__main__":

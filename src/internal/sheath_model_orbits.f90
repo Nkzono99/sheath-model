@@ -7,7 +7,7 @@ module sheath_model_orbits
 
   private
 
-  public :: electron_density, gauss_x, gauss_w
+  public :: electron_density, separable_electron_density, gauss_x, gauss_w
   !> Abscissae of the 16-point Gauss-Legendre quadrature on [-1,1].
   real(dp), parameter :: gauss_x(16) = [ &
       -0.9894009349916499_dp, -0.9445750230732326_dp, -0.8656312023878318_dp, -0.7554044083550030_dp, &
@@ -47,6 +47,27 @@ contains
     free = local_integral(sqrt(max(0.0_dp, psi - barrier, amin*amin + psi)), upper, psi, u)
     reflected = 2.0_dp*local_integral(sqrt(max(0.0_dp, amin*amin + psi)), cutoff, psi, u)
   end subroutine electron_density
+
+  !> Zhao et al. (2021) Eq. (5): the upstream drifting Maxwellian in the local velocity times exp(psi).
+  !! Arguments and outputs as in electron_density; free electrons move faster than the barrier speed
+  !! s = sqrt(psi - barrier) and reflected ones mirror the inward half below it. It equals electron_density
+  !! at u = 0 and at psi = 0, but for u /= 0 it is not a Vlasov solution: the free flux changes with psi.
+  pure subroutine separable_electron_density(psi, barrier, u, free, reflected)
+    real(dp), intent(in) :: psi, barrier, u
+    real(dp), intent(out) :: free, reflected
+
+    real(dp) :: cutoff, a
+
+    cutoff = sqrt(max(0.0_dp, psi - barrier))
+    a = cutoff - u
+    if (a > 0.0_dp) then
+      ! exp(psi)*erfc(a) = exp(psi - a^2)*erfcx(a), with psi - a^2 = barrier + u*(2*cutoff - u).
+      free = 0.5_dp*exp(barrier + u*(2.0_dp*cutoff - u))*erfc_scaled(a)
+    else
+      free = 0.5_dp*exp(psi)*erfc(a)
+    end if
+    reflected = exp(psi)*(erf(a) + erf(u))
+  end subroutine separable_electron_density
 
   pure real(dp) function local_integral(lower, upper, psi, u) result(value)
     real(dp), intent(in) :: lower, upper, psi, u

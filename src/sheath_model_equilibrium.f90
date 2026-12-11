@@ -51,6 +51,11 @@ module sheath_model_equilibrium
     real(dp) :: electron_mass_kg = electron_mass
     character(len=6) :: electron_drift_mode = 'normal'
     character(len=6) :: ion_drift_mode = 'normal'
+    !> Background electron density inside the sheath: 'orbit' maps the upstream drifting Maxwellian by energy
+    !! conservation; 'separable' is Zhao et al. (2021) Eq. (5), the drifting Maxwellian in the local velocity
+    !! times exp(e*phi/T_e). They agree at upstream and for zero drift. With drift the separable form is not a
+    !! Vlasov solution, has no upstream E^2<0 band, and is refused by atlases and matching conditions.
+    character(len=9) :: electron_distribution = 'orbit'
   end type zhao_equilibrium_input
 
   !> Accepted J=0 root, fluxes and current in SI units, with dimensionless residual_norm.
@@ -202,6 +207,8 @@ contains
     if (input%electron_drift_mode /= 'normal' .and. input%electron_drift_mode /= 'full' .and. &
         input%electron_drift_mode /= 'zero') return
     if (input%ion_drift_mode /= 'normal' .and. input%ion_drift_mode /= 'full') return
+    message = 'Electron distribution must be orbit or separable.'
+    if (input%electron_distribution /= 'orbit' .and. input%electron_distribution /= 'separable') return
 
     sine_elevation = sin(input%sun_elevation_deg*pi/180.0_dp)
     plasma = plasma_input(ion_density_m3=input%ion_density_m3, electron_temperature_ev=input%electron_temperature_ev, &
@@ -216,6 +223,7 @@ contains
     message = 'Zero normal ion drift is degenerate; use a positive elevation or explicit full ion drift.'
     if (plasma%ion_entry_speed_mps <= 0.0_dp) return
     call prepare_plasma_params(plasma, p, status, message, density_scale_m3=input%photoelectron_reference_density_m3)
+    p%separable_electrons = input%electron_distribution == 'separable'
   end subroutine prepare_solar_params
 
   !> Solve the J=0 closure for the plasma inputs and return a physically admissible equilibrium.
@@ -254,6 +262,11 @@ contains
       if (.not. atlas%valid()) then
         status = SHEATH_INVALID_ARGUMENT
         message = 'Invalid atlas or continuation options.'
+        return
+      end if
+      if (p%separable_electrons) then
+        status = SHEATH_INVALID_ARGUMENT
+        message = 'The atlas key describes the orbit electron map; separable electrons cannot use an atlas.'
         return
       end if
     end if
@@ -405,6 +418,8 @@ contains
     if (limit < 1) return
     if (present(atlas)) then
       if (.not. atlas%valid()) return
+      message = 'The atlas key describes the orbit electron map; separable electrons cannot use an atlas.'
+      if (p%separable_electrons) return
     end if
     use_deflation = .true.
     if (present(deflation)) use_deflation = deflation
@@ -459,6 +474,8 @@ contains
         search_options=search_options, continuation_options=continuation_options)
     if (status /= SHEATH_OK) return
     status = SHEATH_INVALID_ARGUMENT
+    message = 'The atlas key describes the orbit electron map; separable electrons cannot use an atlas.'
+    if (p%separable_electrons) return
     message = 'Atlas requires valid controls and a converged, physical A/B/C root.'
     if (.not. atlas%valid() .or. .not. root%valid .or. index('ABC', root%branch) == 0) return
     if (present(component)) then
@@ -516,6 +533,10 @@ contains
         allocate (current, source=inputs(i))
         call prepare_params(current, p, local_status, message, &
             search_options=search_options, continuation_options=continuation_options)
+        if (local_status == SHEATH_OK .and. p%separable_electrons) then
+          local_status = SHEATH_INVALID_ARGUMENT
+          message = 'The atlas key describes the orbit electron map; separable electrons cannot use an atlas.'
+        end if
         if (local_status /= SHEATH_OK) then
           status = local_status
           if (present(report)) report = outcomes

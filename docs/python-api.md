@@ -102,6 +102,7 @@ print(f"VDF grid points={len(vdf['swe']['vz_mps'])}")
 | `ion_mass_kg`, `electron_mass_kg` | 陽子・電子質量 | 粒子質量 |
 | `electron_drift_mode` | `"normal"` | `"normal"`, `"full"`, `"zero"`（無ドリフトの A / C には `"zero"` を指定） |
 | `ion_drift_mode` | `"normal"` | `"normal"`, `"full"` |
+| `electron_distribution` | `"orbit"` | 背景電子の分布。`"orbit"`（上流の分布をエネルギー保存で運ぶ）または `"separable"`（Zhao et al. 2021 の式 (5)。[分離形](model.md#分離形)）。`"separable"` は解マップを付けたソルバーでは `ValueError` |
 
 両入力型とも、読み取り専用の導出プロパティとして `length_scale_m`、`density_scale_m3`、`v_swe_th_mps`、`v_emission_th_mps`、`cs_mps`、`mach`、`u`、`tau` を持ちます（`ZhaoParams` はさらに `alpha_rad`, `normal_wind_speed_mps`, `electron_drift_mps`, `ion_entry_speed_mps`, `emission_density_m3`, `emission_temperature_ev` を提供します）。
 
@@ -186,7 +187,7 @@ Fortran と同一です（`method="parameter"` または `"arclength"`, `initial
 | `density` | 配列を保持する `DensityResult` |
 | `turning_height_m` | Type A の極小高さ [m]（B / C は `-1.0`） |
 | `sample(z, *, unit="m") -> dict` | 位置 `z` での局所状態（電位・電場・枝の区間・カットオフ速度・各集団の密度） |
-| `fluxes(z, *, unit="m") -> dict` | 位置 `z` での正確な軌道流束・電流・平均速度（表示格子ではなく分布積分で計算） |
+| `fluxes(z, *, unit="m") -> dict` | 位置 `z` での正確な軌道流束・電流・平均速度（表示格子ではなく分布積分で計算）。`electron_distribution="separable"` では、背景電子の流束はその位置の分布の流束で、位置によって変わる |
 | `vdf(z, *, species="all", unit="m", n_v=4001, n_sigma=6.0, ion_sigma_frac=0.03) -> dict` | 位置 `z` での 1 次元速度分布関数 $`g(v_z)`$（$`\int g\,dv_z = n(z)`$） |
 
 - 位置 `z` の単位は既定で `"m"` です。無次元位置を渡す場合は `unit="hat"` を明示します。計算区間外は `ValueError` です。
@@ -343,6 +344,7 @@ python -m sheath_model --branch A --alpha 60 --electron-drift-mode zero --ion-dr
 | `--zmax-hat` | float（無次元高さ上限） | `80.0` |
 | `--electron-drift-mode` | `full`, `normal`, `zero` | **`full`** |
 | `--ion-drift-mode` | `full`, `normal` | **`full`** |
+| `--electron-distribution` | `orbit`, `separable` | `orbit` |
 
 > [!WARNING]
 > CLI のドリフトモードの既定値は **`full`** であり、`ZhaoParams` の既定値（`normal`）とも異なります。正ドリフトの Type A / C は棄却されるため（[物理モデル](model.md#ドリフトのある-ac-と上流の帯)）、通常は `--electron-drift-mode zero` を明示してください。

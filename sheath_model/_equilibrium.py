@@ -140,7 +140,8 @@ class EquilibriumProblem(SheathPhysics):
         return True
 
     def _excludes_drifting_branch(self, branch):
-        return (branch in ("A", "C") and self.p.u > 0 and self.search.upstream_band_tolerance <= 0
+        return (branch in ("A", "C") and self.p.u > 0 and not self.separable_electrons
+                and self.search.upstream_band_tolerance <= 0
                 and self.search.upstream_field_floor_v_m <= 0)
 
     def _continue_from_atlas(self, branch, atlas, options, diagnostics):
