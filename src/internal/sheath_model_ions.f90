@@ -15,10 +15,16 @@ contains
     real(dp), intent(in) :: entry_energy_ev, pressure_energy_ev
     real(dp) :: gap, difference
     integer :: n
-    value = ieee_value(0.0_dp, ieee_quiet_nan)
-    if (.not. all(ieee_is_finite([entry_energy_ev, pressure_energy_ev]))) return
-    if (entry_energy_ev <= 0.0_dp .or. pressure_energy_ev < 0.0_dp) return
-    if (2.0_dp*entry_energy_ev <= pressure_energy_ev) return
+    ! Some Fortran runtimes raise IEEE_INVALID when constructing a quiet
+    ! NaN. Do so only when the ion branch really is undefined.
+    if (.not. all(ieee_is_finite([entry_energy_ev, pressure_energy_ev]))) then
+      value = ieee_value(0.0_dp, ieee_quiet_nan)
+      return
+    end if
+    if (pressure_energy_ev < 0.0_dp .or. entry_energy_ev <= 0.5_dp*pressure_energy_ev) then
+      value = ieee_value(0.0_dp, ieee_quiet_nan)
+      return
+    end if
     value = entry_energy_ev
     if (pressure_energy_ev == 0.0_dp) return
     gap = (2.0_dp*entry_energy_ev - pressure_energy_ev)/pressure_energy_ev
@@ -39,12 +45,16 @@ contains
     real(dp), intent(in) :: potential_v, entry_energy_ev, pressure_energy_ev
     real(dp) :: critical, lower, upper, midpoint, residual, argument, exponential_difference
     integer :: iteration
-    value = ieee_value(0.0_dp, ieee_quiet_nan)
     critical = ion_critical_potential(entry_energy_ev, pressure_energy_ev)
-    if (.not. ieee_is_finite(critical) .or. .not. ieee_is_finite(potential_v)) return
-    if (potential_v > critical) return
+    if (.not. ieee_is_finite(critical) .or. .not. ieee_is_finite(potential_v)) then
+      value = ieee_value(0.0_dp, ieee_quiet_nan)
+      return
+    end if
+    if (potential_v > critical .or. (pressure_energy_ev == 0.0_dp .and. potential_v == critical)) then
+      value = ieee_value(0.0_dp, ieee_quiet_nan)
+      return
+    end if
     if (pressure_energy_ev == 0.0_dp) then
-      if (potential_v >= critical) return
       value = 1.0_dp/sqrt(1.0_dp - potential_v/entry_energy_ev)
       return
     end if

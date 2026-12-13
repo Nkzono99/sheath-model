@@ -5,7 +5,7 @@ module sheath_model_quadrature
   use sheath_model_constants, only: dp, pi
   implicit none
   private
-  public :: gauss_legendre_unit, brent_root, scalar_function
+  public :: gauss_legendre_unit, dawson, brent_root, scalar_function
   public :: cubic_spline, build_cubic_spline, cumulative_trapezoid, adaptive_integral, sort_unique
 
   abstract interface
@@ -61,6 +61,31 @@ contains
       w(n + 1 - i) = w(i)
     end do
   end subroutine gauss_legendre_unit
+
+  !> Positive Taylor series up to 7, then the decreasing part of the
+  !! asymptotic expansion. The latter avoids an exponential overflow.
+  pure elemental real(dp) function dawson(x) result(value)
+    real(dp), intent(in) :: x
+    real(dp) :: term
+    integer :: j
+    if (abs(x) <= 7) then
+      term = x*exp(-x*x)
+      value = term
+      do j = 1, 180
+        term = term*(x*x/j)*(2*j - 1)/(2*j + 1)
+        value = value + term
+        if (abs(term) <= epsilon(value)*abs(value)) exit
+      end do
+    else
+      term = 0.5_dp/x
+      value = term
+      do j = 1, 48
+        term = term*((j - 0.5_dp)/x)/x
+        value = value + term
+        if (abs(term) <= epsilon(value)*abs(value)) exit
+      end do
+    end if
+  end function dawson
 
   !> Brent's method on a sign-changing bracket [a, b]; ok is false without a sign change or a finite root.
   !! Tolerance is xtol + 4 eps |x|, as in scipy.optimize.brentq.

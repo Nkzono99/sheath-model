@@ -1,6 +1,7 @@
 ! SPDX-License-Identifier: MIT
 !> Couple a simulator's top plane to a fixed-reservoir outer sheath: plane conditions, an outflow source,
-!! an outer update, and a checkpoint round trip. Pass finite_column or presheath (default) as the argument.
+!! an outer update, and a checkpoint round trip. Pass the closure as the argument: steady_sphere (default, with the
+!! default lunar geometry), steady_disk, presheath or finite_column.
 !! The outflow histogram is synthetic here; a simulator accumulates it from the electrons that cross its
 !! matching plane outward during a window.
 program fixed_matching_plane
@@ -21,11 +22,12 @@ program fixed_matching_plane
   character(len=1024) :: message
   character(len=16) :: closure
 
-  closure = 'presheath'
+  closure = 'steady_sphere'
   if (command_argument_count() > 0) call get_command_argument(1, closure)
 
-  ! Far reservoir at 0 V: a drifting Maxwellian (4 eV, 400 km/s toward the plane) and supersonic warm ions.
-  reservoir%electrons = [maxwellian_electrons(20e6_dp, 4.0_dp, 400e3_dp)]
+  ! Far reservoir at 0 V: a drifting Maxwellian (12 eV, 400 km/s toward the plane) and supersonic warm ions.
+  ! The steady closures need a neutral wind without current: the electron drift equals the ion speed.
+  reservoir%electrons = [maxwellian_electrons(20e6_dp, 12.0_dp, 400e3_dp)]
   reservoir%ion_density_m3 = 20e6_dp
   reservoir%ion_entry_speed_mps = 400e3_dp
   reservoir%ion_temperature_ev = 10.0_dp
@@ -97,5 +99,7 @@ contains
         plane%ion_inward_flux_m2_s, plane%emitted_escape_flux_m2_s, '; J [A/m^2]:', plane%net_current_a_m2
     if (size(plane%replaced_return_flux_m2_s) > 0) print '(a,es12.4,a,i0,a)', '  replaced return flux: ', &
         sum(plane%replaced_return_flux_m2_s), ' m^-2 s^-1 in ', size(plane%replaced_return_flux_m2_s), ' bins'
+    if (size(plane%exterior_inward_flux_m2_s) > 0) print '(a,i0,a,f9.4,a)', '  edge distribution: ', &
+        size(plane%exterior_inward_flux_m2_s), ' bins from E = ', plane%exterior_inward_energy_edges_ev(1), ' eV'
   end subroutine report
 end program fixed_matching_plane

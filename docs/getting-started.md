@@ -17,7 +17,24 @@
 
 ### 最初の計算を実行する
 
-リポジトリ直下で、付属の実行例 `fixed_entry` を動かします。
+リポジトリ直下で、既定の [定常接続モデル](model/steady/index.md#steady-connection) の実行例 `steady_sphere` を動かします。
+
+```bash
+fpm run --example steady_sphere
+```
+
+遠方の太陽風（電子 12 eV・400 km/s、イオン 10 eV、20 cm⁻³）の下で 36 µA/m² の光電子（2.2 eV）を放出する月の昼側を、既定の幾何（月の半径、横流れ 330.9 km/s、太陽天頂）で解き、次の出力を得ます。
+
+```text
+wall    3.787 V, valley   -4.511 V at   9.55 m, edge   -4.005 V
+potential [V] at 0 m, valley, 100 m, 100 km, 10^4 km:    3.787   -4.511   -4.004   -3.963   -0.717
+```
+
+壁は正で、9.55 m の高さに電位の谷（Type A）があり、その上の準中性の端は約 −4 V です。高さ 100 km でも端の電位に近く、月半径の程度の高さ（10⁴ km で −0.72 V）にかけて遠方の 0 V へ戻ります。ソースコードは [example/steady_sphere.f90](../example/steady_sphere.f90)、呼び出しの詳細は [Fortran API 第 9 節](fortran-api.md#steady-connection) です。
+
+#### Zhao モデルの計算
+
+付属の実行例 `fixed_entry` は [Zhao モデル](model/zhao/index.md) を解きます。
 
 ```bash
 fpm run --example fixed_entry
@@ -110,14 +127,11 @@ gfortran host.o /path/to/sheath-model-install/lib/libsheath-model.a -o host
 - 依存パッケージ（NumPy・SciPy）はインストール時に自動で入ります。
 - Python パッケージは Fortran 実装とは独立した純 Python（NumPy / SciPy）実装です。
 
-リポジトリ直下でインストールし、Fortran 版と同じ条件を解く例を実行します（[examples/fixed_entry.py](../examples/fixed_entry.py)）。
+リポジトリ直下でインストールします。
 
 ```bash
 python -m pip install -e .
-python examples/fixed_entry.py
 ```
-
-出力は Fortran の `fixed_entry` と一致します（表面電位 `3.84015185 V`、極小電位 `-0.33170306 V`）。
 
 図の描画スクリプト（`examples/plot_*.py`）を使う場合は、`plot` オプション付きで Matplotlib も導入します。
 
@@ -126,6 +140,37 @@ python -m pip install -e '.[plot]'
 ```
 
 ### 最小限のコード例
+
+Fortran の `steady_sphere` と同じ条件を定常接続モデルで解く例です（結果も同じです）。
+
+```python
+from scipy.constants import elementary_charge
+from sheath_model import FixedReservoir, MaxwellianElectrons, MaxwellianEmission, solve_steady_sphere
+
+wind = FixedReservoir(
+    (MaxwellianElectrons(density_m3=20e6, temperature_ev=12.0, drift_mps=400e3),),
+    ion_density_m3=20e6,
+    ion_speed_mps=400e3,
+    ion_temperature_ev=10.0,
+)
+emission = MaxwellianEmission(flux_m2_s=36e-6 / elementary_charge, temperature_ev=2.2)
+sheath = solve_steady_sphere(wind, emission)     # 半径・横流れ・太陽天頂角は既定
+layer = sheath.layer
+print(f"wall {layer.wall_potential_v:.3f} V, valley {layer.minimum_potential_v:.3f} V, edge {layer.edge_potential_v:.3f} V")
+print(sheath.profile_at([0.0, 100.0, 1e5, 1e7]).potential_v)
+```
+
+- 遠方の風は電子が Maxwell 分布の和で、中性かつ電流 0（電子のドリフトの流束がイオンの流束に等しい）である必要があります。
+- 放出の流束は表面の実面積あたりで、太陽天頂角による減衰を含めて与えます。`solar_cosine`（既定 1）は外側の幾何だけを変えます（[既定の幾何](model/steady/index.md#steady-defaults)）。
+- 返る量と関数の一覧は [Python API Part 1](python-api.md#steady-connection) です。
+
+#### Zhao モデルの計算
+
+[examples/fixed_entry.py](../examples/fixed_entry.py) は Fortran の `fixed_entry` と同じ条件を Zhao モデルで解きます（表面電位 `3.84015185 V`、極小電位 `-0.33170306 V`）。
+
+```bash
+python examples/fixed_entry.py
+```
 
 太陽高度入力（`ZhaoParams`）でプロファイルと表面での粒子流束を計算する例です。
 

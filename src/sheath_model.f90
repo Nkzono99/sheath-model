@@ -1,14 +1,17 @@
 ! SPDX-License-Identifier: MIT
-!> Standalone sheaths above an electron-emitting boundary, with fixed-entry or solar-illumination inputs.
-!! J=0, prescribed E_H, and static potential evaluation support spectral sources.
-!! Fixed-reservoir sheaths keep the far electron distribution and close it with a finite 0 V column or an outer
-!! region with electron replacement.
-!! Matching conditions describe either outer sheath on a simulator's boundary plane.
+!> Sheaths above an electron-emitting surface in a flowing plasma.
+!! The steady connected model (default) joins the sheath over a sunlit sphere or disk to the
+!! solar wind through a magnetized exterior with transverse flow. The fixed-reservoir model holds
+!! the far electron distribution fixed (finite 0 V column or replacement outer region); the Zhao
+!! model solves J=0, prescribed E_H, and static potentials with fixed-entry or solar inputs.
+!! Further tools check the steady assumptions (necessary conditions, a time-dependent plane) and
+!! handle oblique fields and three-dimensional geometry.
+!! Matching conditions describe any of the outer models on a simulator's boundary plane.
 !! Public quantities use SI units except temperatures/normal energies [eV] and solar elevation [degrees].
 !! The potential reference is zero at infinity; +z points from the boundary toward upstream.
 !! Check status against SHEATH_OK before using results; message provides diagnostic details.
 module sheath_model
-  use sheath_model_emission, only: emission_source, maxwellian_emission, binned_emission, &
+  use sheath_model_emission, only: emission_source, maxwellian_emission, binned_emission, lambertian_emission, &
       log_energy_edges, energy_bin, observed_outflow_source, log_energy_bin_count, log_energy_bin, &
       emitted_fluxes, LOG_ENERGY_DEFAULT_LOWEST_EV, LOG_ENERGY_DEFAULT_DECADES, &
       LOG_ENERGY_DEFAULT_BINS_PER_DECADE, LOG_ENERGY_DEFAULT_BINS
@@ -30,9 +33,28 @@ module sheath_model
   use sheath_model_matching_iteration, only: sheath_matching_iteration
   use sheath_model_search, only: sheath_search_options, sheath_search_diagnostics, sheath_continuation_options
   use sheath_model_atlas, only: sheath_equilibrium_atlas, sheath_field_atlas, sheath_atlas_options, sheath_atlas_point
-  use sheath_model_reservoir, only: reservoir_electrons, maxwellian_electrons, kappa_electrons, fixed_reservoir_input
+  use sheath_model_reservoir, only: reservoir_electrons, maxwellian_electrons, kappa_electrons, fixed_reservoir_input, &
+      kinetic_wind_input
+  use sheath_model_steady, only: steady_outflow, steady_outflow_above, inflow_balance, steady_inflow_balance, &
+      steady_density_lower_bound, valley_density_upper_bound, ion_reflection_bound, steady_ion_reflection_bound
   use sheath_model_fixed_results, only: fixed_branch_criterion, finite_column_result, outer_well_seed, presheath_result
   use sheath_model_fixed_reservoir, only: fixed_reservoir_solver
+  use sheath_model_connection, only: connection_options, connection_result, energy_barriers, &
+      kinetic_energy_budget, solve_connection
+  use sheath_model_magnetized, only: gyrotropic_electrons, gyrotropic_wind, lambertian_spectrum, magnetized_options, &
+      magnetized_result, return_response, solve_magnetized_connection
+  use sheath_model_modes, only: mode_field, planar_charge_mode, spherical_charge_mode
+  use sheath_model_momentum, only: column_voltage, reconstruct_column_voltage
+  use sheath_model_projected, only: projection_weights, disk_projection_weights, sphere_projection_weights
+  use sheath_model_projected, only: steady_sheath, steady_profile, exterior_plane, solve_steady_disk, solve_steady_sphere
+  use sheath_model_projected, only: STEADY_DEFAULT_RADIUS_M, STEADY_DEFAULT_TRANSVERSE_SPEED_MPS, &
+      STEADY_DEFAULT_SOLAR_COSINE
+  use sheath_model_valley, only: inner_layer, high_mach_valley, estimate_high_mach_valley, similarity_drop_lower_bound
+  use sheath_model_geometry, only: magnetic_connection, ballistic_source, electron_projection, trace_magnetic_connection, &
+      electron_crossing, trace_electron_orbit, sheath_transit
+  use sheath_model_exterior, only: planar_exterior, exterior_flight
+  use sheath_model_gyro, only: gyro_escape, maxwellian_gyro_escape
+  use sheath_model_spherical, only: spherical_response, linear_spherical_response
   use sheath_model_fixed_matching, only: fixed_reservoir_matching_conditions, fixed_reservoir_matching_iteration, &
       evaluate_matching_conditions, plane_electron_access_energy_ev, plane_ion_access_energy_ev, &
       plane_electron_escape_threshold_ev, plane_ion_escape_threshold_ev, plane_electron_inward_flux_m2_s, &
@@ -41,7 +63,7 @@ module sheath_model
 
   private
 
-  public :: emission_source, maxwellian_emission, binned_emission
+  public :: emission_source, maxwellian_emission, binned_emission, lambertian_emission
   public :: log_energy_edges, energy_bin, observed_outflow_source, log_energy_bin_count, log_energy_bin
   public :: emitted_fluxes
   public :: LOG_ENERGY_DEFAULT_LOWEST_EV, LOG_ENERGY_DEFAULT_DECADES, LOG_ENERGY_DEFAULT_BINS_PER_DECADE
@@ -62,6 +84,24 @@ module sheath_model
   public :: sheath_equilibrium_atlas, sheath_atlas_options, sheath_atlas_point, sheath_continuation_options
   public :: sheath_field_atlas
   public :: reservoir_electrons, maxwellian_electrons, kappa_electrons, fixed_reservoir_input
+  public :: ion_reflection_bound, steady_ion_reflection_bound
+  public :: steady_outflow, steady_outflow_above, inflow_balance, steady_inflow_balance, steady_density_lower_bound
+  public :: valley_density_upper_bound
+  public :: kinetic_wind_input, connection_options, connection_result, energy_barriers, &
+      kinetic_energy_budget, solve_connection
+  public :: gyrotropic_electrons, gyrotropic_wind, lambertian_spectrum, magnetized_options, magnetized_result
+  public :: return_response, solve_magnetized_connection
+  public :: mode_field, planar_charge_mode, spherical_charge_mode
+  public :: column_voltage, reconstruct_column_voltage
+  public :: projection_weights, disk_projection_weights, sphere_projection_weights
+  public :: steady_sheath, steady_profile, exterior_plane, solve_steady_disk, solve_steady_sphere
+  public :: STEADY_DEFAULT_RADIUS_M, STEADY_DEFAULT_TRANSVERSE_SPEED_MPS, STEADY_DEFAULT_SOLAR_COSINE
+  public :: inner_layer, high_mach_valley, estimate_high_mach_valley, similarity_drop_lower_bound
+  public :: magnetic_connection, ballistic_source, electron_projection, trace_magnetic_connection
+  public :: electron_crossing, trace_electron_orbit, sheath_transit
+  public :: spherical_response, linear_spherical_response
+  public :: planar_exterior, exterior_flight
+  public :: gyro_escape, maxwellian_gyro_escape
   public :: fixed_reservoir_solver, fixed_branch_criterion, finite_column_result, outer_well_seed, presheath_result
   public :: fixed_reservoir_matching_conditions, fixed_reservoir_matching_iteration, plane_electron_reflection_threshold_ev
 end module sheath_model
