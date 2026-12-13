@@ -7,7 +7,7 @@ module sheath_model_emission
   use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT
   implicit none
   private
-  public :: emission_source, maxwellian_emission, binned_emission
+  public :: emission_source, maxwellian_emission, binned_emission, lambertian_emission
   public :: validate_emission, emitted_density, emitted_fluxes
   public :: emitted_density_integral, emitted_sqrt_coefficient
   public :: emitted_upper_delta_scaled
@@ -15,7 +15,7 @@ module sheath_model_emission
   public :: write_emission_source, read_emission_source, emission_definition
 
   !> Outward boundary distribution: analytic Maxwellian or piecewise constant dGamma/dK.
-  !! Construct with maxwellian_emission or binned_emission; no history is stored.
+  !! Construct with maxwellian_emission, binned_emission or lambertian_emission.
   type :: emission_source
     private
     logical :: binned = .false.
@@ -110,6 +110,36 @@ contains
     source%edges_ev = energy_edges_ev
     source%flux_m2_s = bin_flux_m2_s
   end function
+
+  !> Project a total energy spectrum onto the surface normal. Supply ascending
+  !! edges [eV] and integrated outward number fluxes [m^-2 s^-1] for the whole
+  !! hemisphere. Assume constant phase-space density in each shell, hence
+  !! dGamma/dE proportional to E and a cosine law for angular flux. Projected
+  !! bin integrals are exact on the same edges with zero prepended if needed.
+  !! Use fine bins to resolve the shape inside those bins.
+  function lambertian_emission(total_energy_edges_ev, bin_flux_m2_s) result(source)
+    real(dp), intent(in) :: total_energy_edges_ev(:), bin_flux_m2_s(:)
+    type(emission_source) :: source
+    integer(i32) :: status
+    character(len=128) :: message
+    integer :: i
+    real(dp) :: q, tail
+    source = binned_emission(total_energy_edges_ev, bin_flux_m2_s)
+    call validate_emission(source, status, message)
+    if (status /= SHEATH_OK) return  ! Keep invalid input for the solver's usual validation.
+    if (total_energy_edges_ev(1) > 0) then
+      source%edges_ev = [0.0_dp, total_energy_edges_ev]
+      source%flux_m2_s = [0.0_dp, bin_flux_m2_s]
+    end if
+    ! K = E cos²(theta) is uniform on [0,E]. The projected dGamma/dK
+    ! is piecewise linear. Integrate it from high to low energies.
+    tail = 0
+    do i = size(source%flux_m2_s), 1, -1
+      q = source%flux_m2_s(i)/(source%edges_ev(i + 1) + source%edges_ev(i))
+      source%flux_m2_s(i) = (source%edges_ev(i + 1) - source%edges_ev(i))*(q + 2*tail)
+      tail = tail + q
+    end do
+  end function lambertian_emission
 
   !> Normal-energy edges [eV]: [0, lowest) followed by bins_per_decade log bins per decade up to lowest*10**decades.
   !! Defaults are the LOG_ENERGY_DEFAULT_* constants (1 meV to 1 keV, 24 bins per decade, 145 bins).

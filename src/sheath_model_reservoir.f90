@@ -5,16 +5,16 @@
 module sheath_model_reservoir
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   use sheath_model_constants, only: dp, i32, pi, qe, electron_mass, proton_mass
-  use sheath_model_status, only: SHEATH_INVALID_ARGUMENT
+  use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT
   use sheath_model_emission, only: emission_source, validate_emission, DEFAULT_EMISSION
   use sheath_model_ions, only: ion_critical_potential
   use sheath_model_quadrature, only: gauss_legendre_unit
   implicit none
   private
   public :: reservoir_electrons, maxwellian_electrons, kappa_electrons
-  public :: fixed_reservoir_input, validate_fixed_reservoir
+  public :: kinetic_wind_input, validate_kinetic_wind
+  public :: fixed_reservoir_input, validate_fixed_reservoir, validate_connection_wind
   public :: reservoir_phase, reservoir_inward_flux, reservoir_passing_density, reservoir_speed_unit
-
   !> One upstream electron component. kappa = 0 is a Maxwellian with normal drift drift_mps (positive toward the
   !! wall); kappa > 1 is a centered kappa distribution with core temperature temperature_ev and zero drift.
   type :: reservoir_electrons
@@ -23,6 +23,17 @@ module sheath_model_reservoir
     real(dp) :: drift_mps = 0.0_dp
     real(dp) :: kappa = 0.0_dp
   end type reservoir_electrons
+
+  !> Maxwellian electron mixture and a single Maxwellian of singly charged
+  !! ions. Neutrality and zero current set ion density and inward drift.
+  !! Both signs of ion velocity are resolved. No sonic constraint applies.
+  type :: kinetic_wind_input
+    type(reservoir_electrons), allocatable :: electrons(:)
+    real(dp) :: ion_temperature_ev = 0.0_dp  ! Required, strictly positive.
+    real(dp) :: ion_mass_kg = proton_mass
+    real(dp) :: electron_mass_kg = electron_mass
+    type(emission_source) :: emission = DEFAULT_EMISSION
+  end type kinetic_wind_input
 
   !> Far reservoir at 0 V and the emitted source at the boundary. SI units except temperatures [eV].
   !! Ion fields have the same meaning and defaults as plasma_input.
@@ -70,7 +81,7 @@ contains
     if (size(input%electrons) < 1) return
     message = 'Electron components need finite positive density and temperature; kappa is 0 or above 1, '// &
         'and kappa components have no drift.'
-    do i = 1, size(input%electrons)
+    do i = lbound(input%electrons, 1), ubound(input%electrons, 1)
       associate (c => input%electrons(i))
         if (.not. all(ieee_is_finite([c%density_m3, c%temperature_ev, c%drift_mps, c%kappa]))) return
         if (c%density_m3 <= 0.0_dp .or. c%temperature_ev <= 0.0_dp) return
@@ -86,6 +97,48 @@ contains
         input%ion_pressure_factor*input%ion_temperature_ev))) return
     call validate_emission(input%emission, status, message)
   end subroutine validate_fixed_reservoir
+
+  !> Reference density and signed inward drift of a neutral, current-free Maxwellian wind.
+  subroutine validate_kinetic_wind(input, n0, inlet, status, message)
+    type(kinetic_wind_input), intent(in) :: input
+    real(dp), intent(out) :: n0, inlet
+    integer(i32), intent(out) :: status
+    character(len=*), intent(out) :: message
+    status = SHEATH_INVALID_ARGUMENT
+    message = 'Kinetic wind requires finite drifts and positive finite temperatures, densities and masses.'
+    if (.not. allocated(input%electrons)) return
+    associate (e => input%electrons)
+      if (size(e) < 1) return
+      if (any(e%kappa /= 0)) return
+      if (.not. all(ieee_is_finite([e%density_m3, e%temperature_ev, e%drift_mps, &
+          input%ion_temperature_ev, input%electron_mass_kg, input%ion_mass_kg]))) return
+      if (min(minval(e%density_m3), minval(e%temperature_ev), input%ion_temperature_ev, &
+          input%electron_mass_kg, input%ion_mass_kg) <= 0) return
+      n0 = sum(e%density_m3)
+      inlet = dot_product(e%density_m3, e%drift_mps)/n0
+    end associate
+    call validate_emission(input%emission, status, message)
+  end subroutine validate_kinetic_wind
+
+  !> The initially uniform connected plasma has neither charge nor current.
+  subroutine validate_connection_wind(input, status, message)
+    type(fixed_reservoir_input), intent(in) :: input
+    integer(i32), intent(out) :: status
+    character(len=*), intent(out) :: message
+    real(dp) :: n0, inlet
+    call validate_fixed_reservoir(input, status, message)
+    if (status /= SHEATH_OK) return
+    n0 = input%ion_density_m3
+    inlet = input%ion_entry_speed_mps
+    status = SHEATH_INVALID_ARGUMENT
+    message = 'Connection requires Maxwellian wind components.'
+    if (any(input%electrons%kappa /= 0)) return
+    message = 'The initial wind must be neutral and current free.'
+    if (abs(sum(input%electrons%density_m3) - n0) > 1.e-12_dp*n0) return
+    if (abs(sum(input%electrons%density_m3*input%electrons%drift_mps) - n0*inlet) > 1.e-12_dp*n0*inlet) return
+    status = SHEATH_OK
+    message = ''
+  end subroutine validate_connection_wind
 
   !> sqrt(2e/m_e) [m/s per sqrt(eV)].
   pure real(dp) function reservoir_speed_unit(electron_mass_kg) result(speed)

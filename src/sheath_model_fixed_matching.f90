@@ -2,11 +2,14 @@
 !> Conditions that a fixed-reservoir outer sheath imposes on a simulator's matching plane, and the zero-current
 !! iteration that follows the electrons observed leaving it. The plane is the outer model's wall (z = 0).
 !! Electrons crossing the plane outward, of any origin, form the outer model's emitted source.
-!! Potentials are relative to the far reservoir at 0 V; number fluxes are positive in their named direction.
+!! The outer sheath is closed as solver%closure selects: steady_sphere (default) or steady_disk, presheath or
+!! finite_column. Potentials are relative to the far reservoir at 0 V; number fluxes are positive in their named
+!! direction.
 module sheath_model_fixed_matching
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   use sheath_model_constants, only: dp, i32, qe
-  use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT, SHEATH_NUMERICAL_FAILURE
+  use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT, SHEATH_NO_PHYSICAL_SOLUTION, &
+      SHEATH_NUMERICAL_FAILURE
   use sheath_model_emission, only: emission_source, validate_emission, write_emission_source, read_emission_source, &
       observed_outflow_source
   use sheath_model_reservoir, only: fixed_reservoir_input, reservoir_electrons, reservoir_inward_flux, &
@@ -14,6 +17,7 @@ module sheath_model_fixed_matching
   use sheath_model_fixed_results, only: finite_column_result, presheath_result, outer_well_seed
   use sheath_model_fixed_reservoir, only: fixed_reservoir_solver, presheath_branch_order
   use sheath_model_fixed_orbits, only: fixed_orbits
+  use sheath_model_projected, only: steady_sheath, solve_steady_sphere, solve_steady_disk
   use sheath_model_quadrature, only: sort_unique
   use sheath_model_selection, only: select_combined_candidate
   implicit none
@@ -33,10 +37,12 @@ module sheath_model_fixed_matching
   !! K >= phi_loc - min(phi_loc, electron_path_minimum_v) and come back unchanged for
   !! K <= phi_loc - electron_reflection_potential_v. In between (presheath B_out, B_nw and A with a positive valley)
   !! they turn in the outer region and are replaced: the outer model absorbs them and returns the replaced_return_*
-  !! spectrum instead.
+  !! spectrum instead. In the steady closures the electrons that enter come from the sheath edge, binned in the
+  !! exterior_inward_* table, not from the far components.
   type :: fixed_reservoir_matching_conditions
     logical :: valid = .false.
-    !> 'finite_column' or 'presheath', and the branch (A, B, C; or A, B_out, B_nw, C).
+    !> 'steady_sphere', 'steady_disk', 'presheath' or 'finite_column', and the branch (A, C for the steady closures;
+    !! A, B_out, B_nw, C for the presheath; A, B, C for the column).
     character(len=13) :: closure = ''
     character(len=5) :: branch = ''
     !> phi_H [V] and E(H+)=-dphi/dz [V/m].
@@ -44,7 +50,9 @@ module sheath_model_fixed_matching
     real(dp) :: plane_field_v_m = 0.0_dp
     !> Lowest potential an electron passes between the plane and the far reservoir besides the plane itself, at
     !! most 0 V: the valley for A and B_out (for the presheath, also an outer potential below it), otherwise 0
-    !! (presheath: the lowest outer potential). Ions pass nothing above 0 V.
+    !! (presheath: the lowest outer potential). Ions pass nothing above 0 V. The steady closures have no static
+    !! path beyond the sheath edge: this is the lowest potential between the plane and the edge (the valley for A,
+    !! the plane for C), and it may lie above 0 V.
     real(dp) :: electron_path_minimum_v = 0.0_dp
     real(dp) :: ion_path_maximum_v = 0.0_dp
     !> Lowest turning potential of electrons that return unchanged: the lowest sheath potential (the band for B_out
@@ -69,12 +77,18 @@ module sheath_model_fixed_matching
     !> Replaced electrons returning to the plane, binned in far energy E [eV] (normal energy at the plane is
     !! E + phi_loc), with the number flux [m^-2 s^-1] of each bin. Empty when nothing is replaced.
     real(dp), allocatable :: replaced_return_energy_edges_ev(:), replaced_return_flux_m2_s(:)
+    !> Steady closures: the whole incoming distribution at the sheath edge, binned in E = K - phi_loc [eV] as the
+    !! replaced-return table (K the normal energy where the static sheath potential is phi_loc), with the number
+    !! flux [m^-2 s^-1] of each bin. The table starts at minus the edge potential; the bins above the access energy
+    !! reach the plane, and their sum at phi_loc = plane_potential_v is electron_inward_flux_m2_s. Empty for the
+    !! presheath and the column, whose entering electrons are the far components above the access energy.
+    real(dp), allocatable :: exterior_inward_energy_edges_ev(:), exterior_inward_flux_m2_s(:)
     !> Conventional current along +z [A/m^2]; near zero for a zero-current root.
     real(dp) :: net_current_a_m2 = 0.0_dp
   end type fixed_reservoir_matching_conditions
 
   interface evaluate_matching_conditions
-    module procedure matching_from_column, matching_from_presheath
+    module procedure matching_from_column, matching_from_presheath, matching_from_steady
   end interface evaluate_matching_conditions
   interface matching_states_at
     module procedure fixed_matching_states_at
@@ -101,7 +115,8 @@ module sheath_model_fixed_matching
   !> Zero-current fixed-reservoir root that follows the observed emitted source. An explicit branch is the only
   !! one tried. With auto, initialize tries initial_order (default from the branch criterion) and update tries the
   !! current branch first, then the branch it joins continuously (continuation_order), then the rest, seeding B_out
-  !! from the current outer valley. initialize_from_wall starts
+  !! from the current outer valley. A steady closure has one zero-current root for a source, A or C; an explicit
+  !! branch only accepts it when it matches. initialize_from_wall starts
   !! from the surface solution seen on a plane above the emitting surface.
   type :: fixed_reservoir_matching_iteration
     private
@@ -112,6 +127,7 @@ module sheath_model_fixed_matching
     type(fixed_reservoir_solver) :: solver
     type(finite_column_result) :: column
     type(presheath_result) :: presheath
+    type(steady_sheath) :: steady
     type(fixed_reservoir_matching_conditions) :: matching
     integer(i32) :: solves = 0_i32
     real(dp) :: change = 0.0_dp
@@ -132,7 +148,7 @@ contains
   !> Exterior candidates at a prescribed plane potential [V] for solver%closure, with the plane current left free
   !! (net_current_a_m2): finite column B above 0 V or C below plus every turning root (A) on the valley scan;
   !! presheath C and A below 0 V, A, B_out (when A is not found) and B_nw above. seed continues a nearby outer
-  !! valley (B_out).
+  !! valley (B_out). The steady closures solve only the floating (zero-current) sheath and are rejected.
   !! Empty with SHEATH_NO_PHYSICAL_SOLUTION when none is found; a finite scan can miss roots.
   subroutine fixed_matching_states_at(reservoir, solver, plane_potential_v, candidates, status, message, seed)
     type(fixed_reservoir_input), intent(in) :: reservoir
@@ -167,8 +183,11 @@ contains
         call evaluate_matching_conditions(reservoir, solutions(i), trial, st, attempt)
         if (st == SHEATH_OK) candidates = [candidates, trial]
       end do
+    case ('steady_sphere', 'steady_disk')
+      message = 'The steady closures solve only the zero-current sheath; use the matching iteration.'
+      return
     case default
-      message = 'closure must be finite_column or presheath.'
+      message = 'closure must be steady_sphere, steady_disk, presheath or finite_column.'
       return
     end select
     status = SHEATH_NUMERICAL_FAILURE
@@ -201,10 +220,17 @@ contains
         sigma_current, relaxation, max_step_v, selected_index, target_index, status, message)
   end subroutine fixed_select_combined
 
+  !> Lowest E = K - phi_loc [eV] of an entering electron that reaches a plane at local potential plane_potential_v:
+  !! -min(phi_loc, path minimum, 0) from the far reservoir; in the steady closures, which start the electrons at the
+  !! sheath edge, -min(phi_loc, path minimum).
   pure real(dp) function fixed_electron_access_energy_ev(conditions, plane_potential_v) result(energy_ev)
     type(fixed_reservoir_matching_conditions), intent(in) :: conditions
     real(dp), intent(in) :: plane_potential_v
-    energy_ev = -min(plane_potential_v, conditions%electron_path_minimum_v, 0.0_dp)
+    if (steady_closure(conditions%closure)) then
+      energy_ev = -min(plane_potential_v, conditions%electron_path_minimum_v)
+    else
+      energy_ev = -min(plane_potential_v, conditions%electron_path_minimum_v, 0.0_dp)
+    end if
   end function fixed_electron_access_energy_ev
 
   pure real(dp) function fixed_ion_access_energy_ev(conditions, plane_potential_v) result(energy_ev)
@@ -234,9 +260,10 @@ contains
         fixed_electron_escape_threshold_ev(conditions, plane_potential_v))
   end function plane_electron_reflection_threshold_ev
 
-  !> Number flux [1/(m^2 s)] of far electrons reaching a plane at local potential plane_potential_v: the inward
-  !! half of the reservoir components above the access energy. A nonpositive electron_mass_kg uses the mass stored
-  !! in the conditions.
+  !> Number flux [1/(m^2 s)] of entering electrons reaching a plane at local potential plane_potential_v: the inward
+  !! half of the reservoir components above the access energy, or in the steady closures the exterior_inward_*
+  !! bins above it (a partial bin linear in E). A nonpositive electron_mass_kg uses the mass stored in the
+  !! conditions; the steady closures do not use it.
   pure real(dp) function fixed_electron_inward_flux_m2_s(conditions, plane_potential_v, electron_mass_kg) result(flux)
     type(fixed_reservoir_matching_conditions), intent(in) :: conditions
     real(dp), intent(in) :: plane_potential_v, electron_mass_kg
@@ -244,6 +271,11 @@ contains
     mass = electron_mass_kg
     if (.not. mass > 0.0_dp) mass = conditions%electron_mass_kg
     flux = 0.0_dp
+    if (steady_closure(conditions%closure)) then
+      if (allocated(conditions%exterior_inward_flux_m2_s)) flux = table_above(conditions%exterior_inward_energy_edges_ev, &
+          conditions%exterior_inward_flux_m2_s, fixed_electron_access_energy_ev(conditions, plane_potential_v))
+      return
+    end if
     if (.not. allocated(conditions%electrons)) return
     flux = reservoir_inward_flux(conditions%electrons, reservoir_speed_unit(mass), &
         fixed_electron_access_energy_ev(conditions, plane_potential_v))
@@ -294,6 +326,100 @@ contains
     if (size(root%replaced_return_bin_flux_m2_s) > 0) call replaced_return(root, conditions, status, message)
   end subroutine matching_from_presheath
 
+  !> Conditions of a steady sphere or disk root for the input it was solved with. The plane is the wall of its inner
+  !! layer (leading order: potential, field, path minimum), the entering electrons are the incoming distribution at
+  !! the sheath edge (exterior_inward_*), and every emitted electron that passes the minimum leaves for good.
+  subroutine matching_from_steady(input, root, conditions, status, message)
+    type(fixed_reservoir_input), intent(in) :: input
+    type(steady_sheath), intent(in) :: root
+    type(fixed_reservoir_matching_conditions), intent(out) :: conditions
+    integer(i32), intent(out) :: status
+    character(len=*), intent(out) :: message
+    type(fixed_orbits) :: model
+    status = SHEATH_INVALID_ARGUMENT
+    message = 'Matching conditions need a solved steady sheath.'
+    if (.not. allocated(root%layer%inward_speed_mps) .or. .not. allocated(root%layer%electric_field_v_m)) return
+    if (size(root%layer%inward_speed_mps) == 0 .or. size(root%layer%electric_field_v_m) == 0) return
+    call model%initialize(input, 24)
+    associate (l => root%layer)
+      call fill_conditions(model, input, merge('steady_sphere', 'steady_disk  ', root%solar_cosine > 0.0_dp), &
+          merge('A', 'C', l%minimum_height_m > 0.0_dp), l%wall_potential_v, l%electric_field_v_m(1), &
+          l%minimum_potential_v, l%minimum_potential_v, conditions, status, message)
+      if (status /= SHEATH_OK) return
+      conditions%valid = .false.
+      call exterior_inward_table(l%inward_speed_mps, l%speed_weights_mps, l%inward_vdf_s_m4, l%edge_potential_v, &
+          input%electron_mass_kg, conditions%exterior_inward_energy_edges_ev, conditions%exterior_inward_flux_m2_s)
+      conditions%electron_inward_flux_m2_s = fixed_electron_inward_flux_m2_s(conditions, l%wall_potential_v, 0.0_dp)
+    end associate
+    conditions%net_current_a_m2 = qe*(conditions%electron_inward_flux_m2_s - conditions%ion_inward_flux_m2_s &
+        - conditions%emitted_outward_flux_m2_s + conditions%emitted_reflected_flux_m2_s)
+    status = SHEATH_NUMERICAL_FAILURE
+    message = 'Steady edge distribution is non-finite or negative.'
+    if (.not. all(ieee_is_finite(conditions%exterior_inward_flux_m2_s)) .or. &
+        any(conditions%exterior_inward_flux_m2_s < 0.0_dp) .or. &
+        .not. ieee_is_finite(conditions%electron_inward_flux_m2_s)) return
+    conditions%valid = .true.
+    status = SHEATH_OK
+    message = ''
+  end subroutine matching_from_steady
+
+  !> Incoming electrons at the sheath edge, binned in E = (m/2e) u^2 - edge [eV] for edge speed u. Each Gauss node of
+  !! the edge quadrature owns the speed interval between the cumulative weights (Markov-Stieltjes separation), so
+  !! panel ends such as the barrier over the minimum are bin edges, and the bins carry the quadrature fluxes of the
+  !! solve: u f w.
+  pure subroutine exterior_inward_table(speed, weight, vdf, edge, mass, edges, flux)
+    real(dp), intent(in) :: speed(:), weight(:), vdf(:), edge, mass
+    real(dp), allocatable, intent(out) :: edges(:), flux(:)
+    real(dp) :: bound(0:size(speed))
+    integer :: i
+    bound(0) = 0.0_dp
+    do i = 1, size(speed)
+      bound(i) = bound(i - 1) + weight(i)
+    end do
+    edges = 0.5_dp*mass*bound**2/qe - edge
+    flux = speed*vdf*weight
+  end subroutine exterior_inward_table
+
+  !> Sum of the bins above energy, with the partial bin linear in energy. Bins ascend and adjoin.
+  pure real(dp) function table_above(edges, flux, energy) result(total)
+    real(dp), intent(in) :: edges(:), flux(:), energy
+    integer :: i
+    total = 0.0_dp
+    do i = size(flux), 1, -1
+      if (edges(i) >= energy) then
+        total = total + flux(i)
+      else
+        if (edges(i + 1) > energy) total = total + flux(i)*(edges(i + 1) - energy)/(edges(i + 1) - edges(i))
+        exit
+      end if
+    end do
+  end function table_above
+
+  pure logical function steady_closure(closure)
+    character(len=*), intent(in) :: closure
+    steady_closure = trim(closure) == 'steady_sphere' .or. trim(closure) == 'steady_disk'
+  end function steady_closure
+
+  pure logical function known_closure(closure)
+    character(len=*), intent(in) :: closure
+    known_closure = steady_closure(closure) .or. trim(closure) == 'presheath' .or. trim(closure) == 'finite_column'
+  end function known_closure
+
+  !> The zero-current steady root of solver%closure (sphere or disk) with the solver's geometry.
+  subroutine solve_steady(solver, input, root, status, message)
+    type(fixed_reservoir_solver), intent(in) :: solver
+    type(fixed_reservoir_input), intent(in) :: input
+    type(steady_sheath), intent(out) :: root
+    integer(i32), intent(out) :: status
+    character(len=*), intent(out) :: message
+    if (trim(solver%closure) == 'steady_sphere') then
+      call solve_steady_sphere(input, root, status, message, solver%radius_m, solver%transverse_speed_mps, &
+          solver%solar_cosine)
+    else
+      call solve_steady_disk(input, root, status, message, solver%radius_m, solver%transverse_speed_mps)
+    end if
+  end subroutine solve_steady
+
   subroutine fill_conditions(model, input, closure, branch, wall, field, minimum, reflection, conditions, status, message)
     type(fixed_orbits), intent(in) :: model
     type(fixed_reservoir_input), intent(in) :: input
@@ -326,6 +452,7 @@ contains
         - model%emission%flux_above(max(wall - reflection, 0.0_dp))*unit
     if (reflection <= minimum) conditions%emitted_reflected_flux_m2_s = conditions%emitted_return_flux_m2_s
     allocate (conditions%replaced_return_energy_edges_ev(0), conditions%replaced_return_flux_m2_s(0))
+    allocate (conditions%exterior_inward_energy_edges_ev(0), conditions%exterior_inward_flux_m2_s(0))
     conditions%net_current_a_m2 = qe*(conditions%electron_inward_flux_m2_s - conditions%ion_inward_flux_m2_s &
         - conditions%emitted_outward_flux_m2_s + conditions%emitted_reflected_flux_m2_s)
     status = SHEATH_NUMERICAL_FAILURE
@@ -356,9 +483,10 @@ contains
   end subroutine replaced_return
 
   !> Solve the first root with reservoir%emission as the emitted source. branch is auto (default) or one branch of
-  !! the closure (finite_column: A, B, C; presheath: A, B_out, B_nw, C). initial_order lists branches separated by
-  !! spaces for auto; the default is the column's monotone-first search or, for the presheath, the order of
-  !! presheath_branch_order (that of solve_presheath with branch auto).
+  !! the closure (steady_sphere, steady_disk: A, C; finite_column: A, B, C; presheath: A, B_out, B_nw, C).
+  !! initial_order lists branches separated by spaces for auto; the default is the column's monotone-first search
+  !! or, for the presheath, the order of presheath_branch_order (that of solve_presheath with branch auto). A steady
+  !! closure solves once and accepts its root when it is in the order.
   subroutine initialize(self, reservoir, solver, status, message, branch, initial_order)
     class(fixed_reservoir_matching_iteration), intent(out) :: self
     type(fixed_reservoir_input), intent(in) :: reservoir
@@ -373,8 +501,8 @@ contains
     self%solver = solver
     if (present(branch)) self%policy = branch
     status = SHEATH_INVALID_ARGUMENT
-    message = 'closure must be finite_column or presheath.'
-    if (trim(solver%closure) /= 'finite_column' .and. trim(solver%closure) /= 'presheath') return
+    message = 'closure must be steady_sphere, steady_disk, presheath or finite_column.'
+    if (.not. known_closure(solver%closure)) return
     message = 'branch must be auto or a branch of the closure.'
     if (.not. allowed(solver%closure, self%policy, .true.)) return
     if (trim(self%policy) /= 'auto') then
@@ -388,7 +516,7 @@ contains
       if (status /= SHEATH_OK) return
     end if
     call solve_in_order(self%solver, self%reservoir, order, no_seed, .false., self%column, self%presheath, &
-        self%matching, status, message)
+        self%steady, self%matching, status, message)
     if (status /= SHEATH_OK) return
     self%current = self%matching%branch
     self%solves = 1_i32
@@ -405,7 +533,9 @@ contains
   !! passes a lower potential than the plane) must reproduce the surface potential at the plane within
   !! potential_tolerance_v [V] (default 1e-3). Otherwise the status is SHEATH_NUMERICAL_FAILURE and the iteration
   !! stays uninitialized. The branch policy is auto, and the stored source, root and conditions are those of the
-  !! plane problem, so update, write_state and read_state continue as after initialize.
+  !! plane problem, so update, write_state and read_state continue as after initialize. In the steady closures the
+  !! plane lies in the inner layer of the surface root, and the electrons that turn below the plane come from its
+  !! edge distribution.
   subroutine initialize_from_wall(self, reservoir, solver, plane_height_m, status, message, initial_order, &
       potential_tolerance_v)
     class(fixed_reservoir_matching_iteration), intent(out) :: self
@@ -419,6 +549,7 @@ contains
     type(fixed_reservoir_solver) :: surface_solver
     type(finite_column_result) :: column
     type(presheath_result) :: presheath
+    type(steady_sheath) :: steady
     type(fixed_reservoir_matching_conditions) :: surface, empty
     type(outer_well_seed) :: no_seed
     character(len=64) :: order
@@ -428,8 +559,8 @@ contains
     logical :: ok
 
     status = SHEATH_INVALID_ARGUMENT
-    message = 'closure must be finite_column or presheath.'
-    if (trim(solver%closure) /= 'finite_column' .and. trim(solver%closure) /= 'presheath') return
+    message = 'closure must be steady_sphere, steady_disk, presheath or finite_column.'
+    if (.not. known_closure(solver%closure)) return
     message = 'The plane height must be positive and finite, and so must a finite column above the plane.'
     if (.not. (ieee_is_finite(plane_height_m) .and. plane_height_m > 0.0_dp)) return
     if (trim(solver%closure) == 'finite_column' .and. &
@@ -448,8 +579,8 @@ contains
       call default_order(surface_solver, reservoir, order, status, message)
       if (status /= SHEATH_OK) return
     end if
-    call solve_in_order(surface_solver, reservoir, order, no_seed, .false., column, presheath, surface, status, &
-        message)
+    call solve_in_order(surface_solver, reservoir, order, no_seed, .false., column, presheath, steady, surface, &
+        status, message)
     if (status /= SHEATH_OK) then
       message = 'Surface solve: '//trim(message)
       return
@@ -458,6 +589,9 @@ contains
     status = SHEATH_INVALID_ARGUMENT
     if (trim(solver%closure) == 'finite_column') then
       call profile_at(column%z_m, column%potential_v, column%field_v_m, plane_height_m, plane, field, lowest, ok)
+    else if (steady_closure(solver%closure)) then
+      call profile_at(steady%layer%z_m, steady%layer%potential_v, steady%layer%electric_field_v_m, plane_height_m, &
+          plane, field, lowest, ok)
     else
       call profile_at(presheath%sheath_z_m, presheath%sheath_potential_v, presheath%sheath_field_v_m, &
           plane_height_m, plane, field, lowest, ok)
@@ -467,12 +601,17 @@ contains
     wall = surface%plane_potential_v
     branch = surface%branch
     if (lowest < plane) branch = 'C'
-    call plane_source_from_surface(reservoir, wall, plane, lowest, self%reservoir, status, message)
+    if (steady_closure(solver%closure)) then
+      call plane_source_from_surface(reservoir, wall, plane, lowest, self%reservoir, status, message, &
+          surface%exterior_inward_energy_edges_ev, surface%exterior_inward_flux_m2_s)
+    else
+      call plane_source_from_surface(reservoir, wall, plane, lowest, self%reservoir, status, message)
+    end if
     if (status /= SHEATH_OK) return
 
     self%solver = solver
     call solve_in_order(solver, self%reservoir, branch, presheath%seed, trim(branch) == 'B_out', self%column, &
-        self%presheath, self%matching, status, message)
+        self%presheath, self%steady, self%matching, status, message)
     if (status /= SHEATH_OK) then
       message = 'Plane solve: '//trim(message)
       self%matching = empty
@@ -503,6 +642,7 @@ contains
     type(fixed_reservoir_input) :: trial
     type(finite_column_result) :: column
     type(presheath_result) :: presheath
+    type(steady_sheath) :: steady
     type(fixed_reservoir_matching_conditions) :: matching
     character(len=64) :: order
 
@@ -519,13 +659,14 @@ contains
     trial = self%reservoir
     trial%emission = source
     call solve_in_order(self%solver, trial, order, self%presheath%seed, trim(self%current) == 'B_out', column, &
-        presheath, matching, status, message)
+        presheath, steady, matching, status, message)
     if (status /= SHEATH_OK) return
     self%change = max(relative_difference(matching%emitted_outward_flux_m2_s, self%matching%emitted_outward_flux_m2_s), &
         relative_difference(source%mean_normal_energy(), self%reservoir%emission%mean_normal_energy()))
     self%reservoir = trial
     self%column = column
     self%presheath = presheath
+    self%steady = steady
     self%matching = matching
     self%current = matching%branch
     self%solves = self%solves + 1_i32
@@ -622,7 +763,7 @@ contains
     self%solver = solver
     branch = self%current
     call solve_in_order(self%solver, self%reservoir, branch, seed, branch == 'B_out', self%column, self%presheath, &
-        self%matching, status, message)
+        self%steady, self%matching, status, message)
     if (status /= SHEATH_OK) then
       message = 'Saved matching state does not reproduce a root for this reservoir: '//trim(message)
       return
@@ -669,12 +810,15 @@ contains
   !! Maxwellian; otherwise the outward flux above each edge is evaluated exactly and the source is binned: the
   !! surface spectrum's edges shifted to the plane, a partial bin split near the cut, 48 bins of the turning far
   !! electrons clustered toward the cut, and for a Maxwellian, bins growing from T/256 to 48 T above the cut.
-  subroutine plane_source_from_surface(reservoir, wall, plane, lowest, input, status, message)
+  !! With table_edges and table_flux (a steady root's exterior_inward_* table) the turning electrons come from that
+  !! table instead of the far components.
+  subroutine plane_source_from_surface(reservoir, wall, plane, lowest, input, status, message, table_edges, table_flux)
     type(fixed_reservoir_input), intent(in) :: reservoir
     real(dp), intent(in) :: wall, plane, lowest
     type(fixed_reservoir_input), intent(out) :: input
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
+    real(dp), intent(in), optional :: table_edges(:), table_flux(:)
     type(fixed_orbits) :: model
     real(dp), allocatable :: edges(:), shifted(:), flux(:)
     real(dp) :: unit, shift, cut, next
@@ -718,13 +862,23 @@ contains
     real(dp) function outward_above(k)
       real(dp), intent(in) :: k
       outward_above = model%emission%flux_above(max(k, cut) + shift)*unit
-      if (k < cut) outward_above = outward_above + reservoir_inward_flux(reservoir%electrons, model%speed, k - plane) &
-          - reservoir_inward_flux(reservoir%electrons, model%speed, cut - plane)
+      if (k < cut) outward_above = outward_above + inward_above(k - plane) - inward_above(cut - plane)
     end function outward_above
+
+    !> Entering electrons [m^-2 s^-1] with E = K - phi_loc above energy.
+    real(dp) function inward_above(energy)
+      real(dp), intent(in) :: energy
+      if (present(table_flux)) then
+        inward_above = table_above(table_edges, table_flux, energy)
+      else
+        inward_above = reservoir_inward_flux(reservoir%electrons, model%speed, energy)
+      end if
+    end function inward_above
   end subroutine plane_source_from_surface
 
-  !> Try branches in order and return the first root with valid conditions.
-  subroutine solve_in_order(solver, input, order, seed, use_seed, column, presheath, matching, status, message)
+  !> Try branches in order and return the first root with valid conditions. A steady closure solves once and
+  !! accepts its root when auto or its branch is in the order.
+  subroutine solve_in_order(solver, input, order, seed, use_seed, column, presheath, steady, matching, status, message)
     type(fixed_reservoir_solver), intent(in) :: solver
     type(fixed_reservoir_input), intent(in) :: input
     character(len=*), intent(in) :: order
@@ -732,9 +886,11 @@ contains
     logical, intent(in) :: use_seed
     type(finite_column_result), intent(out) :: column
     type(presheath_result), intent(out) :: presheath
+    type(steady_sheath), intent(out) :: steady
     type(fixed_reservoir_matching_conditions), intent(out) :: matching
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
+    type(fixed_reservoir_matching_conditions) :: empty
     character(len=5) :: words(8)
     character(len=256) :: attempt
     integer :: count, i
@@ -742,6 +898,18 @@ contains
     call split_words(order, words, count)
     message = ''
     status = SHEATH_NUMERICAL_FAILURE
+    if (steady_closure(solver%closure)) then
+      call solve_steady(solver, input, steady, status, message)
+      if (status == SHEATH_OK) call evaluate_matching_conditions(input, steady, matching, status, message)
+      if (status /= SHEATH_OK) return
+      do i = 1, count
+        if (trim(words(i)) == 'auto' .or. trim(words(i)) == trim(matching%branch)) return
+      end do
+      status = SHEATH_NO_PHYSICAL_SOLUTION
+      message = 'The steady root is '//trim(matching%branch)//', not '//trim(order)//'.'
+      matching = empty
+      return
+    end if
     do i = 1, count
       if (trim(solver%closure) == 'finite_column') then
         call solver%solve_finite_column(input, column, status, attempt, branch=words(i))
@@ -764,7 +932,8 @@ contains
     end do
   end subroutine solve_in_order
 
-  !> Default auto order: the column's own search (auto), or presheath_branch_order for the presheath.
+  !> Default auto order: the column's own search and the steady solve (auto), or presheath_branch_order for the
+  !! presheath.
   subroutine default_order(solver, input, order, status, message)
     type(fixed_reservoir_solver), intent(in) :: solver
     type(fixed_reservoir_input), intent(in) :: input
@@ -775,7 +944,7 @@ contains
     order = 'auto'
     status = SHEATH_OK
     message = ''
-    if (trim(solver%closure) == 'finite_column') return
+    if (trim(solver%closure) /= 'presheath') return
     call presheath_branch_order(solver, input, words, status, message)
     if (status /= SHEATH_OK) return
     order = trim(words(1))//' '//trim(words(2))//' '//trim(words(3))//' '//trim(words(4))
@@ -784,13 +953,17 @@ contains
   !> Current branch first, then the branch it joins continuously, then the rest. Below 0 V, A and C are one
   !! zero-current family: the valley above the plane reaches the plane where E(H+) changes sign, so A on a negative
   !! plane tries C next and C tries A next (then the monotone B_nw before the outer valley B_out). Otherwise the
-  !! rest follow in the closure's order (A, B, C; A, B_out, B_nw, C).
+  !! rest follow in the closure's order (A, B, C; A, B_out, B_nw, C). A steady closure has a single root (auto).
   function continuation_order(closure, current, plane_potential_v) result(order)
     character(len=*), intent(in) :: closure, current
     real(dp), intent(in) :: plane_potential_v
     character(len=64) :: order
     character(len=5) :: words(4)
     integer :: i, count
+    if (steady_closure(closure)) then
+      order = 'auto'
+      return
+    end if
     if (trim(closure) == 'finite_column') then
       count = 3
       words(1:3) = [character(len=5) :: 'A', 'B', 'C']
@@ -817,6 +990,8 @@ contains
     if (allowed) return
     if (trim(closure) == 'finite_column') then
       allowed = trim(branch) == 'A' .or. trim(branch) == 'B' .or. trim(branch) == 'C'
+    else if (steady_closure(closure)) then
+      allowed = trim(branch) == 'A' .or. trim(branch) == 'C'
     else
       allowed = trim(branch) == 'A' .or. trim(branch) == 'B_out' .or. trim(branch) == 'B_nw' .or. trim(branch) == 'C'
     end if

@@ -69,13 +69,13 @@ contains
     real(dp), allocatable :: qx(:), qw(:)
     real(dp) :: scale
     integer :: nq, i
-    self%electrons = input%electrons
+    self%electrons = input%electrons(:)
     self%speed = reservoir_speed_unit(input%electron_mass_kg)
     self%has_drift = any(input%electrons%drift_mps /= 0.0_dp)
     self%has_kappa = any(input%electrons%kappa /= 0.0_dp)
     allocate (self%components(size(input%electrons)))
     do i = 1, size(input%electrons)
-      associate (c => input%electrons(i), orbit => self%components(i))
+      associate (c => self%electrons(i), orbit => self%components(i))
         orbit%kappa = c%kappa
         orbit%drift = c%drift_mps/self%speed
         if (c%kappa == 0.0_dp) then

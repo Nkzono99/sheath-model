@@ -135,6 +135,49 @@ class FixedReservoir:
         return sum(component.passing_density(depth, self.speed_unit) for component in self.electrons)
 
 
+@dataclass(frozen=True)
+class KineticWind:
+    """Maxwellian electron mixture and a single Maxwellian of singly charged ions.
+
+    Ion density and mean inward velocity follow from neutrality and zero
+    current. Both signs of ion velocity are resolved. No sonic constraint
+    applies, including at zero mean drift. Temperatures are normal ones.
+    """
+
+    electrons: tuple[MaxwellianElectrons, ...]
+    ion_temperature_ev: float
+    ion_mass_kg: float = MP
+    electron_mass_kg: float = ME
+
+    def __post_init__(self):
+        object.__setattr__(self, "electrons", tuple(self.electrons))
+        if not self.electrons or not all(isinstance(c, MaxwellianElectrons) for c in self.electrons):
+            raise ValueError("kinetic wind requires Maxwellian electron components")
+        if not all(math.isfinite(x) and x > 0 for x in
+                   (self.ion_temperature_ev, self.ion_mass_kg, self.electron_mass_kg)):
+            raise ValueError("kinetic ions require positive finite temperature and masses")
+
+    @property
+    def ion_density_m3(self):
+        return sum(c.density_m3 for c in self.electrons)
+
+    @property
+    def ion_speed_mps(self):
+        """Signed mean inward speed in the initial undisturbed plasma."""
+        return sum(c.density_m3 * c.drift_mps for c in self.electrons) / self.ion_density_m3
+
+
+def _check_connection_wind(wind: FixedReservoir):
+    """The undisturbed initial plasma must satisfy both Maxwell constraints."""
+    if not all(isinstance(c, MaxwellianElectrons) for c in wind.electrons):
+        raise ValueError("connection requires Maxwellian wind components")
+    density = sum(c.density_m3 for c in wind.electrons)
+    inward = sum(c.density_m3 * c.drift_mps for c in wind.electrons)
+    if (abs(density - wind.ion_density_m3) > 1.e-12 * wind.ion_density_m3
+            or abs(inward - wind.ion_flux_m2_s) > 1.e-12 * wind.ion_flux_m2_s):
+        raise ValueError("the initial wind must be neutral and current free")
+
+
 class EmissionSpectrum(Protocol):
     """Outward number flux as a function of normal energy K, in eV."""
 
@@ -201,9 +244,16 @@ def monotone_slopes(x, y, lower_free):
     return slopes
 
 
+def _check_spectrum(edges, flux):
+    if (np.ndim(edges) != 1 or np.ndim(flux) != 1 or len(edges) != len(flux) + 1 or not len(flux)
+            or not np.all(np.isfinite(edges)) or edges[0] < 0 or np.any(np.diff(edges) <= 0)
+            or not np.all(np.isfinite(flux)) or min(flux) < 0 or not np.isfinite(np.sum(flux))):
+        raise ValueError("invalid emission energy edges or bin fluxes")
+
+
 @dataclass(frozen=True)
 class BinnedEmission:
-    """Number flux per energy bin, reconstructed as a continuous spectrum.
+    """Number flux per normal energy bin, reconstructed as a continuous spectrum.
 
     The logarithm of the outward flux above K is the monotone cubic Hermite interpolant
     of the cumulative bin fluxes at the edges, so every bin keeps its flux and dGamma/dK is
@@ -219,11 +269,7 @@ class BinnedEmission:
     def __post_init__(self):
         object.__setattr__(self, "energy_edges_ev", tuple(self.energy_edges_ev))
         object.__setattr__(self, "bin_flux_m2_s", tuple(self.bin_flux_m2_s))
-        if (len(self.energy_edges_ev) != len(self.bin_flux_m2_s) + 1 or not self.bin_flux_m2_s
-                or not np.all(np.isfinite(self.energy_edges_ev)) or self.energy_edges_ev[0] < 0
-                or np.any(np.diff(self.energy_edges_ev) <= 0)
-                or not np.all(np.isfinite(self.bin_flux_m2_s)) or min(self.bin_flux_m2_s) < 0):
-            raise ValueError("invalid emission energy edges or bin fluxes")
+        _check_spectrum(self.energy_edges_ev, self.bin_flux_m2_s)
         edges = np.asarray(self.energy_edges_ev)
         bins = np.asarray(self.bin_flux_m2_s)
         tails = np.r_[np.cumsum(bins[::-1])[::-1], 0.0]
@@ -328,6 +374,29 @@ class BinnedEmission:
         values = self.differential_flux(speed**2 + shift[..., None, None])
         total += np.sum((b - a) * (values @ w), axis=-1)
         return total
+
+
+def lambertian_emission(total_energy_edges_ev, bin_flux_m2_s) -> BinnedEmission:
+    """Project an emitted kinetic energy spectrum onto the surface normal.
+
+    Supply ascending total energy edges [eV] and bin-integrated outward
+    number fluxes [m^-2 s^-1] over the whole hemisphere. Assume constant
+    phase-space density within each energy shell, so dGamma/dE is
+    proportional to E there and the angular flux obeys the cosine law.
+    The output has the same edges, with 0 prepended if needed. The
+    projection is exact at those edges. Use fine bins to resolve the shape
+    between them after the usual BinnedEmission reconstruction.
+    """
+    edges = np.asarray(total_energy_edges_ev, dtype=float)
+    flux = np.asarray(bin_flux_m2_s, dtype=float)
+    _check_spectrum(edges, flux)
+    if edges[0] > 0:
+        edges, flux = np.r_[0., edges], np.r_[0., flux]
+    # K = E cos²(theta) is uniform in [0, E] at fixed E. The projected
+    # dGamma/dK is piecewise linear and its edge values are 2 * tail.
+    q = flux / (edges[1:] + edges[:-1])
+    tail = np.r_[np.cumsum(q[::-1])[::-1], 0.]
+    return BinnedEmission(edges, np.diff(edges) * (tail[:-1] + tail[1:]))
 
 
 @dataclass(frozen=True)
