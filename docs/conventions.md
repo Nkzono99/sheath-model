@@ -47,7 +47,7 @@ Fortran の実数型は `real(dp)`（IEEE 754 binary64）、ステータス整�
 | --- | --- |
 | **境界の位置** | $`z = 0`$。単体解析では電子を放出する平面、シミュレータ結合では matching plane |
 | **z 軸の向き** | $`+z`$ は境界から上流（プラズマ側）向き |
-| **電位の基準（0 V）** | ・**Zhao モデル**：上流の準中性域（$`z \to \infty`$）<br>・**有限箱**：上端（$`z = H`$）<br>・**外側領域付きモデル**：遠方リザーバー |
+| **電位の基準（0 V）** | ・**定常接続モデル**：遠方の未擾乱の太陽風<br>・**Zhao モデル**：上流の準中性域（$`z \to \infty`$）<br>・**有限箱**：上端（$`z = H`$）<br>・**外側領域付きモデル**：遠方リザーバー |
 | **電場** | $`E_z = -d\phi/dz`$（$`+z`$ 向きが正）。境界電場 $`E_H`$ は境界のすぐ上流側 $`z = 0^+`$ の値 |
 | **ドリフト・入口速度** | 上流から境界へ向かう（$`-z`$ 向き）法線速度を正とする（`electron_drift_mps`, `ion_entry_speed_mps`） |
 | **粒子数流束** | 名前の向きを正とする（`inward`＝境界へ、`outward`・`escape`＝上流へ、`return`＝境界へ戻る） |
@@ -74,7 +74,7 @@ Zhao モデルの解は、電位プロファイルの形によって **Type A / 
   - Fortran は大文字・小文字を区別しません。
   - Python の `SheathSolver` は `"A"`、`"B"`、`"C"`、`"auto"` を受け付けます。
 - `'auto'` の試行順序は閉じ方・入力型によって異なります（[Fortran API](fortran-api.md#求解メソッド)・[Python API](python-api.md#sheathsolver)）。
-- 各 Type に存在する粒子集団の詳細は [物理モデル](model/zhao/potential-types.md#電位の形type-abc) を、固定入射モデルの枝（`A`, `B_out`, `B_nw`, `C`）は [遠方の電子分布を固定するモデル](model/fixed/index.md#fixed-reservoir) を参照してください。
+- 各 Type に存在する粒子集団の詳細は [物理モデル](model/zhao/potential-types.md#電位の形type-abc) を、固定入射モデルの枝（`A`, `B_out`, `B_nw`, `C`）は [遠方の電子分布を固定するモデル](model/fixed/index.md#fixed-reservoir)、定常接続モデルの `A` と `C` は [内層](model/steady/inner-layer.md#steady-inner-layer) を参照してください。
 
 ---
 
@@ -110,7 +110,7 @@ Python API は失敗を例外で通知します。
 | 例外 | 発生する場面 |
 | --- | --- |
 | `SearchFailure` | `SheathSolver` による Zhao モデルの探索失敗。診断オブジェクトを `exc.diagnostics` に保持する |
-| `ArithmeticError` | 固定入射モデルのプロファイルソルバー（`solve_finite_column`, `solve_presheath`）で解が見つからない（物理条件による棄却と数値探索の失敗の両方。理由は文に書く。[Python API](python-api.md#fixed-reservoir)） |
+| `ArithmeticError` | 定常接続モデル（`solve_steady_sphere`, `solve_steady_disk`）と固定入射モデルのプロファイルソルバー（`solve_finite_column`, `solve_presheath`）で解が見つからない（物理条件による棄却と数値探索の失敗の両方。理由は文に書く。[Python API](python-api.md#steady-connection)、[固定入射モデル](python-api.md#fixed-reservoir)） |
 | `ValueError` / `TypeError` | 引数の値域外・型不一致・物理制約違反 |
 
 ---

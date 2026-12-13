@@ -72,6 +72,12 @@ nav:
   - 導入と最初の計算: getting-started.md
   - 物理モデル:
       - model/index.md
+      - 定常接続モデル（既定）:
+          - model/steady/index.md
+          - 内層: model/steady/inner-layer.md
+          - 外側: model/steady/exterior.md
+          - 存在の検査と時間発展: model/steady/checks.md
+          - 斜め磁場と三次元の幾何: model/steady/geometry.md
       - Zhao モデル:
           - model/zhao/index.md
           - 背景電子: model/zhao/background-electrons.md

@@ -1,9 +1,11 @@
 # Python API リファレンス
 
-Python パッケージ `sheath_model` は NumPy / SciPy による独立実装で、次の **2 つの物理モデル** を提供します。
+Python パッケージ `sheath_model` は NumPy / SciPy による独立実装で、次の **3 つの物理モデル** と補助計算を提供します。
 
-1. **Zhao モデル**（$`J_z = 0`$）：`SheathSolver` による平衡解・プロファイル・局所流束・1 次元速度分布（VDF）・解マップ
-2. **固定入射モデル（Fixed-Reservoir）**：遠方 0 V の電子分布を固定した分岐判定・有限箱・準中性外側領域付きプロファイル
+1. **定常接続モデル**（既定）：`solve_steady_sphere` / `solve_steady_disk` による球の昼側・円板の上の定常シースと、壁から遠方までの電位
+2. **Zhao モデル**（$`J_z = 0`$）：`SheathSolver` による平衡解・プロファイル・局所流束・1 次元速度分布（VDF）・解マップ
+3. **固定入射モデル（Fixed-Reservoir）**：遠方 0 V の電子分布を固定した分岐判定・有限箱・準中性外側領域付きプロファイル
+4. **補助計算**：定常の仮定の検査と時間依存の平面、斜め磁場と三次元の幾何
 
 > [!NOTE]
 > Zhao モデルの $`E_H`$ 指定、静的評価、bin 放出源、固定入射モデルの壁電位指定の解、および粒子シミュレータ結合 API は [Fortran API](fortran-api.md) / [結合 API](coupling.md) で提供しています。
@@ -15,13 +17,16 @@ Python パッケージ `sheath_model` は NumPy / SciPy による独立実装で
 ## 目次
 
 1. [公開シンボル一覧](#公開シンボル一覧)
-2. [Part 1：Zhao モデル（J=0）](#part-1zhao-モデル)
+2. [Part 1：定常接続モデル（既定）](#steady-connection)
+3. [Part 2：Zhao モデル（J=0）](#part-1zhao-モデル)
    - [物理入力（`FixedEntryParams` / `ZhaoParams`）](#物理入力)
    - [ソルバーと設定（`SheathSolver`）](#sheathsolver)
    - [結果・プロファイル・VDF](#結果)
    - [解マップ（`EquilibriumAtlas`）](#解マップ)
-3. [Part 2：遠方の電子分布を固定するモデル](#fixed-reservoir)
-4. [Part 3：補助関数とコマンドライン](#補助関数とコマンドライン)
+4. [Part 3：遠方の電子分布を固定するモデル](#fixed-reservoir)
+5. [Part 4：定常の仮定の検査と時間発展](#steady-tools)
+6. [Part 5：斜め磁場と三次元の幾何](#steady-geometry)
+7. [Part 6：補助関数とコマンドライン](#補助関数とコマンドライン)
 
 ---
 
@@ -31,19 +36,126 @@ Python パッケージ `sheath_model` は NumPy / SciPy による独立実装で
 
 | カテゴリ | シンボル |
 | --- | --- |
+| **定常接続モデル** | `solve_steady_sphere`, `solve_steady_disk`, `SteadySheath`, `SteadyProfile`, `ExteriorPlane`, `InnerLayer`, `STEADY_DEFAULT_RADIUS_M`, `STEADY_DEFAULT_TRANSVERSE_SPEED_MPS`, `STEADY_DEFAULT_SOLAR_COSINE`, `disk_projection_weights`, `sphere_projection_weights`, `ProjectionWeights` |
 | **Zhao モデル入力** | `FixedEntryParams`, `ZhaoParams` |
 | **Zhao モデル求解・設定** | `SheathSolver`, `SearchOptions`, `ProfileOptions`, `ContinuationOptions` |
 | **Zhao モデル結果・診断** | `EquilibriumResult`, `CandidateSet`, `DensityResult`, `SheathProfile`, `SearchDiagnostics`, `SearchFailure` |
 | **解マップ** | `EquilibriumAtlas`, `AtlasOptions`, `AtlasPoint` |
-| **固定入射モデル入力** | `FixedReservoir`, `MaxwellianElectrons`, `KappaElectrons`, `MaxwellianEmission`, `BinnedEmission`, `EmissionSpectrum` |
+| **固定入射モデル・定常接続モデルの入力** | `FixedReservoir`, `MaxwellianElectrons`, `KappaElectrons`, `MaxwellianEmission`, `BinnedEmission`, `EmissionSpectrum`, `lambertian_emission` |
 | **固定入射モデル診断・求解** | `classify_branch`, `BranchCriterion`, `turning_field_difference`, `solve_finite_column`, `FiniteColumnSolution`, `solve_presheath`, `PresheathSolution`, `OuterWellSeed`, `replacement_targets` |
+| **定常の仮定の検査** | `steady_outflow_above`, `SteadyOutflow`, `steady_inflow_balance`, `InflowBalance`, `steady_density_lower_bound`, `steady_ion_reflection_bound`, `IonReflectionBound`, `valley_density_upper_bound`, `estimate_high_mach_valley`, `HighMachValley`, `similarity_drop_lower_bound` |
+| **時間依存の平面** | `solve_connection`, `KineticWind`, `ConnectionOptions`, `ConnectionSolution`, `EnergyBarriers`, `KineticEnergyBudget` |
+| **斜め磁場と三次元の幾何** | `solve_magnetized_connection`, `GyrotropicWind`, `GyrotropicElectrons`, `LambertianSpectrum`, `MagnetizedOptions`, `MagnetizedSolution`, `ReturnResponse`, `reconstruct_column_voltage`, `ColumnVoltage`, `trace_magnetic_connection`, `MagneticConnection`, `BallisticSource`, `ElectronProjection`, `trace_electron_orbit`, `ElectronCrossing`, `SheathTransit`, `PlanarExterior`, `ExteriorFlight`, `maxwellian_gyro_escape`, `GyroEscape`, `linear_spherical_response`, `SphericalResponse`, `planar_charge_mode`, `spherical_charge_mode`, `ModeField` |
 | **共通補助関数** | `ion_density_ratio`, `ion_critical_potential` |
+
+---
+
+<a id="steady-connection"></a>
+
+## Part 1：定常接続モデル（既定）
+
+日照を受ける球の昼側または円板の上の定常シースを、磁化された外側を通して太陽風へつなぐモデルです（物理と仮定は [物理モデル：定常接続モデル](model/steady/index.md#steady-connection)）。同じ物理・既定値の Fortran 版は [Fortran API 第 9 節](fortran-api.md#steady-connection) です。
+
+### 計算例
+
+```python
+from scipy.constants import elementary_charge
+from sheath_model import FixedReservoir, MaxwellianElectrons, MaxwellianEmission, solve_steady_sphere
+
+wind = FixedReservoir(
+    (MaxwellianElectrons(density_m3=20e6, temperature_ev=12.0, drift_mps=400e3),),
+    ion_density_m3=20e6,
+    ion_speed_mps=400e3,
+    ion_temperature_ev=10.0,
+)
+emission = MaxwellianEmission(flux_m2_s=36e-6 / elementary_charge, temperature_ev=2.2)
+
+sheath = solve_steady_sphere(wind, emission)      # 月の半径・横流れ 330.9 km/s・太陽天頂
+layer = sheath.layer
+print(f"wall {layer.wall_potential_v:.3f} V, valley {layer.minimum_potential_v:.3f} V "
+      f"at {layer.minimum_height_m:.2f} m, edge {layer.edge_potential_v:.3f} V")
+profile = sheath.profile_at([0.0, layer.minimum_height_m, 100.0, 1e5, 1e7])
+print(profile.potential_v)
+```
+
+壁 3.787 V、谷 −4.511 V（9.55 m）、端 −4.005 V の Type A で、`profile.potential_v` は順に約 3.787、−4.511、−4.004、−3.963、−0.717 V です。高さ 100 km でも端の電位に近く、月半径の程度の高さ（10⁴ km で −0.72 V）にかけて 0 V へ戻ります。
+
+### 入力
+
+風と放出は固定入射モデルと共通の型です（[入力クラス](#fixed-inputs)）。
+
+- `reservoir`：`FixedReservoir`。電子は `MaxwellianElectrons` の和に限り（$`\kappa`$ 分布は不可）、遠方で中性かつ電流 0（電子密度の和 $`=`$ `ion_density_m3`、電子の内向き流束の和 $`=`$ イオンの流束、どちらも相対 $`10^{-12}`$ 以内）が必要です。イオンは高マッハ数として密度一定で扱います。
+- `emission`：正の外向き流束を持つ `MaxwellianEmission` か `BinnedEmission`。表面の実面積あたりで、照射角による減衰を含めた量を与えます（関数の中で余弦を掛けません）。全運動エネルギーのスペクトルは `lambertian_emission` で法線エネルギーへ写します。
+
+### 求解関数
+
+| 関数 | 動作と引数 |
+| --- | --- |
+| `solve_steady_sphere(reservoir, emission, *, radius_m=STEADY_DEFAULT_RADIUS_M, transverse_speed_mps=STEADY_DEFAULT_TRANSVERSE_SPEED_MPS, solar_cosine=STEADY_DEFAULT_SOLAR_COSINE) -> SteadySheath` | 半径 `radius_m` [m] の球の昼側。`transverse_speed_mps` [m/s] は磁場に垂直な風の速さ（$`\mathbf E\times\mathbf B`$ ドリフト）、`solar_cosine` は代表地点の太陽天頂角の余弦 $`0 < \mu \le 1`$。磁場を代表地点の法線に取り、その面へ投影した太陽の方向を風上とする |
+| `solve_steady_disk(reservoir, emission, *, radius_m=STEADY_DEFAULT_RADIUS_M, transverse_speed_mps=STEADY_DEFAULT_TRANSVERSE_SPEED_MPS) -> SteadySheath` | 半径 `radius_m` の一様な円板。外側は円板の面平均 |
+
+半径と横流れの速さは正の有限値です。既定値の定数は次のとおりです（理由は [既定の幾何](model/steady/index.md#steady-defaults)）。
+
+| 定数 | 値 |
+| --- | --- |
+| `STEADY_DEFAULT_RADIUS_M` | `1737.4e3`（月の半径） |
+| `STEADY_DEFAULT_TRANSVERSE_SPEED_MPS` | `468e3 * sqrt(0.5)` ≈ 330.9 km/s（468 km/s の風が 45° の磁場を横切る $`\mathbf E\times\mathbf B`$ ドリフト） |
+| `STEADY_DEFAULT_SOLAR_COSINE` | `1.0`（太陽天頂） |
+
+### 結果（`SteadySheath`）
+
+| 属性・メソッド | 単位・意味 |
+| --- | --- |
+| `radius_m`, `transverse_speed_mps`, `solar_cosine` | 解いた幾何。円板では `solar_cosine` は `None` |
+| `layer` | 内層（`InnerLayer`、下表）。壁・谷・端の電位は幾何に依らない |
+| `outward_speed_mps`, `outward_weights_mps`, `outward_vdf_s_m4` | 端で外へ出る分布の求積の速さ [m/s]（正）、重み [m/s]、分布 [s m⁻⁴]。$`\sum`$ 重み × 分布が外向きの電子の密度 |
+| `mode_voltage_v` | 外へ出るモードごとの符号付き電圧 [V]（求積の重みを含む）。和が端の電位 |
+| `mode_reach_m` | 各モードが日照面の上に届く高さの上限 [m]（[投影幅 $`L_s`$](model/steady/exterior.md#steady-projection)） |
+| `potential_integral_vm` | 外側の電位を端から無限遠まで高さで積分した値 [V m]（内層を除く） |
+| `field_bounds_v_m` | 全ての高さでの外側の電場の下限と上限 [V/m]（[外側の検査](model/steady/exterior.md#steady-checks)） |
+| `distribution_fraction_lower_bound` | 全ての高さで外側の分布 $`\ge \alpha\,[P F_d + (1-P) M]`$ となる $`\alpha`$。負なら判定保留 |
+| `profile_at(z_m) -> SteadyProfile` | 壁からの高さ `z_m` [m]（有限・非負・厳密に増加する 1 次元配列、1 点以上）での、内層と外側を合成した電位と電場（[壁から遠方までの電位](model/steady/exterior.md#steady-composite)） |
+| `exterior_voltage_at(height_m) -> float` | 端から磁場に沿って測った高さ `height_m` [m]（有限・非負）での外側の電位 [V]。計算量は速度点数に比例 |
+| `exterior_at(height_m) -> ExteriorPlane` | 同じ高さでの外側の電位・電場・電子分布。計算量は速度点数の二乗に比例。分布が有意に負になると `ArithmeticError` |
+
+`exterior_at(0)` は内層と外側の共通の極限（端）で、壁の値ではありません。壁から一本の曲線が欲しいときは `profile_at` を使います。
+
+**`InnerLayer`**（内層。速度はすべて壁へ向かう向きを正とする大きさ）：
+
+| 属性 | 単位・意味 |
+| --- | --- |
+| `wall_potential_v`, `minimum_potential_v`, `edge_potential_v` | 壁、谷、端の電位 [V]（遠方の風を 0 V）。Type C では谷 $`=`$ 壁 |
+| `minimum_height_m` | 壁から谷までの距離 [m]。Type C では 0 |
+| `escaping_flux_m2_s` | 谷を越えて抜ける放出電子の数流束 [m⁻² s⁻¹]。Type C では全放出 |
+| `ion_density_change` | 得た電位を定常のイオン流体に戻したときの最大 $`\lvert n_i/n_0 - 1\rvert`$（[イオン](model/steady/inner-layer.md#steady-ions)） |
+| `inward_speed_mps`, `speed_weights_mps`, `inward_vdf_s_m4` | 端で壁へ向かう分布の求積の速さ [m/s]、重み [m/s]、分布 [s m⁻⁴] |
+| `z_m`, `potential_v`, `electric_field_v_m` | 壁から端の手前までの非等間隔の高さ [m]、電位 [V]、外向き電場 [V/m]。壁・谷を含み、最後の点は端との差が谷と端の差の $`10^{-4}`$ の高さ |
+| `electron_density_m3`, `emitted_electron_density_m3` | 同じ高さでの全電子密度と、そのうち壁から出た電子の密度 [m⁻³] |
+
+**`SteadyProfile`**：`z_m`、`potential_v`、`electric_field_v_m`（入力した高さでの値）と、隣り合う高さの間ごとの `cell_charge_c_m3`（一次元の Gauss の法則による電荷密度 [C/m³]）、`cell_electron_density_m3`（一定のイオン密度から電荷を引いた電子密度 [m⁻³]）。後の 2 つは要素数が 1 少なく、三次元の横方向の微分は含みません。
+
+**`ExteriorPlane`**：`potential_v` [V]、`field_v_m`（外向き [V/m]。背景の対流電場を除く）、`inward_vdf_s_m4`（`layer.inward_speed_mps` での分布）、`outward_vdf_s_m4`（`outward_speed_mps` での分布）、`mismatch_fraction`（未擾乱の風との分布の差の絶対値の積分を、風の密度の 2 倍で割った量）。
+
+### 投影の重み
+
+別に求めた平面の相似解（区分一定の速度の区間ごとの値）を、日照面の投影で平均するための重みです。
+
+| 関数 | 動作 |
+| --- | --- |
+| `disk_projection_weights(speed_edges_mps, height_m, *, radius_m, transverse_speed_mps) -> ProjectionWeights` | 円板。`speed_edges_mps` は速度の区間の内部境界（正・厳密に増加）[m/s]、`height_m` は端からの高さ [m] |
+| `sphere_projection_weights(speed_edges_mps, height_m, *, radius_m, transverse_speed_mps, solar_cosine) -> ProjectionWeights` | 球の昼側 |
+
+`ProjectionWeights` の `mean` と `field_per_m` は、前後に 0 と無限大を補った区間（境界が $`n`$ 個なら $`n+1`$ 区間）について低速側から並べた重みです。区間ごとの値（電位なら [V]）との内積が、それぞれ面の平均と外向き電場 [V/m] になります。内層との接続や入射分布は決めません。
+
+### 例外
+
+引数の型・範囲の不正（電流を持つ風、$`\kappa`$ 成分、正でない放出、範囲外の幾何や高さ）は `ValueError` です。内層の解が見つからない（Type B の条件など。文は `no resolved rising layer or inner valley in the linear exterior model`）、求積の次数で結果が変わる、外へ出るモードが端の分布やエネルギー流束を再現しない、といった場合は `ArithmeticError` です。
 
 ---
 
 <a id="part-1zhao-モデル"></a>
 
-## Part 1：Zhao モデル（J=0）
+## Part 2：Zhao モデル（J=0）
 
 ### 基本的な使い方
 
@@ -222,7 +334,7 @@ Fortran が保存した bin スペクトルの記録も読み込めますが、P
 
 <a id="fixed-reservoir"></a>
 
-## Part 2：遠方の電子分布を固定するモデル
+## Part 3：遠方の電子分布を固定するモデル
 
 遠方 0 V のリザーバーで全速度域の電子分布と密度を固定するモデル群です（物理モデルと模式図は [物理モデル：固定入射モデル](model/fixed/index.md#fixed-reservoir) を参照してください）。
 
@@ -258,7 +370,11 @@ print("finite column:", column.branch, f"z_min={column.minimum_height_m:.2f} m")
 print("presheath:", outer.branch, f"phi_band={outer.band_potential_v:.3f} V, phi_min={outer.minimum_potential_v:.3f} V")
 ```
 
+<a id="fixed-inputs"></a>
+
 ### 入力クラス
+
+定常接続モデルと補助計算もこの入力を使います。
 
 | クラス | 属性と制約 |
 | --- | --- |
@@ -267,6 +383,7 @@ print("presheath:", outer.branch, f"phi_band={outer.band_potential_v:.3f} V, phi
 | `FixedReservoir(electrons, ion_density_m3, ion_speed_mps, ion_temperature_ev=0.0, ion_pressure_factor=1.0, ion_mass_kg=..., electron_mass_kg=...)` | 電子成分の列（空不可）、正のイオン密度・速度・質量。温イオンの入口は超音速が必要 |
 | `MaxwellianEmission(flux_m2_s, temperature_ev)` | 半 Maxwell 放出の総外向き数流束（非負、プロファイルソルバーは正）と温度（正、eV） |
 | `BinnedEmission(energy_edges_ev, bin_flux_m2_s)` | 厳密に増加する非負のエネルギー境界 [eV] と各 bin の積分数流束（非負）。各 bin の流束を保つ連続なスペクトルに再構成する（[再構成の定義](model/fixed/binned-emission.md#fixed-binned-emission)）。`flux_above`・`differential_flux` はこの再構成を返す |
+| `lambertian_emission(total_energy_edges_ev, bin_flux_m2_s) -> BinnedEmission` | 全運動エネルギーの境界 [eV]（厳密に増加・非負）と各 bin の半球の数流束 [m⁻² s⁻¹] を、法線エネルギーの bin 源へ写す。各エネルギーの殻の中で位相空間密度が一定で、角度分布が余弦則に従うと仮定する。下端が正なら 0 を補う。境界で厳密で、bin の間の形は bin を細かくして確かめる |
 | `EmissionSpectrum`（`Protocol`） | 任意の放出スペクトル用プロトコル。`flux_above(barrier_ev)` [m⁻² s⁻¹] と `differential_flux(energy_ev)` [m⁻² s⁻¹ eV⁻¹]（スカラー／配列対応）を実装する |
 
 `FixedReservoir` の補助メソッド（規格化速度 $`u = v / \sqrt{2e/m_e}`$、単位 $`\sqrt{\mathrm{eV}}`$）：
@@ -318,9 +435,170 @@ print("presheath:", outer.branch, f"phi_band={outer.band_potential_v:.3f} V, phi
 
 ---
 
+<a id="steady-tools"></a>
+
+## Part 4：定常の仮定の検査と時間発展
+
+定常の平面が成り立つための必要条件、外側を仮定しない高マッハ数の谷、時間依存の平面の計算です（使い分けは [存在の検査と時間発展](model/steady/checks.md#steady-checks-family)）。Fortran 版は [Fortran API 第 10 節](fortran-api.md#steady-tools) です。
+
+### 定常平面の必要条件
+
+どれも無衝突・定常・一次元の静電場、吸収壁と既知の放出源、横の補給や散乱のない電子を仮定した **否定の必要条件** です。電位は遠方の風を 0 V とし、`wall_potential_v` は壁電位 $`W`$、`minimum_potential_v` は壁と遠方を含む全域の最低電位 $`m \le \min(0, W)`$ [V] です。
+
+| 関数 | 動作と戻り値 |
+| --- | --- |
+| `steady_outflow_above(reservoir, emission, *, wall_potential_v, minimum_potential_v, threshold_ev) -> SteadyOutflow` | 遠方の分布を両向きとも指定したときの、遠方の法線エネルギー `threshold_ev` $`\ge 0`$ [eV] 以上の外向き数流束の比較。`wind_flux_m2_s`（風が要求する量）、`reflected_flux_m2_s`（跳ね返った風）、`emitted_flux_m2_s`（壁から抜けた放出電子）と `excess_m2_s`（反射 ＋ 放出 − 要求。負にもなる） |
+| `steady_inflow_balance(reservoir, emission, *, wall_potential_v, minimum_potential_v) -> InflowBalance` | 入射の半分だけを指定し、イオンを全通過とした遠方の釣り合い。`incoming_density_m3`、`reflected_density_m3`、`emitted_density_m3`（遠方での入射・反射・壁由来の密度 [m⁻³]）、`electron_excess_m3`（その和 − イオン密度）、`current_a_m2`（外向きを正とする電流密度 [A/m²]）、`inflow_slope_m3_ev`（入射分布の原点での片側微分 [m⁻³/eV]。正なら負の谷から 0 V へ単調に近づく解と両立しない） |
+| `steady_density_lower_bound(reservoir, emission, *, panels=512) -> float` | 壁と全域の最低電位をともに自由にしたときの、零電流を満たす全ての候補についての遠方の電子密度の下限 [m⁻³]。丸めを超えてイオン密度より大きければ中性な解はない。`panels` は正の整数 |
+| `steady_ion_reflection_bound(wind, emission, *, potential_ceiling_v, panels=512) -> IonReflectionBound` | 運動論的なイオン（`KineticWind`）で、全域の電位が `potential_ceiling_v` $`\ge 0`$ [V] 以下のとき。`incoming_ion_m3`、`reflected_ion_upper_m3`（反射イオンの上限）、`electron_lower_m3`（零電流に要る電子密度の下限）、`excess_lower_m3`（電子の下限 − 入射と最大反射のイオン。正なら中性な遠方につながらない） |
+| `valley_density_upper_bound(reservoir, emission, *, minimum_drop_v) -> float` | 壁から谷までの電位差が少なくとも `minimum_drop_v` $`\ge 0`$ [V] のときの、谷での電子密度の上限 [m⁻³]。谷でのイオン密度と比べる（滑らかな谷では電子密度 $`\ge`$ イオン密度が必要）。上限が大きくても解の存在は示さない |
+
+`reservoir` は `FixedReservoir`、`emission` は `MaxwellianEmission` か `BinnedEmission`（`steady_outflow_above` は任意の `EmissionSpectrum`）です。入射電子をすべて集めてもイオンの流束に届かない入力では、`steady_density_lower_bound` と `steady_ion_reflection_bound` は `ArithmeticError` を送出します。
+
+### 外側を仮定しない高マッハ数の谷
+
+| 関数 | 動作と戻り値 |
+| --- | --- |
+| `estimate_high_mach_valley(reservoir, emission) -> HighMachValley` | 定常接続モデルと同じ高マッハ数の内層を、端の入射分布を初期の一様な風へ直接つなぐ条件で解く（[外側を仮定しない高マッハ数の谷](model/steady/checks.md#steady-checks-family)）。入力の条件は `solve_steady_sphere` と同じ |
+| `similarity_drop_lower_bound(inward_speed_mps, wind_inward_speed_mps, wind_speed_error_mps, *, electron_mass_kg=m_e) -> float` | 電位が高さと時刻の比だけで決まる外側を仮定したときの、端から外側の最低点までの落差の下限 [V]。2〜4 点の単調増加の配列で、端での入射速度と、同じ特性の初期の風での速度 [m/s]（内向き正）。`wind_speed_error_mps` は風の側の各速度に許す絶対誤差。0 は除外しないことを表す |
+
+`HighMachValley` は `InnerLayer` の全属性に、`wind_inward_speed_mps`（各入射速度に対応する初期の風での速度 [m/s]）と `similarity_minimum_excluded`（滑らかな平面の相似解で、端と風の途中に全域の最低点を置けないと数値的に判定したときだけ `True`。`False` は判定保留）を加えたものです。`minimum_potential_v` は内層の極小で、正のこともあります。
+
+### 時間依存の平面
+
+```python
+solution = solve_connection(reservoir, emission, end_omega_pe_t=t, options=ConnectionOptions())
+```
+
+未擾乱の風が吸収・放出する壁に接してから無次元時刻 $`\omega_{pe} t`$ = `end_omega_pe_t` までの平面の柱を解きます。
+
+- `reservoir` は `FixedReservoir`（イオンは等温流体。全計算点で内向き超音速が必要）か `KineticWind`（運動論的な一価イオン）。電子は Maxwell 成分の和で、遠方で中性・電流 0（相対 $`10^{-12}`$）。
+- `KineticWind(electrons, ion_temperature_ev, ion_mass_kg=m_p, electron_mass_kg=m_e)`：イオンの温度は正。イオンの密度は電子の密度の和、平均の入射速度は電子の密度で重み付けしたドリフト（属性 `ion_density_m3`、`ion_speed_mps`）で、初期のイオンは Maxwell 分布です。
+- `emission` は `MaxwellianEmission` か `BinnedEmission`。放出 0 も扱えます。
+- 参照量：イオン密度 $`n_0`$、密度が最大の電子成分の法線温度 $`T_0`$、$`v_0 = \sqrt{eT_0/m_e}`$、$`\omega_{pe}`$、$`\lambda_0 = v_0/\omega_{pe}`$。
+
+`ConnectionOptions` の属性：
+
+| 属性 | 既定値 | 意味 |
+| --- | ---: | --- |
+| `velocity_cells` | 384 | 各速度格子の偶数の bin 数。風と放出の最も冷たい Maxwell 成分の標準偏差に 3 bin 以上 |
+| `wall_step_debye` | 0.06 | 壁の近く（最初の $`4\lambda_0`$ 以上）の格子幅 [$`\lambda_0`$]。0 より大きく 1 以下 |
+| `outer_step_debye` | 2.0 | 外側の最大の格子幅 [$`\lambda_0`$]。壁の幅以上 |
+| `grid_growth` | 1.04 | 隣り合う格子幅の比の上限（1 で一様） |
+| `max_step_omega_pe_t` | 0.05 | 無次元の時間刻みの上限（0 より大きく 1 以下）。流体のイオンでは音速を含む Courant 条件でも制限 |
+| `average_fraction` | 0.4 | 最後のこの割合の期間に Hann 窓を掛けて平均する。0 は最後の刻みの中点、1 は全期間 |
+| `track_emission` | `False` | 壁から出た電子を区別して運ぶ（全体の場と分布は変わらない） |
+
+`ConnectionSolution` の属性（流束は数流束、電流は電荷の符号を含む。速度・流束・電流は外向き正）：
+
+| 属性 | 単位・意味 |
+| --- | --- |
+| `plasma_frequency_rad_s`, `thermal_speed_mps`, `debye_length_m` | $`\omega_{pe}`$、$`v_0`$、$`\lambda_0`$ |
+| `mean_time_s`, `end_time_s` | 平均の窓の中心時刻と終了時刻 [s] |
+| `z_m` | 壁、内部の面、遠方の基準の順の高さ [m] |
+| `potential_v`, `electric_field_v_m` | 面の平均電位 [V]（右端で 0）と電場 [V/m] |
+| `potential_std_v`, `wall_relative_std_v` | 同じ窓での、各面の電位と「壁 − 各面」の標準偏差 [V] |
+| `wall_potential_v`, `minimum_potential_v`, `minimum_height_m` | 壁電位、両端を含む平均電位の最小とその高さ（各瞬間の極小の平均ではない） |
+| `electron_flux_m2_s`, `ion_flux_m2_s` | 面での正味の数流束 [m⁻² s⁻¹]。壁の電子流束は放出を含む |
+| `current_a_m2`, `displacement_current_a_m2` | 粒子の電流密度 $`e(\Gamma_i - \Gamma_e)`$ と $`\varepsilon_0\,\partial_t E`$ [A/m²] |
+| `electron_density_m3`, `ion_density_m3` | 面の間のセル平均 [m⁻³] |
+| `electron_velocity_mps`, `electron_vdf_s_m4`, `ion_velocity_mps`, `ion_vdf_s_m4` | 速度の bin の中心 [m/s] と縮約分布 [s m⁻⁴]（配列は `[cell, velocity]`、$`\sum f\,\Delta v = n`$）。流体のイオンでは `None` |
+| `emitted_electron_vdf_s_m4`, `emitted_electron_flux_m2_s` | `track_emission` のとき、壁から出た電子の分布と各面の正味流束。それ以外は `None` |
+| `electron_energy`, `ion_energy` | 開始から終了までの運動エネルギーの収支（`KineticEnergyBudget`。流体のイオンでは `ion_energy` は `None`） |
+| `field_energy_j_m2`, `emission_energy_j_m2` | 終了時の電場のエネルギーと、放出の運動エネルギーの合計 [J/m²] |
+
+`KineticEnergyBudget` は `change_j_m2`（柱の中の運動エネルギーの増分）、`net_inflow_j_m2`（両端を通る正味の流入。電子は放出を含む）、`electric_work_j_m2`（粒子電流と電場の積の積分。粒子が得ると正）、`residual_j_m2`（増分 − 流入 − 仕事。正なら数値的な加熱）です。
+
+`solution.barriers_at(height_m, charge_number) -> EnergyBarriers` は、平均した電位を高さ `height_m` [m] まで線形補間し、電荷数 `charge_number`（0 でない整数。電子は −1）の粒子が `wall_to_height_ev`、`height_to_wall_ev`、`height_to_wind_ev`、`wind_to_height_ev` の各経路を通るのに要る最小の法線エネルギー [eV] と、`height_potential_v`、`wall_relative_v`（壁 − その高さ）を返します。凍結した平均の電位での値です。
+
+---
+
+<a id="steady-geometry"></a>
+
+## Part 5：斜め磁場と三次元の幾何
+
+定常接続モデルの仮定（法線に平行な磁場、日照面で一様な内層）を外して調べる計算です（使い分けは [斜め磁場と三次元の幾何](model/steady/geometry.md#steady-geometry)）。位置・速度・磁場は天体中心の直交座標の 3 成分 [m、m/s、T] です。Fortran 版は [Fortran API 第 11 節](fortran-api.md#steady-geometry) です。
+
+### 斜めの磁場の平面
+
+```python
+solution = solve_magnetized_connection(wind, emission, normal, axial_field_t,
+                                       end_omega_pe_t=t, monitor_height_m=H, options=MagnetizedOptions())
+```
+
+| 入力 | 意味と制約 |
+| --- | --- |
+| `GyrotropicWind(velocity_mps, axis, electrons)` | 天体基準の風の速度、分布の軸（非零の 3 成分。内部で正規化）、`GyrotropicElectrons` の列 |
+| `GyrotropicElectrons(density_m3, parallel_temperature_ev, perpendicular_temperature_ev, parallel_drift_mps=0.0)` | 密度と平行・垂直の温度（正）、風に対する軸方向のドリフト [m/s]。密度で重み付けしたドリフトの平均は 0 で、風は面に入射すること |
+| `emission` | `MaxwellianEmission`（等方な半 Maxwell）か `LambertianSpectrum(total_energy_edges_ev, bin_flux_m2_s)`（全運動エネルギーの境界 [eV] と各 bin の半球の数流束 [m⁻² s⁻¹]。法線エネルギーへ写すと横速度の情報を失うので、このまま渡す） |
+| `normal`、`axial_field_t` | 外向きの法線（非零の 3 成分）と、軸に沿う磁場の強さ [T] |
+| `end_omega_pe_t`、`monitor_height_m` | 接触から終了までの時間 [$`1/\omega_{pe}`$]、放出電子の通過を記録する高さ $`H > 0`$ [m]（境界ではない） |
+
+`MagnetizedOptions` の既定値は `cells_per_debye=8`、`samples_per_cell=64`、`max_step_omega_pe_t=0.0625`、`average_fraction=0.4`、`reference_speed=5.0`（参照の帯を広げる速さ [$`v_0`$]）、`guard_sigma=5.5`（流入側の余裕 [各成分の法線熱速度]）、`sequence=1`（乱数の系列）です。時間刻みは旋回角 0.125 rad 以内にも制限します。
+
+`MagnetizedSolution` は、`plasma_frequency_rad_s`、`reference_length_m`（密度最大の成分の平行温度による $`v_0/\omega_{pe}`$）、`end_time_s`、`mean_time_s`、`monitor_height_m`、各節点の `height_m`、`potential_v`（セル間の電場から）、`force_potential_v`（粒子に使った補間電場の積分）、`field_v_m`（法線電場。背景の対流電場を除く）、`wind_density_m3`、`emitted_density_m3`、`reference_rms_v`（外側 2 割の電圧の RMS）、`reference_emitted_fraction`、`surface_charge_c_m2`（終了時の表面電荷）、`ion_inflow_m2`、`emitted_m2`、`wind_absorbed_m2`、`reabsorbed_m2`（全期間の累積数 [m⁻²]）を持ちます。
+
+`solution.return_response(start_s, stop_s, delay_s, *, wavevector_rad_m=(0, 0, 0), angular_frequency_rad_s=0) -> ReturnResponse` は、時刻 $`[`$`start_s`, `stop_s`$`)`$ に高さ $`H`$ を初めて外向きに横切った放出電子について、遅延 `delay_s` 内の初回の帰還を集計します。`outgoing_m2`、`returned_m2`、`reabsorbed_m2`、`lost_m2`（出発・帰還・壁で吸収・領域外へ出た数 [m⁻²]）、`kernel`（帰還に $`\exp(i\omega\Delta t - i\mathbf k\cdot\Delta\mathbf r_\perp)`$ を掛けて全出発で割った複素数）、`mean_delay_s`、`rms_displacement_m` です。
+
+### 運動量から電圧を復元する
+
+`reconstruct_column_voltage(normal, wind_velocity_mps, magnetic_field_t, density_m3, step_s, momentum_flux_excess_pa, normal_field_v_m, *, electron_mass_kg=m_e) -> ColumnVoltage`
+
+- `normal`、`wind_velocity_mps`、`magnetic_field_t`：外向きの単位法線、風 [m/s]、一様な磁場 [T]。`density_m3`（一定のイオン密度）と `step_s`（等しい時間刻み）は正。
+- `momentum_flux_excess_pa`：時間区間ごとの電子の運動量流束の風からの差 $`m_e\int\mathbf v(\mathbf v\cdot\mathbf n)(f - f_{\mathrm{wind}})\,d^3v`$ [Pa]、形は `(N, 3)`。通過・反射・壁由来の全電子を含めます。
+- `normal_field_v_m`：対流電場を除いた法線電場 [V/m]、初期の 0 を含む `N + 1` 点。
+
+`ColumnVoltage` は `potential_v`（`N + 1` 個の時刻の電圧 [V]）、`mean_potential_v`（区間平均）とその内訳 `normal_stress_v`、`magnetic_v`、`inertia_v`、`integrated_current_a_m`（観測面から上流までの粒子電流の空間積分 [A/m]、形は `(N, 3)`）です。
+
+### 磁力線と軌道
+
+| 関数・メソッド | 戻り値と意味 |
+| --- | --- |
+| `trace_magnetic_connection(observer_position_m, wind_velocity_mps, magnetic_field_t, body_radius_m) -> MagneticConnection \| None` | 観測点を通る直線の磁力線と球の接続。接しない・接線なら `None`。磁場 0 は不可 |
+| `line.ballistic_source(parallel_velocity_mps) -> BallisticSource \| None` | 風の対流に、観測者側へ向かう平行速度を加えて逆にたどった最初の交点 `position_m` と `flight_time_s` |
+| `line.project_electrons(density_m3, parallel_temperature_ev, perpendicular_temperature_ev, *, inward_drift_mps=0, electron_mass_kg=m_e) -> ElectronProjection` | 風に対して内向きの平行ドリフト `inward_drift_mps` を加えた二温度 Maxwell 分布の、足元の法線への厳密な周辺分布 `normal`（`MaxwellianElectrons`）、その入射流束 `inward_flux_m2_s`、足元を通る案内中心の流束 `guiding_center_flux_m2_s` |
+| `trace_electron_orbit(position_m, velocity_mps, wind_velocity_mps, magnetic_field_t, body_radius_m, *, backward=True, electron_mass_kg=m_e) -> ElectronCrossing \| None` | 一様な磁場と対流電場の中の旋回軌道を、半径 `body_radius_m` の球との最初の交点までたどる（既定は過去向き。速度は物理速度のまま渡す）。`position_m`、`velocity_mps`、`flight_time_s`、`normal_energy_ev` |
+| `crossing.through_sheath(profile, height_m) -> SheathTransit` | 交点の下に `solve_connection` の解 `profile` を高さ `height_m` の局所の平面の層として置き、層を通る間の `reaches_wall`、`closest_height_m`、`flight_time_s`、`displacement_m`、`velocity_mps`。最初の交点を求める半径は $`R + h`$ にする |
+
+`MagneticConnection` の属性：`footpoint_m`、`outward`（観測者側の単位ベクトル）、`field_polarity`（磁場がその向きなら +1、逆なら −1）、`normal`（足元の外向き法線）、`distance_m`、`convection_mps`（風の磁場に垂直な成分）、`footpoint_velocity_mps`、`normal_inflow_mps`、`parallel_inflow_mps`、`age_s`（直線が球に接し始めてからの経過時間。動かないなら無限大）。
+
+### 時間変化する外側での帰還
+
+```python
+exterior = PlanarExterior(normal, wind_velocity_mps, magnetic_field_t, height_m, time_s, potential_v)
+flight = exterior.trace_electron(velocity_mps, launch_time_s, end_time_s=None)   # 省略時は記録の最後まで
+```
+
+- `normal` は外向きの単位法線（長さの許容差 $`10^{-12}`$）、風と磁場は一様で一定。`height_m` は 2 点以上の増加する高さ（最低点が境界、0 以上）、`time_s` は 2 点以上の増加する区間端 [s]（共通の時計）、`potential_v` は形 `(len(time_s) - 1, len(height_m))` の擾乱電位 [V]（時間区間ごとに一定、高さ方向に折れ線）。一様な $`-\mathbf U\times\mathbf B`$ は内部で加えます。
+- `trace_electron` の `velocity_mps` は最低点を外向きに横切る速度（$`\mathbf v\cdot\mathbf n > 0`$）、`launch_time_s` はその時刻です。
+- `ExteriorFlight`：`returned`（最低点へ初めて戻った）、`reached_top`（先に上端へ届いた）、`flight_time_s`、`maximum_height_m`、`displacement_m`、`velocity_mps`、`field_work_ev`（擾乱電場の仕事）、`convection_work_ev`（対流電場の仕事）。両方の仕事の和が全運動エネルギーの変化 [eV] です。
+
+### 傾いた磁場での放出
+
+`maxwellian_gyro_escape(line, emission, parallel_speed_mps, *, potential_drop_v=0.0, electron_mass_kg=m_e) -> GyroEscape`
+
+天体表面に静止した等方な半 Maxwell 放出（`MaxwellianEmission`）が、壁から電位降下 `potential_drop_v` $`\ge 0`$ [V] の薄い減速層を越えて抜ける分布です。`parallel_speed_mps` は移動する足元から見た外向きの平行速度 [m/s]（非負）。`outward_vdf_s_m4` は脱出電子の平行の一次元分布、`outward_flux_m2_s` は脱出の数流束、`magnetic_return_flux_m2_s` は障壁を越えた後に旋回で戻る分、`barrier_return_flux_m2_s` は越えられない分で、3 つの流束（表面の単位面積あたり）の和が元の放出です。横流れが放出の熱速度の 10 倍を超えると範囲外です。
+
+### 球の外側の線形応答
+
+`linear_spherical_response(line, electron_temperature_ev, outward_temperature_ev, *, outward_center_mps=None, gyro_emission=False, electron_mass_kg=m_e) -> SphericalResponse`
+
+観測点から求めた `line` について、単一 Maxwell の風の平行温度と、外へ出る分布（反射を含む出射全体）の平行温度 [eV] から、観測点を通る磁力線に沿った外側の線形応答を求めます。`outward_center_mps` は出射分布の中心速度（省略すると移動する足元に合わせる）、`gyro_emission=True` は旋回で戻らない放出の形を使い（このとき `outward_temperature_ev` は壁の温度で、`outward_center_mps` は指定不可）。結果は `potential_v`（観測点の電位）、`edge_potential_v`（足元の端）、`edge_outward_flux_per_density_mps`、`edge_mismatch_fraction`、`minimum_phase_speed_mps`、`phase_speed_mps`、`source_positions_m`（形 `(N, 3)`）、`source_mismatch_fraction`、`contribution_v`（重みを含む寄与。和が `potential_v`）です。壁電位や放出電流は解きません。
+
+### 電荷からの電位
+
+| 関数 | 入力 |
+| --- | --- |
+| `planar_charge_mode(wavenumber_rad_m, relative_permittivity, height_m, charge_c_m2) -> ModeField` | 横波数 $`k \ge 0`$ [rad/m]、物質の比誘電率（正）、高さと面電荷 [C/m²] の配列 |
+| `spherical_charge_mode(radius_m, degree, relative_permittivity, height_m, charge_c_m2) -> ModeField` | 半径 $`R > 0`$、球面調和関数の次数 $`\ell \ge 0`$（$`\ell = 0`$ は正味の電荷を許す）。面電荷は半径 $`R`$ での面積あたり |
+
+高さは 0 の表面から厳密に増加し、最初の要素は自由表面電荷です。出力だけ欲しい高さでは電荷を 0 にします。`ModeField` は各高さでの `potential_v`（無限遠で 0）、`normal_field_v_m`（面のすぐ上の外向き電場）、`exterior_charge_c_m2`（その面より上の電荷からの $`\varepsilon_0(\kappa\Phi_H - E_H)`$、$`\kappa = k`$ または $`(\ell + 1)/r_H`$）です。$`k = 0`$ で全電荷が打ち消し合わないと `ValueError` です。
+
+---
+
 <a id="補助関数とコマンドライン"></a>
 
-## Part 3：補助関数とコマンドライン
+## Part 6：補助関数とコマンドライン
 
 ### イオン流体補助関数
 
