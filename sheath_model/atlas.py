@@ -2,9 +2,6 @@
 from dataclasses import dataclass
 import math
 from pathlib import Path
-import numpy as np
-
-from .params import FixedEntryParams
 
 
 @dataclass(frozen=True)
@@ -31,30 +28,15 @@ def parameter_key(p):
     log(Te/Tpe), asinh(ue/vthe), log(ui/vthpe), log(mi/me),
     log1p(pressure_factor*Ti/Tpe), log1p(npe/ni).
     """
-    if getattr(p, "electron_distribution", "orbit") != "orbit":
-        raise ValueError("the atlas key describes the orbit electron map; separable electrons cannot use an atlas")
-    return np.array([math.log(p.tau), math.asinh(p.u), math.log(p.ion_entry_speed_mps/p.v_emission_th_mps),
-                     math.log(p.ion_mass_kg/p.electron_mass_kg), math.log1p(p.ion_pressure_factor*p.ion_temperature_ev/
-                     p.emission_temperature_ev), math.log1p(p.emission_density_m3/p.ion_density_m3)])
+    from .solver import SheathSolver
+    from ._zhao_native import atlas_query
+    return atlas_query(SheathSolver(), p, "*")["key"]
 
 
 def params_from_key(key, reference):
     """Reconstruct equivalent fixed-entry inputs using the query's SI scales."""
-    if not np.all(np.isfinite(key)) or np.max(np.abs(key)) > 100 or min(key[4:]) < 0:
-        raise ValueError("invalid dimensionless plasma key")
-    temperature = reference.emission_temperature_ev
-    electron_temperature = temperature*math.exp(key[0])
-    return FixedEntryParams(
-        ion_density_m3=reference.ion_density_m3,
-        ion_entry_speed_mps=reference.v_emission_th_mps*math.exp(key[2]),
-        ion_mass_kg=reference.electron_mass_kg*math.exp(key[3]),
-        electron_mass_kg=reference.electron_mass_kg,
-        ion_temperature_ev=temperature*math.expm1(key[4]), ion_pressure_factor=1.,
-        electron_temperature_ev=electron_temperature,
-        electron_drift_mps=math.sinh(key[1])*reference.v_emission_th_mps*math.sqrt(math.exp(key[0])),
-        emission_density_m3=reference.ion_density_m3*math.expm1(key[5]),
-        emission_temperature_ev=temperature,
-    )
+    from . import _zhao_native
+    return _zhao_native.params_from_key(key, reference)
 
 
 @dataclass(frozen=True)
@@ -101,79 +83,32 @@ class EquilibriumAtlas:
     def points(self):
         return tuple(self._points)
 
+    def _query(self, params, branch):
+        from .solver import SheathSolver
+        from ._zhao_native import atlas_query
+        return atlas_query(SheathSolver(equilibrium_atlas=self), params, branch)
+
     def neighbors(self, params, branch):
-        key = parameter_key(params)
-        nearby = [(np.linalg.norm(key-point.key), point) for point in self._points
-                  if point.branch == branch and not point.spectrum_shape]
-        return [point for distance, point in sorted(nearby, key=lambda item: item[0])
-                if distance <= self.options.max_distance][:self.options.neighbors]
+        indices = self._query(params, branch)["neighbors"]
+        return [self._points[int(i)] for i in indices]
 
     def predictions(self, params, branch):
         """Return encoded predictions and raw neighbors, preserving components."""
-        key = parameter_key(params)
-        nearby = self.neighbors(params, branch)
-        predictions = []
-        for component in dict.fromkeys(point.component for point in nearby):
-            group = [point for point in nearby if point.component == component]
-            anchor = group[0]
-            y0 = np.array(anchor.coordinates)
-            if self.options.interpolate and len(group) > 1:
-                offsets = np.array([np.array(point.key)-anchor.key for point in group[1:]])
-                values = np.array([np.array(point.coordinates)-y0 for point in group[1:]])
-                # Ridge regularization handles axes held fixed by a map/sweep.
-                normal = offsets.T@offsets+1e-10*np.eye(6)
-                slopes = np.linalg.solve(normal, offsets.T@values)
-                prediction = y0+(key-anchor.key)@slopes
-                if np.all(np.isfinite(prediction)):
-                    predictions.append(prediction)
-            predictions.extend(np.array(point.coordinates) for point in group)
-        unique = []
-        for prediction in predictions:
-            if not any(np.linalg.norm(prediction-other) < 1e-10 for other in unique):
-                unique.append(prediction)
-        return unique
+        return list(self._query(params, branch)["predictions"].reshape(-1, 3))
 
     def add(self, result, *, component=None, search=None):
         """Store a root after checking its original equations and profile."""
-        from ._equilibrium import EquilibriumProblem
         from .results import EquilibriumResult
+        from .solver import SheathSolver
+        from .search import SearchOptions
+        from ._zhao_native import atlas_query
         if not isinstance(result, EquilibriumResult):
             raise TypeError("result must be EquilibriumResult")
-        params = result.inputs
-        solver = EquilibriumProblem(params, search=search)
-        branch = result.branch
-        solver._validate_params_for_branch(branch)
-        physical = np.array([result.surface_potential_v, result.minimum_potential_v, result.ambient_electron_density_m3])
-        if (branch == "B" and physical[1] != 0.) or (branch == "C" and physical[1] != physical[0]):
-            raise ValueError("minimum potential is inconsistent with the branch")
-        encoded = solver._encode_unknowns(branch, physical)
-        if encoded is None or solver._decode_unknowns(branch, encoded, solver.search) is None:
-            raise ValueError("invalid atlas root")
-        raw = solver._encoded_residual(branch, encoded, solver.search)
-        if raw is None or np.max(np.abs(raw)) > solver.search.residual_tolerance:
-            raise ValueError("atlas root does not satisfy the original equations")
-        solver._validate_profile_root(branch, physical[0]/params.emission_temperature_ev,
-                                      physical[1]/params.emission_temperature_ev,
-                                      physical[2]/params.density_scale_m3)
-        coordinates = np.zeros(3)
-        coordinates[:len(encoded)] = encoded
-        key = parameter_key(params)
-        if any(p.branch == branch and np.linalg.norm(key-p.key) < 1e-12 and
-               np.linalg.norm(coordinates-p.coordinates) < 1e-6 for p in self._points):
-            return
-        nearby = self.neighbors(params, branch)
-        if component is None:
-            matched = [point for point in nearby if np.linalg.norm(coordinates-point.coordinates) <=
-                       self.options.component_distance and not any(
-                       other.component == point.component and other.branch == branch and
-                       np.linalg.norm(key-other.key) < 1e-12 for other in self._points)]
-            component = (min(matched, key=lambda p: np.linalg.norm(coordinates-p.coordinates)).component
-                         if matched else 1+max((p.component for p in self._points), default=0))
-        point = AtlasPoint(branch, component, tuple(key), tuple(coordinates))
-        if not any(p.branch == branch and p.component == component and
-                   np.linalg.norm(key-p.key) < 1e-12 and np.linalg.norm(coordinates-p.coordinates) < 1e-6
-                   for p in self._points):
-            self._points.append(point)
+        solver = SheathSolver(equilibrium_atlas=self, search=SearchOptions() if search is None else search)
+        data = atlas_query(solver, result.inputs, result.branch, add=result, component=component)
+        if "added" in data:
+            row = data["added"]
+            self._points.append(AtlasPoint(result.branch, int(row[0]), tuple(row[1:7]), tuple(row[7:])))
 
     def save(self, path):
         """Write the same versioned text format as the Fortran atlas."""

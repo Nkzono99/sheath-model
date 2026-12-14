@@ -1,4 +1,4 @@
-"""Velocity quadrature and particle characteristics of a planar Vlasov column."""
+"""Reference quadrature and characteristic updates for a planar Vlasov column."""
 
 import math
 
@@ -135,63 +135,3 @@ def volume_field(x, cells, per_cell, spacing, surface):
     charge *= spacing
     faces = np.cumsum(charge) + surface
     return faces - 0.5*charge, faces[:-1], counts
-
-
-
-def _record(events, ids, old, new, lateral_velocity, time, dt, limit, height, cells):
-    """Save only the first excursion beyond height for each surface characteristic."""
-    start, back, absorbed, cut, y, z = events
-    launch = (old < height) & (new >= height) & (start[ids] < 0)
-    inward = (old >= height) & (new < height) & (back[ids] < 0)
-    crossings = launch | inward
-    interval = np.broadcast_to(dt, new.shape)
-    when = np.broadcast_to(time, new.shape)
-    progress = np.zeros_like(new)
-    progress[crossings] = when[crossings] + interval[crossings]*(
-        (height-np.broadcast_to(old, new.shape)[crossings])/(new[crossings]-np.broadcast_to(old, new.shape)[crossings]))
-    start[ids[launch]] = progress[launch]
-    active = (start[ids] >= 0) & (back[ids] < 0)
-    elapsed = np.where(inward, progress, limit) - np.maximum(when, start[ids])
-    y[ids[active]] += lateral_velocity[0, active]*elapsed[active]
-    z[ids[active]] += lateral_velocity[1, active]*elapsed[active]
-    back[ids[inward]] = progress[inward]
-    hit = (new <= 0) & (start[ids] >= 0)
-    if np.any(hit):
-        absorbed[ids[hit]] = limit - interval[hit]*new[hit]/(new[hit]-np.broadcast_to(old, new.shape)[hit])
-    cut[ids[new >= cells]] = limit
-
-
-def move(population, electric, cells, time, dt, grid, velocity, rotation, height, events):
-    """One staggered step. Keep only characteristics in the shrinking integration interval."""
-    x, v, ids = population
-    i = x.astype(np.intp)
-    field = electric[i] + (x-i)*(electric[i+1]-electric[i])
-    v = advance(v, dt, field, *rotation)
-    new = x + dt*grid*(v[0]+velocity[0])
-    if ids is not None:
-        _record(events, ids, x, new, v[1:]+velocity[1:, None], time-dt, dt, time, height, cells)
-    losses = np.count_nonzero(new <= 0)
-    keep = (new > 0) & (new < cells)
-    if np.all(keep):
-        return (new, v, ids), losses
-    return (new[keep], v[:, keep], None if ids is None else ids[keep]), losses
-
-
-def inject(population, launch, before, after, rate, surface, cells, time, dt, grid, velocity,
-           rotation, height, events):
-    """Partial first step with the preceding wall field. Velocity at the common half-step."""
-    if before == after:
-        return population, 0
-    x, v, ids = population
-    index = np.arange(before, after)
-    duration = np.maximum(0., time - (index+.5)/rate)
-    initial = launch[:, before:after] - velocity[:, None]
-    final = advance(initial, duration, surface, *rotation)
-    mean = (initial+final)*0.5 + velocity[:, None]
-    new = duration*grid*mean[0]
-    _record(events, index, 0., new, mean[1:], time-duration, duration, time, height, cells)
-    hit = (new <= 0) & (duration > 0)
-    keep = ~hit & (new < cells)
-    half = advance(initial[:, keep], duration[keep]-.5*dt, surface, *rotation)
-    return (np.r_[x, new[keep]], np.c_[v, half], np.r_[ids, index[keep]]), np.count_nonzero(hit)
-

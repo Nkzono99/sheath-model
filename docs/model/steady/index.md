@@ -2,7 +2,7 @@
 
 <a id="steady-connection"></a>
 
-月の昼側のように、日が当たる面から電子が飛び出すとき、**表面は太陽風に対して何 V になり、どの高さまでその影響が届くか** を求めるモデルで、このライブラリの既定のモデルです。日照を受ける有限の天体の上の定常シースを、磁化された外側を通して太陽風へつなぎ、壁電位、壁の近くの電位の形（Type A / B / C）、壁から遠方の風までの電位を求めます。外側を閉じるための置換の速さや箱の高さのような調整量はありません。Fortran と Python で同じ物理を実装しています（[Fortran API](../../fortran-api.md#steady-connection) / [Python API](../../python-api.md#steady-connection)）。粒子シミュレータとの結合でも既定の外部モデルです（[粒子シミュレータとの結合](../../coupling.md#steady-coupling)）。
+月の昼側のように、日が当たる面から電子が飛び出すとき、**表面は太陽風に対して何 V になり、どの高さまでその影響が届くか** を求めるモデルで、このライブラリの既定のモデルです。日照を受ける有限の天体の上の定常シースを、磁化された外側を通して太陽風へつなぎ、壁電位、壁の近くの電位の形（Type A / B / C）、壁から遠方の風までの電位を求めます。外側を閉じるための置換の速さや箱の高さのような調整量はありません。Fortran と Python の両方から共通の Fortran ソルバーを利用できます（[Fortran API](../../fortran-api.md#steady-connection) / [Python API](../../python-api.md#steady-connection)）。粒子シミュレータとの結合でも既定の外部モデルです（[粒子シミュレータとの結合](../../coupling.md#steady-coupling)）。
 
 名前は、外側を閉じる仕組みから付けています。日照面から出た擾乱は、磁場を横切る太陽風の流れ（横流れ）で日照面の外へ運ばれ、遠方の 0 V へ戻ります。版 0.6 までは定常接続モデルと呼び、API の名前も `steady` で始まっていました（非推奨の名前は [Python](../../python-api.md#deprecated-names) / [Fortran](../../fortran-api.md#deprecated-names)）。
 

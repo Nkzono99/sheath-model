@@ -23,8 +23,8 @@ label field-energy ranking explicitly as a heuristic.
 
 Other files retain the MIT license in LICENSE unless marked otherwise.
 
-The zero-drift orbit evaluation in src/internal/sheath_model_orbits.f90 and
-sheath_model/_orbits.py incorporates the Apache-2.0 BEACH correction 3897f38.
+The zero-drift orbit evaluation in src/internal/sheath_model_orbits.f90
+incorporates the Apache-2.0 BEACH correction 3897f38.
 The spectral endpoint and upstream-admissibility work follows BEACH's
 feat/spectrum-robust-roots (through 7584aac): cancellation-resistant bin moments,
 the two-sided Type-B source coefficient, and a density coordinate restricted

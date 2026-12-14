@@ -12,7 +12,7 @@ module sheath_model_steady
   implicit none
   private
   public :: inflow_balance, steady_inflow_balance, steady_density_lower_bound
-  public :: steady_outflow, steady_outflow_above
+  public :: steady_outflow, steady_outflow_above, source_threshold
   public :: valley_density_upper_bound
   public :: ion_reflection_bound, steady_ion_reflection_bound
 
@@ -36,6 +36,12 @@ module sheath_model_steady
   end type inflow_balance
 
 contains
+
+  ! The same lower energy limit is used for native and caller-supplied spectra.
+  pure real(dp) function source_threshold(wall, minimum, threshold)
+    real(dp), intent(in) :: wall, minimum, threshold
+    source_threshold = wall + max(-minimum, threshold)
+  end function
 
   !> Necessary condition for a collisionless stationary plane with no
   !! exterior sources. Include both the wall and the 0 V far end in the
@@ -68,7 +74,7 @@ contains
     end if
     flux_unit = unit*input%ion_density_m3
     call emission%initialize(input%emission, input%electron_mass_kg, flux_unit)
-    result%emitted_flux_m2_s = flux_unit*emission%flux_above(wall_potential_v + max(barrier, threshold_ev))
+    result%emitted_flux_m2_s = flux_unit*emission%flux_above(source_threshold(wall_potential_v, minimum_potential_v, threshold_ev))
     result%excess_m2_s = result%reflected_flux_m2_s + result%emitted_flux_m2_s - result%wind_flux_m2_s
     status = SHEATH_OK
     message = ''

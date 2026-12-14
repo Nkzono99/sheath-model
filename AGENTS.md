@@ -7,8 +7,8 @@
   外部解の反復とその状態の保存・復元に限る。
 - species、メッシュ・幾何、面積、粒子重み、MPI、固定電流 closure など利用側の概念と状態は取り込まない。
   BEACH など特定の利用側の設定・出力形式も持ち込まない。
-- Fortran の公開窓口は `src/sheath_model.f90`、Python は `sheath_model/`。横流れモデルの解法は Fortran に集約し、
-  `bindings/steady.f90` と `sheath_model/_native.py` の引数・配列・単位を揃える。
+- Fortran の公開窓口は `src/sheath_model.f90`、Python は `sheath_model/`。モデルの解法は Fortran に集約し、
+  `bindings/` と Python の ctypes 宣言の引数・配列・単位を揃える。共通の受け渡しは `sheath_model/_native.py` で行う。
 - モデルの仮定は `docs/model/`（概要は `docs/model/index.md`）、公開 API は `docs/fortran-api.md`（Python は `docs/python-api.md`、結合は `docs/coupling.md`）、規約は `docs/conventions.md` を参照する。
 
 ## API 変更

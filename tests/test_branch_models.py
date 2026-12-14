@@ -21,8 +21,7 @@ from sheath_model import (
     turning_field_difference,
 )
 from sheath_model._constants import EPS0, ME, QE
-from sheath_model._outer_kinetics import OuterProfile, ScaledProfile, segment_exponents
-from sheath_model.presheath import _Presheath
+from tests._outer_reference import OuterProfile, ScaledProfile, segment_exponents, ReferenceOrbits
 
 
 def wind(temperature):
@@ -53,6 +52,66 @@ def flowing(elevation_deg, temperature=12.0):
 
 
 class BranchModelsTest(unittest.TestCase):
+    def test_custom_emission_uses_the_same_valley_and_integral(self):
+        reservoir = FixedReservoir((MaxwellianElectrons(18e6, 5.0, 400e3), KappaElectrons(2e6, 8., 3.)),
+                                   20e6, 400e3, 10.0, 1.5, electron_mass_kg=1.1*ME)
+        source = MaxwellianEmission(36e-6/QE, 2.2)
+
+        class Exponential:
+            def flux_above(self, barrier_ev):
+                return source.flux_m2_s*np.exp(-barrier_ev/source.temperature_ev)
+
+            def differential_flux(self, energy_ev):
+                return self.flux_above(energy_ev)/source.temperature_ev
+
+        native = classify_branch(reservoir, source)
+        custom = classify_branch(reservoir, Exponential(), scan_points=32)
+        self.assertIn(native.outcome, ("A", "B"))
+        self.assertEqual(custom.outcome, native.outcome)
+        self.assertAlmostEqual(custom.neutral_depth_v, native.neutral_depth_v, places=10)
+        self.assertAlmostEqual(custom.emission_barrier_ev, native.emission_barrier_ev, places=10)
+        self.assertAlmostEqual(custom.ratio, native.ratio, places=10)
+        self.assertAlmostEqual(custom.effective_emission_temperature_ev, 2.2, places=10)
+        self.assertAlmostEqual(turning_field_difference(reservoir, source, 1.2, 2.3, 1.0),
+                               turning_field_difference(reservoir, Exponential(), 1.2, 2.3, 1.0), places=12)
+
+        class Invalid(Exponential):
+            def differential_flux(self, energy_ev):
+                raise RuntimeError("bad spectrum sample")
+
+        with self.assertRaisesRegex(RuntimeError, "bad spectrum sample"):
+            classify_branch(reservoir, Invalid())
+        with self.assertRaisesRegex(RuntimeError, "bad spectrum sample"):
+            turning_field_difference(reservoir, Invalid(), 1.2, 2.3, 1.0)
+
+        class Unbounded(Exponential):
+            def flux_above(self, barrier_ev):
+                return source.flux_m2_s
+
+        with self.assertRaisesRegex(ValueError, "bracket"):
+            classify_branch(reservoir, Unbounded())
+
+    def test_spectrum_arrays_and_empty_branch(self):
+        source = BinnedEmission((0., 0.5, 1.0, 2.), (2., 3., 0.))
+        values = np.arange(12).reshape(3, 4)[:, ::-2]/10
+        np.testing.assert_allclose(source.differential_flux(values),
+                                   [[source.differential_flux(k) for k in row] for row in values])
+        shifts = np.array([[0.], [0.2]])
+        limits = np.array([0., 0.75, np.inf])
+        integrals = source.speed_integral(shifts, 0., limits)
+        self.assertEqual(integrals.shape, (2, 3))
+        for i, shift in enumerate(shifts[:, 0]):
+            for j, limit in enumerate(limits):
+                top = min(limit, np.sqrt(1. - shift))
+                expected = quad(lambda w: source.differential_flux(w*w + shift), 0., top,
+                                points=[np.sqrt(0.5 - shift)])[0]
+                self.assertAlmostEqual(integrals[i, j], expected, places=9)
+        self.assertEqual(source.differential_flux(np.empty((0, 2))).shape, (0, 2))
+        result = classify_branch(wind(5), BinnedEmission([0., 1.], [0.]))
+        self.assertEqual(result.outcome, "no_current")
+        self.assertIsNone(result.neutral_depth_v)
+        self.assertIsNone(result.ratio)
+
     def test_neutral_valley_boundary_and_flux(self):
         emission = MaxwellianEmission(36e-6/QE, 2.2)
         self.assertEqual(classify_branch(wind(4), emission).outcome, "B")
@@ -144,6 +203,23 @@ class BranchModelsTest(unittest.TestCase):
         self.assertEqual(binned.branch, reference.branch)
         self.assertAlmostEqual(binned.potential_v[0], reference.potential_v[0], places=9)
         self.assertAlmostEqual(np.min(binned.potential_v), np.min(reference.potential_v), places=9)
+
+    def test_mixed_binned_presheath_against_reference_walls(self):
+        # Same two-temperature data as binned_cross_check in test/test_fixed_reservoir.f90.
+        edges = np.r_[0., 1e-3*10**(np.arange(145)/24)]
+        bins = -np.diff(0.95*np.exp(-edges/2.2) + 0.05*np.exp(-edges/3.0))
+        for temperature, current, branch, wall, minimum in (
+            (4., 0.3e-6, "C", -0.9489244751645354, -0.9489244751645354),
+            (5., 36e-6, "A", 8.93623119157608, -0.3942228794189268),
+        ):
+            reservoir, emission = wind(temperature), BinnedEmission(edges, current/QE*bins)
+            solution = solve_presheath(reservoir, emission, branch, order=48, far_tau=10)
+            self.assertEqual(solution.branch, branch)
+            self.assertAlmostEqual(solution.wall_potential_v, wall, places=9)
+            self.assertAlmostEqual(solution.minimum_potential_v, minimum, places=9)
+            escape = emission.flux_above(solution.wall_potential_v - solution.minimum_potential_v)
+            incoming = reservoir.inward_flux(-solution.minimum_potential_v)
+            self.assertLess(abs(incoming - escape - reservoir.ion_flux_m2_s)/reservoir.ion_flux_m2_s, 1e-10)
 
     def test_finite_column_against_short_and_tall_reference_cases(self):
         hot = MaxwellianEmission(36e-6/QE, 2.2)
@@ -245,6 +321,15 @@ class BranchModelsTest(unittest.TestCase):
         self.assertAlmostEqual(outer.band_potential_v, -0.1433188, places=6)
         self.assertAlmostEqual(outer.minimum_potential_v, -0.1487103, places=6)
         self.assertAlmostEqual(outer.outer_well_seed.minimum_tau, 0.00384048, places=7)
+        path = outer.outer_well_seed.turning_path
+        self.assertEqual(len(path), 33)
+        self.assertEqual((path[0][0], path[-1][0]), (0.0, 1.0))
+        continued = solve_presheath(reservoir, emission, seed=outer.outer_well_seed, nodes=33, order=48, far_tau=10)
+        self.assertEqual(continued.branch, "B_out")
+        self.assertAlmostEqual(continued.minimum_potential_v, outer.minimum_potential_v, places=8)
+        with self.assertRaisesRegex(ValueError, "path"):
+            bad = OuterWellSeed(0.1487, 0.0054, 0.0038, flux, path[::-1])
+            solve_presheath(reservoir, emission, "B_out", seed=bad)
         self.assertLess(abs(outer.current_residual_a_m2), 1e-12)
         self.assertLess(outer.outer_neutrality_residual_m3, 20.0)
         self.assertLess(abs(outer.outer_potential_v[-1]), 2e-4)
@@ -558,7 +643,7 @@ class BranchModelsTest(unittest.TestCase):
         tau = np.array([0.0, 0.1, 0.3, 0.7, 1.5, 3.0])
         potential = np.array([0.3, 0.1, -0.2, -0.05, 0.1, 0.02])
         for law in ("time", "distance", "conserving"):
-            orbits = _Presheath(wind(4), MaxwellianEmission(36e-6/QE, 2.2), 48, law)
+            orbits = ReferenceOrbits(wind(4), MaxwellianEmission(36e-6/QE, 2.2), 48, law)
             plain = OuterProfile(orbits, tau, potential, 1.0, 5.0, 0.3)
             scaled = ScaledProfile(orbits, tau, potential, 1.0, 5.0, 0.3, np.ones(5))
             np.testing.assert_allclose(scaled.densities(), plain.densities(), rtol=1e-12)
@@ -722,6 +807,13 @@ class BranchModelsTest(unittest.TestCase):
         self.assertLess(np.max(np.abs(solution.outer_amplitude - 1)), 1e-3)
         self.assertIsNotNone(solution.outer_well_seed)
         self.assertAlmostEqual(solution.outer_well_seed.minimum_depth_v, -solution.minimum_potential_v, places=12)
+        # Integrate the solved amplitudes independently over each node's accessible velocities.
+        orbits = ReferenceOrbits(reservoir, emission, 48, "conserving")
+        profile = ScaledProfile(orbits, solution.outer_tau, solution.outer_potential_v,
+                                solution.outer_tau[-1]/4, solution.wall_potential_v,
+                                solution.band_potential_v, solution.outer_amplitude)
+        current = QE*reservoir.speed_unit*reservoir.ion_density_m3*profile.node_fluxes() - ion
+        np.testing.assert_allclose(solution.outer_current_a_m2, current, rtol=0., atol=1e-9*ion)
         # C: the wall is the lowest potential and the outer profile rises from the edge as for A.
         weak = MaxwellianEmission(0.3e-6/QE, 2.2)
         solution = solve_presheath(reservoir, weak, nodes=17, order=48, far_tau=10, replacement="conserving")

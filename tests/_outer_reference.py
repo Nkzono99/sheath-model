@@ -1,28 +1,89 @@
-"""Electron moments on a quasi-neutral outer profile with electron replacement.
+"""Independent checks of the two return laws for a prescribed outer profile.
 
-The outer potential is linear in the distance tau between nodes, starting at the sheath edge (tau = 0), and returns
-linearly to the far 0 V over a tail. Along an orbit the phase density relaxes toward its replacement target as
-exp(-theta). With residence-time replacement the rate is fixed in time, theta = int sqrt(T_ref) dtau / sqrt(E + phi),
-so a slow orbit is replaced over a shorter distance than a fast one; with distance replacement the rate is fixed per
-length, theta = int dtau along the path, the same for every orbit. A time share a between 0 and 1 on a segment mixes
-the two, theta = int [(1 - a) + a sqrt(T_ref) / sqrt(E + phi)] dtau. The targets are the far outward and inward
-distributions for a far normal energy E >= 0 and the far zero-speed value below. ScaledProfile multiplies the targets
-of every electron but the incoming far ones by an amplitude per segment.
-
-Every orbit is classified on the profile. Its accessible interval around a node ends at a turning point or, toward
-the wall, at the sheath edge, and away from the wall at a turning point or the far reservoir. At the edge an orbit
-with E >= -floor (floor: the lowest sheath potential) comes from and goes to the wall, so it leaves with the wall
-emission; a lower one turns inside the collisionless sheath and comes back unchanged. An orbit closed on both sides
-carries the periodic solution of the two replacement legs.
-
-Units follow FixedReservoirOrbits: densities per far ion density, speeds in sqrt(eV), energies in eV.
+The corresponding Fortran test is scaled_targets in test/test_fixed_reservoir.f90.
+No nonlinear profile solve is performed here.
 """
 
 import math
 
 import numpy as np
 
-from ._orbits import unit_gauss
+
+def unit_gauss(order):
+    x, w = np.polynomial.legendre.leggauss(order)
+    return (x + 1)/2, w/2
+
+
+class ReferenceOrbits:
+    """Single-temperature reference orbits with a Maxwellian source."""
+
+    def __init__(self, reservoir, emission, order, replacement):
+        self.reservoir = reservoir
+        self.speed = reservoir.speed_unit
+        self.density = reservoir.ion_density_m3
+        self.emission = emission
+        self.x, self.w = unit_gauss(order)
+        q, weights = unit_gauss(max(160, 2 * order))
+        self.clock = scale = math.sqrt(reservoir.electrons[0].temperature_ev)
+        self.q, self.weights = scale*q/(1-q), scale*weights/(1-q)**2
+        q, weights = unit_gauss(48)
+        self.tail_q, self.tail_weights = scale*q/(1-q), scale*weights/(1-q)**2
+        self.replacement = replacement
+        self.conserving = replacement == "conserving"
+        self.kappa = self.time_share_coefficient() if self.conserving else None
+
+    def photo(self, energy, wall):
+        return 2*self.emission.differential_flux(energy + wall)/(self.speed*self.density)
+
+    def wind(self, energy, direction):
+        return self.reservoir.phase(direction * np.sqrt(np.maximum(energy, 0.0))) / self.density
+
+    def targets(self, energy):
+        """Outward and inward replacement targets: the far distributions, the far zero-speed value for E < 0."""
+        return self.wind(energy, -1), self.wind(energy, 1)
+
+    def ions(self, potential):
+        return self.reservoir.ion_density(potential) / self.density
+
+    def influx(self, depth):
+        return self.reservoir.inward_flux(depth) / (self.speed * self.density)
+
+    def passing(self, depth, cutoff, direction):
+        low = np.sqrt(np.maximum(cutoff - depth, 0.0))[..., None]
+        energy = depth[..., None] + low**2 + self.q*(2*low + self.q)
+        return self.wind(energy, direction) @ self.weights
+
+    def time_share_coefficient(self):
+        """kappa [V^-1/2] of the conserving time share a / (1 - a) = kappa sqrt(-phi).
+
+        Where only far electrons are present at a small negative potential -psi, the incoming ones hold their far
+        values and the electron flux equals the ion flux, the replacement creates no net electrons if
+        a / (1 - a) = D / H. D = 1/2 int_0^psi (F_in - F_out) dE is the net flux of the far electrons that do not
+        reach -psi, which the outward electrons lack against their target, and H = c (n_i - n_F) is the clock times
+        their density excess over the target (the far electrons carried to -psi). D / (H sqrt(psi)) tends to kappa
+        as psi goes to 0; it is taken from two small depths.
+        """
+        def ratio(psi):
+            root = math.sqrt(psi)
+            q = root*self.x
+            lacking = root*np.dot(self.w, q*(self.wind(q*q, 1) - self.wind(q*q, -1)))
+            target = self.passing(np.asarray(psi), 0.0, 1) + self.passing(np.asarray(psi), 0.0, -1)
+            return float(lacking/(self.clock*(self.ions(-psi) - target)*root))
+
+        psi = 1e-3*self.clock**2
+        kappa = 2*ratio(psi) - ratio(2*psi)
+        if not (math.isfinite(kappa) and kappa >= 0):
+            raise ArithmeticError("the conserving replacement has no time share: just below 0 V the far electrons "
+                                  "carried there do not fall short of the ion density with a net flux toward the "
+                                  "wall")
+        return kappa
+
+    def time_share(self, low, high):
+        """Share of the replacement rate that is fixed in time on segments with the end potentials low and high."""
+        if not self.conserving:
+            return 1.0 if self.replacement == "time" else 0.0
+        b = self.kappa*np.sqrt(np.maximum(-(np.asarray(low, dtype=float) + np.asarray(high, dtype=float))/2, 0.0))
+        return b/(1 + b)
 
 
 def segment_exponents(energy, low, high, dtau, clock, share):
@@ -57,14 +118,6 @@ def segment_exponents(energy, low, high, dtau, clock, share):
     return np.where(crossed, full, np.where(k1 > 0, part, 0.0)), crossed
 
 
-def since_turn(energy, low, high, dtau, clock, share):
-    """Replacement exponent from the last turning point (or the start) to the end of a run of segments."""
-    times, crossed = segment_exponents(np.asarray(energy)[..., None], low, high, dtau, clock, share)
-    index = np.arange(times.shape[-1])
-    last = np.max(np.where(crossed, -1, index), axis=-1)
-    return np.sum(np.where(index >= last[..., None], times, 0.0), axis=-1)
-
-
 class _EdgeReturn:
     """Moments of a return law: edge_return(E) is the inward phase density entering the sheath at its edge.
 
@@ -85,48 +138,10 @@ class _EdgeReturn:
         speed, weight = self._panels(np.sqrt(np.maximum(energies + potential, 0.0)))
         return speed*speed - potential, weight
 
-    def returning_density(self, potential, low_energy, double_below):
-        """Density at sheath potentials of the edge return for E >= low_energy, counted twice below double_below."""
-        potential = np.atleast_1d(np.asarray(potential, dtype=float))
-        low = np.maximum(low_energy, -potential)[:, None]
-        # Cuts below the lowest energy of a potential give empty panels.
-        energies = np.maximum(np.concatenate([low, np.broadcast_to(self.cuts, (potential.size, self.cuts.size))],
-                                             axis=1), low)
-        speeds = np.sqrt(np.maximum(energies + potential[:, None], 0.0))
-        lo, width = speeds[:, :-1, None], np.diff(speeds, axis=1)[..., None]
-        angle = np.pi*self.px/2
-        speed = lo + width*np.sin(angle)**2
-        weight = width*np.pi*np.sin(angle)*np.cos(angle)*self.pw
-        energy = (speed*speed - potential[:, None, None]).reshape(potential.size, -1)
-        weight = weight.reshape(potential.size, -1)
-        weight = np.where(energy < double_below, 2*weight, weight)
-        flat = energy.ravel()
-        values = np.zeros_like(flat)
-        used = np.flatnonzero(weight.ravel() > 0)
-        chunk = max(1, 400000 // max(1, self.segments))
-        for a in range(0, used.size, chunk):
-            index = used[a:a + chunk]
-            values[index] = self.edge_return(flat[index])
-        total = np.sum(weight*values.reshape(energy.shape), axis=1)
-        return total + self.orbits.passing(-potential, self.top, 1)
-
     def wall_flux(self):
         """Electron flux reaching the wall, per far ion density and speed unit."""
         energy, weight = self._panels(np.r_[-self.floor, self.cuts[self.cuts > -self.floor]])
         return 0.5*np.dot(weight, self.edge_return(energy)) + self.orbits.influx(self.top)
-
-    def return_table(self, points=8):
-        """Far energies [eV] and edge return phase densities of the electrons that turn in the outer region, and the
-        flux (1/2 int g dE, per far ion density and speed unit) between consecutive energies."""
-        top = self.turning_top
-        if top <= -self.floor:
-            return np.empty(0), np.empty(0), np.empty(0)
-        edges = np.r_[-self.floor, self.cuts[(self.cuts > -self.floor) & (self.cuts < top)], top]
-        fraction = np.sin(np.pi*np.arange(points)/(2*points))**2
-        energy = np.r_[(edges[:-1, None] + np.diff(edges)[:, None]*fraction).ravel(), top]
-        inner, weight = self._panels(energy)
-        flux = 0.5*np.sum((weight*self.edge_return(inner)).reshape(energy.size - 1, -1), axis=1)
-        return energy, self.edge_return(energy), flux
 
 
 class OuterProfile(_EdgeReturn):
@@ -149,7 +164,6 @@ class OuterProfile(_EdgeReturn):
         self.turning_top = max(0.0, -float(np.min(self.potential)))
         self.top = max(self.turning_top, -floor)
         cuts = np.r_[-self.potential, 0.0, -floor]
-        cuts = np.r_[cuts, orbits.emission.breaks(wall, float(np.min(cuts)), self.top)]
         self.cuts = np.unique(cuts[cuts <= self.top])
         self.px, self.pw = unit_gauss(8)
 
@@ -390,28 +404,3 @@ class ScaledProfile(OuterProfile):
                              + orbits.passing(psi, self.top, 1) + orbits.passing(psi, self.top, -1))
             start = stop
         return values
-
-
-class LocalReturn(_EdgeReturn):
-    """Local closure: an emitted electron that turns in the outer region returns as the fraction eta of the far
-    zero-speed value and 1 - eta of its own emission; an orbit closed between the sheath and the outer region holds
-    the far zero-speed value, and every far electron reaches the sheath unchanged."""
-
-    segments = 1
-
-    def __init__(self, orbits, wall, floor, eta):
-        self.orbits = orbits
-        self.wall = wall
-        self.floor = floor
-        self.eta = eta
-        self.turning_top = 0.0
-        self.top = max(0.0, -floor)
-        cuts = np.r_[0.0, -floor]
-        self.cuts = np.unique(np.r_[cuts, orbits.emission.breaks(wall, float(np.min(cuts)), self.top)])
-        self.px, self.pw = unit_gauss(8)
-
-    def edge_return(self, energy):
-        energy = np.asarray(energy, dtype=float)
-        trapped = self.orbits.wind(0.0, 1)
-        replaced = (1 - self.eta)*self.orbits.photo(energy, self.wall) + self.eta*trapped
-        return np.where(energy < -self.floor, trapped, np.where(energy < 0, replaced, self.orbits.wind(energy, 1)))

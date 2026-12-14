@@ -35,7 +35,9 @@
 
 ### Python
 
-Python 3.10 以上と、ソースからのインストールには Fortran 2008 コンパイラ（既定は gfortran）が必要です。横流れモデルは Python から Fortran の共有ライブラリを呼びます。pip がビルド用の fpm と実行用の NumPy・SciPy を導入します。
+横流れ・Zhao・遠方固定の各モデルと、時間発展・磁場・軌道などの補助計算は、Python から共通の Fortran 共有ライブラリを呼び出します。入力条件を Python で指定し、結果を NumPy 配列で取り出せます。
+
+Python 3.10 以上を使います。ソースからのインストールには Fortran 2008 コンパイラ（既定は gfortran）が必要です。pip がビルド用の fpm と実行用の NumPy・SciPy を導入します。
 
 ```bash
 python -m pip install -e .
@@ -105,5 +107,5 @@ sheath-model = { git = "https://github.com/Nkzono99/sheath-model.git", tag = "v0
 
 ## ライセンス
 
-Python 実装と新規の公開窓口は [MIT](LICENSE)、BEACH 由来の数値実装は [Apache-2.0](LICENSES/Apache-2.0.txt) です。
+Python ラッパーと新規の公開窓口は [MIT](LICENSE)、BEACH 由来の数値実装は [Apache-2.0](LICENSES/Apache-2.0.txt) です。
 出典と改変の概要は [NOTICE](NOTICE) を参照してください。

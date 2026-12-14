@@ -5,13 +5,10 @@ import math
 from typing import Literal, Protocol
 
 import numpy as np
-from scipy.integrate import quad
-from scipy.optimize import brentq
-from scipy.special import beta, erfc
 
-from ._constants import EPS0, ME, MP, QE
+from . import _fixed_native as _native
+from ._constants import ME, MP, QE
 from ._ions import ion_critical_potential, ion_density_ratio
-from ._orbits import integrate_panels
 
 
 def _positive(*values):
@@ -30,30 +27,18 @@ class MaxwellianElectrons:
         if not _positive(self.density_m3, self.temperature_ev) or not math.isfinite(self.drift_mps):
             raise ValueError("invalid Maxwellian density, temperature or drift")
 
+    def _component(self):
+        return self.density_m3, self.temperature_ev, self.drift_mps, 0.
+
     def phase(self, speed, speed_unit):
         """Reduced distribution per velocity measured in sqrt(eV)."""
-        return (self.density_m3 / math.sqrt(math.pi * self.temperature_ev)
-                * np.exp(-(speed - self.drift_mps / speed_unit)**2 / self.temperature_ev))
+        return _native.electrons(self._component(), speed_unit, b"P", speed)
 
     def inward_flux(self, depth, speed_unit):
-        drift = self.drift_mps / speed_unit
-        thermal = math.sqrt(self.temperature_ev)
-        cutoff = (math.sqrt(depth) - drift) / thermal
-        return (self.density_m3 * speed_unit / 2
-                * (thermal / math.sqrt(math.pi) * math.exp(-cutoff**2) + drift * erfc(cutoff)))
+        return _native.electrons(self._component(), speed_unit, b"F", depth)
 
     def passing_density(self, depth, speed_unit):
-        thermal = math.sqrt(self.temperature_ev)
-        drift = self.drift_mps / speed_unit
-        if drift == 0:
-            return 0.5 * self.density_m3 * math.exp(-depth / self.temperature_ev)
-        speeds = np.maximum(0.0, drift + thermal * np.arange(-12, 13, 2))
-        cuts = np.sqrt(np.maximum(speeds**2 - depth, 0.0))
-        if cuts[-1] == 0:
-            return 0.0
-        return float(integrate_panels(
-            lambda v: self.phase(np.sqrt(v*v + depth), speed_unit), cuts
-        ))
+        return _native.electrons(self._component(), speed_unit, b"D", depth)
 
 
 @dataclass(frozen=True)
@@ -72,17 +57,18 @@ class KappaElectrons:
     def scale(self):
         return self.kappa * self.core_temperature_ev
 
+    def _component(self):
+        return self.density_m3, self.core_temperature_ev, 0., self.kappa
+
     def phase(self, speed, speed_unit):
-        return (self.density_m3 / (math.sqrt(self.scale) * beta(0.5, self.kappa - 0.5))
-                * np.exp(-self.kappa * np.log1p(speed**2 / self.scale)))
+        """Reduced distribution per velocity measured in sqrt(eV)."""
+        return _native.electrons(self._component(), speed_unit, b"P", speed)
 
     def inward_flux(self, depth, speed_unit):
-        return self.phase(0.0, speed_unit) * speed_unit * self.scale / (2 * (self.kappa - 1)) * math.exp(
-            (1 - self.kappa) * math.log1p(depth / self.scale)
-        )
+        return _native.electrons(self._component(), speed_unit, b"F", depth)
 
     def passing_density(self, depth, speed_unit):
-        return 0.5 * self.density_m3 * math.exp((0.5 - self.kappa) * math.log1p(depth / self.scale))
+        return _native.electrons(self._component(), speed_unit, b"D", depth)
 
 
 @dataclass(frozen=True)
@@ -200,14 +186,10 @@ class MaxwellianEmission:
             raise ValueError("invalid Maxwellian emission flux or temperature")
 
     def flux_above(self, barrier_ev):
-        return self.flux_m2_s * math.exp(-barrier_ev / self.temperature_ev)
+        return float(_native.emission(self, b"F", barrier_ev))
 
     def differential_flux(self, energy_ev):
-        return self.flux_m2_s / self.temperature_ev * np.exp(-energy_ev / self.temperature_ev)
-
-
-_GAUSS8 = tuple(map(np.asarray, ((np.polynomial.legendre.leggauss(8)[0] + 1) / 2,
-                                  np.polynomial.legendre.leggauss(8)[1] / 2)))
+        return _native.emission(self, b"D", energy_ev)
 
 
 def monotone_slopes(x, y, lower_free):
@@ -217,31 +199,7 @@ def monotone_slopes(x, y, lower_free):
     flat interval). The upper end uses the limited three-point estimate; the lower end
     too when lower_free, and is zero otherwise.
     """
-    x = np.asarray(x, dtype=float)
-    widths = np.diff(x)
-    delta = np.diff(np.asarray(y, dtype=float)) / widths
-    slopes = np.zeros(len(x))
-    for k in range(1, len(delta)):
-        if delta[k - 1] < 0 and delta[k] < 0:
-            w1 = 2 * widths[k] + widths[k - 1]
-            w2 = widths[k] + 2 * widths[k - 1]
-            slopes[k] = (w1 + w2) / (w1 / delta[k - 1] + w2 / delta[k])
-
-    def end(h0, h1, d0, d1):
-        if h1 is None:
-            return d0
-        value = ((2 * h0 + h1) * d0 - h0 * d1) / (h0 + h1)
-        if np.sign(value) != np.sign(d0):
-            return 0.0
-        if np.sign(d0) != np.sign(d1) and abs(value) > 3 * abs(d0):
-            return 3 * d0
-        return value
-
-    two = len(delta) > 1
-    if lower_free:
-        slopes[0] = end(widths[0], widths[1] if two else None, delta[0], delta[1] if two else None)
-    slopes[-1] = end(widths[-1], widths[-2] if two else None, delta[-1], delta[-2] if two else None)
-    return slopes
+    return _native.slopes(x, y, lower_free)
 
 
 def _check_spectrum(edges, flux):
@@ -270,74 +228,21 @@ class BinnedEmission:
         object.__setattr__(self, "energy_edges_ev", tuple(self.energy_edges_ev))
         object.__setattr__(self, "bin_flux_m2_s", tuple(self.bin_flux_m2_s))
         _check_spectrum(self.energy_edges_ev, self.bin_flux_m2_s)
-        edges = np.asarray(self.energy_edges_ev)
-        bins = np.asarray(self.bin_flux_m2_s)
-        tails = np.r_[np.cumsum(bins[::-1])[::-1], 0.0]
-        positive = np.flatnonzero(tails > 0)
-        last = int(positive[-1]) if positive.size else -1
-        log_slopes = np.zeros(max(last + 1, 1))
-        if last >= 1:
-            log_slopes = monotone_slopes(edges[:last + 1], np.log(tails[:last + 1]), edges[0] == 0)
-        # The final nonzero bin is cubic in the flux and ends with zero slope.
-        if last >= 0:
-            delta = -tails[last] / (edges[last + 1] - edges[last])
-            if last >= 1:
-                slope = tails[last] * log_slopes[last]
-            else:
-                slope = delta if edges[0] == 0 else 0.0
-            final = (min(max(slope, 3 * delta), 0.0), 0.0)
-        else:
-            final = (0.0, 0.0)
-        object.__setattr__(self, "_tails", tails)
-        object.__setattr__(self, "_last", last)
-        object.__setattr__(self, "_log_slopes", log_slopes)
-        object.__setattr__(self, "_final_slopes", final)
-
-    def _evaluate(self, energy):
-        """Outward flux above the energies and its derivative (arrays)."""
-        energy = np.asarray(energy, dtype=float)
-        edges = np.asarray(self.energy_edges_ev)
-        tails, last = self._tails, self._last
-        value = np.where(energy < edges[0], tails[0], 0.0)
-        slope = np.zeros(energy.shape)
-        if last < 0:
-            return value, slope
-        inside = (energy >= edges[0]) & (energy < edges[last + 1])
-        k = np.clip(np.searchsorted(edges, energy, side="right") - 1, 0, last)
-        h = edges[k + 1] - edges[k]
-        t = (energy - edges[k]) / h
-        h00, h10, h01, h11 = 2*t**3 - 3*t**2 + 1, t**3 - 2*t**2 + t, -2*t**3 + 3*t**2, t**3 - t**2
-        d00, d10, d01, d11 = (6*t**2 - 6*t)/h, 3*t**2 - 4*t + 1, (-6*t**2 + 6*t)/h, 3*t**2 - 2*t
-        logs = np.log(np.maximum(tails[:last + 1], np.finfo(float).tiny))
-        slopes = np.r_[self._log_slopes, 0.0]
-        a = logs[k]
-        b = logs[np.minimum(k + 1, last)]
-        ma, mb = slopes[k], slopes[np.minimum(k + 1, last)]
-        exponent = h00*a + h10*h*ma + h01*b + h11*h*mb
-        smooth = np.exp(np.where(k < last, exponent, 0.0))
-        smooth_slope = smooth * (d00*a + d10*ma + d01*b + d11*mb)
-        fa, fb = self._final_slopes
-        final = h00*tails[last] + h10*h*fa + h11*h*fb
-        final_slope = d00*tails[last] + d10*fa + d11*fb
-        value = np.where(inside, np.where(k < last, smooth, final), value)
-        slope = np.where(inside, np.where(k < last, smooth_slope, final_slope), 0.0)
-        return value, slope
+        edges = np.asarray(self.energy_edges_ev, dtype=float)
+        bins = np.asarray(self.bin_flux_m2_s, dtype=float)
+        edges.flags.writeable = bins.flags.writeable = False
+        object.__setattr__(self, "_edges", edges)
+        object.__setattr__(self, "_bins", bins)
 
     def flux_above(self, barrier_ev):
-        return float(self._evaluate(barrier_ev)[0])
+        return float(_native.emission(self, b"F", barrier_ev))
 
     def differential_flux(self, energy_ev):
-        return np.maximum(-self._evaluate(energy_ev)[1], 0.0)
+        return _native.emission(self, b"D", energy_ev)
 
     def barrier(self, flux):
         """Smallest normal energy above which the outward flux is at most flux > 0."""
-        if flux >= self._tails[0]:
-            return 0.0
-        k = int(np.flatnonzero(self._tails[1:] <= flux)[0])
-        edges = self.energy_edges_ev
-        if self._tails[k] <= flux:
-            return float(edges[k])
-        return brentq(lambda e: self.flux_above(e) - flux, edges[k], edges[k + 1], xtol=1e-15)
+        return _native.barrier(self, flux)
 
     def speed_integral(self, shift, low, high):
         """Integral of dGamma/dK(w*w + shift) over w in [low, high].
@@ -346,34 +251,7 @@ class BinnedEmission:
         eight-point Gauss-Legendre in w on each. Bins carrying less than 1e-15 of the
         total flux are skipped.
         """
-        shift, low, high = np.broadcast_arrays(*(np.asarray(v, dtype=float) for v in (shift, low, high)))
-        edges = np.asarray(self.energy_edges_ev)
-        total = np.zeros(shift.shape)
-        x, w = _GAUSS8
-        # Only bins between the end energies contribute; above the last nonnegligible bin the tail is skipped.
-        high_energy = np.max(np.where(high > low, high*high + shift, -np.inf), initial=-np.inf)
-        low_energy = np.min(np.where(high > low, low*low + shift, np.inf), initial=np.inf)
-        first = max(int(np.searchsorted(edges, low_energy, side="right")) - 1, 0) if np.isfinite(low_energy) else 0
-        lows, highs = [], []
-        for k in range(first, self._last + 1):
-            if edges[k] >= high_energy or self._tails[k] <= 1e-15 * self._tails[0]:
-                break
-            if self._tails[k] - self._tails[k + 1] <= 1e-15 * self._tails[0]:
-                continue
-            drop = math.log(self._tails[k] / self._tails[k + 1]) if k < self._last else 1.0
-            count = min(max(int(math.ceil(drop / 2)), 1), 64)
-            marks = edges[k] + (edges[k + 1] - edges[k]) * np.arange(count + 1) / count
-            lows.append(marks[:-1])
-            highs.append(marks[1:])
-        if not lows:
-            return total
-        lows, highs = np.concatenate(lows), np.concatenate(highs)
-        a = np.maximum(low[..., None], np.sqrt(np.maximum(lows - shift[..., None], 0)))
-        b = np.maximum(np.minimum(high[..., None], np.sqrt(np.maximum(highs - shift[..., None], 0))), a)
-        speed = a[..., None] + (b - a)[..., None] * x
-        values = self.differential_flux(speed**2 + shift[..., None, None])
-        total += np.sum((b - a) * (values @ w), axis=-1)
-        return total
+        return _native.integral(self, shift, low, high)
 
 
 def lambertian_emission(total_energy_edges_ev, bin_flux_m2_s) -> BinnedEmission:
@@ -390,13 +268,7 @@ def lambertian_emission(total_energy_edges_ev, bin_flux_m2_s) -> BinnedEmission:
     edges = np.asarray(total_energy_edges_ev, dtype=float)
     flux = np.asarray(bin_flux_m2_s, dtype=float)
     _check_spectrum(edges, flux)
-    if edges[0] > 0:
-        edges, flux = np.r_[0., edges], np.r_[0., flux]
-    # K = E cos²(theta) is uniform in [0, E] at fixed E. The projected
-    # dGamma/dK is piecewise linear and its edge values are 2 * tail.
-    q = flux / (edges[1:] + edges[:-1])
-    tail = np.r_[np.cumsum(q[::-1])[::-1], 0.]
-    return BinnedEmission(edges, np.diff(edges) * (tail[:-1] + tail[1:]))
+    return BinnedEmission(*_native.lambertian(edges, flux))
 
 
 @dataclass(frozen=True)
@@ -410,24 +282,6 @@ class BranchCriterion:
     effective_emission_temperature_ev: float | None = None
 
 
-def _emission_at_minimum(emission, flux, total_flux, speed_unit):
-    if isinstance(emission, MaxwellianEmission):
-        temperature = emission.temperature_ev
-        barrier = temperature * math.log(total_flux / flux)
-        return barrier, flux / speed_unit * math.sqrt(math.pi / temperature), flux / temperature
-    if isinstance(emission, BinnedEmission):
-        barrier = emission.barrier(flux)
-        density = 2 / speed_unit * float(emission.speed_integral(barrier, 0.0, math.inf))
-        return barrier, density, float(emission.differential_flux(barrier))
-    high = 1.0
-    while emission.flux_above(high) > flux and high < 1e12:
-        high *= 2
-    barrier = brentq(lambda v: emission.flux_above(v) / total_flux - flux / total_flux, 0, high)
-    density = (2 * total_flux / speed_unit
-               * quad(lambda x: emission.differential_flux(barrier + x*x) / total_flux, 0, np.inf)[0])
-    return barrier, density, emission.differential_flux(barrier)
-
-
 def classify_branch(reservoir: FixedReservoir, emission: EmissionSpectrum, *,
                     ratio_tolerance: float = 1e-7, scan_points: int = 96) -> BranchCriterion:
     """Evaluate D_m=0 and R near the A/B boundary using fixed far-upstream inputs.
@@ -439,53 +293,10 @@ def classify_branch(reservoir: FixedReservoir, emission: EmissionSpectrum, *,
     if not _positive(ratio_tolerance) or scan_points < 8:
         raise ValueError("use a positive ratio tolerance and at least eight scan points")
     total = emission.flux_above(0.0)
-    if total == 0.0:
-        return BranchCriterion("no_current")
-    if not _positive(total):
+    if not math.isfinite(total) or total < 0.0:
         raise ValueError("emission flux must be finite and nonnegative")
 
-    def balance(depth):
-        return reservoir.inward_flux(depth) - reservoir.ion_flux_m2_s
-
-    if balance(0.0) <= 0:
-        return BranchCriterion("no_current")
-    high = 1.0
-    while balance(high) > 0 and high < 1e12:
-        high *= 2
-    if balance(high) > 0:
-        return BranchCriterion("unresolved")
-    hi = brentq(balance, 0, high)
-    lo = brentq(lambda d: balance(d) - total, 0, hi) if balance(0.0) > total else 0.0
-
-    def evaluate(depth):
-        flux = balance(depth)
-        wind_excess = reservoir.passing_density(depth) - reservoir.ion_density(-depth)
-        if flux <= 0:
-            return wind_excess, None, None, None
-        barrier, density, differential = _emission_at_minimum(emission, min(flux, total), total, reservoir.speed_unit)
-        return wind_excess + density, barrier, differential, flux
-
-    # Exclude the current endpoints, and sample closely against both edges.
-    f = np.unique(np.r_[np.linspace(0, 1, scan_points), np.geomspace(1e-10, 0.1, 25),
-                        1 - np.geomspace(1e-10, 0.1, 25)])
-    depths = lo + (hi - lo) * np.clip(f, 1e-12, 1 - 1e-12)
-    values = np.array([evaluate(depth)[0] for depth in depths])
-    nonzero = np.flatnonzero(values)
-    changes = nonzero[:-1][np.diff(np.sign(values[nonzero])) != 0]
-    if changes.size != 1:
-        return BranchCriterion("no_minimum" if np.all(values < 0) else "unresolved")
-    index = int(changes[0])
-    if values[index] < 0:
-        return BranchCriterion("unresolved")
-    right = nonzero[np.searchsorted(nonzero, index) + 1]
-    depth = brentq(lambda d: evaluate(d)[0], depths[index], depths[right], xtol=1e-14)
-    _, barrier, differential, flux = evaluate(depth)
-    wind_edge = float(reservoir.phase(math.sqrt(depth)))
-    photo_edge = 2 * differential / reservoir.speed_unit
-    ratio = photo_edge / wind_edge if wind_edge else math.inf
-    temperature = flux / differential if differential else math.inf
-    outcome = "marginal" if abs(ratio - 1) <= ratio_tolerance else "A" if ratio > 1 else "B"
-    return BranchCriterion(outcome, depth, barrier, ratio, temperature)
+    return _native.classify(reservoir, emission, ratio_tolerance, scan_points)
 
 
 def turning_field_difference(reservoir: FixedReservoir, emission: EmissionSpectrum,
@@ -499,16 +310,4 @@ def turning_field_difference(reservoir: FixedReservoir, emission: EmissionSpectr
         raise ValueError("offset must be within both surface and reservoir barriers")
     if offset_v == 0:
         return 0.0
-    extra = ()
-    if isinstance(emission, BinnedEmission):
-        extra = tuple(math.sqrt(edge - (barrier_ev - offset_v)) for edge in emission.energy_edges_ev
-                      if barrier_ev - offset_v < edge < barrier_ev)
-    edges = np.r_[0, extra, math.sqrt(offset_v)]
-
-    def integrand(x):
-        energy_deficit = np.maximum(offset_v - x*x, 0.0)
-        photo = 2 * emission.differential_flux(barrier_ev - energy_deficit) / reservoir.speed_unit
-        wind = reservoir.phase(np.sqrt(depth_v - energy_deficit))
-        return 2 * x*x * (photo - wind)
-
-    return float(4 * QE / EPS0 * integrate_panels(integrand, edges, order=64))
+    return _native.field(reservoir, emission, depth_v, barrier_ev, offset_v)

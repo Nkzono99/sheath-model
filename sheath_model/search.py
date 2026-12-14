@@ -1,7 +1,6 @@
 """Dimensionless, stateless nonlinear search controls and diagnostics."""
 from dataclasses import dataclass, field
 import math
-import numpy as np
 
 
 @dataclass(frozen=True)
@@ -89,80 +88,3 @@ class SearchFailure(RuntimeError):
     def __init__(self, message, diagnostics):
         super().__init__(message)
         self.diagnostics = diagnostics
-
-
-def solve_guarded_system(residual, start, options, diagnostics, k):
-    """Newton/LM with central or domain-aware one-sided differences.
-
-    Invalid callback states are None. Small steps and least-squares stationary
-    points are never accepted without satisfying the equation residuals.
-    """
-    def evaluate(y):
-        diagnostics.evaluations[k] += 1
-        f = residual(y)
-        if f is None or not np.all(np.isfinite(f)):
-            return None
-        return np.asarray(f, dtype=float)
-
-    y = np.asarray(start, dtype=float).copy()
-    f = evaluate(y)
-    if f is None:
-        return y, math.inf, False
-    norm = float(np.max(np.abs(f)))
-
-    def accept(direction):
-        for backtrack in range(options.max_backtracks):
-            trial = y + (0.5**backtrack)*direction
-            ft = evaluate(trial)
-            if ft is not None and np.max(np.abs(ft)) < norm:
-                return trial, ft
-        return None
-
-    for iteration in range(options.max_iterations+1):
-        diagnostics.best_residual[k] = min(diagnostics.best_residual[k], norm)
-        if norm <= options.residual_tolerance:
-            return y, norm, True
-        if iteration == options.max_iterations:
-            break
-        jac = np.empty((len(y), len(y)))
-        for column in range(len(y)):
-            h = np.finfo(float).eps**(1/3)*max(1., abs(y[column]))
-            yp, ym = y.copy(), y.copy()
-            yp[column] += h
-            ym[column] -= h
-            fp, fm = evaluate(yp), evaluate(ym)
-            if fp is not None and fm is not None:
-                jac[:, column] = (fp-fm)/(2*h)
-            elif fp is not None:
-                jac[:, column] = (fp-f)/h
-            elif fm is not None:
-                jac[:, column] = (f-fm)/h
-            else:
-                return y, norm, False
-        accepted = None
-        if options.method != "lm":
-            try:
-                accepted = accept(np.linalg.solve(jac, -f))
-            except np.linalg.LinAlgError:
-                pass
-        if options.method == "lm" or (options.method == "auto" and accepted is None):
-            normal = jac.T@jac
-            diagonal = np.maximum(np.diag(normal), 1e-12)
-            damping = 1e-3
-            for _ in range(options.max_backtracks):
-                try:
-                    direction = np.linalg.solve(normal+damping*np.diag(diagonal), -jac.T@f)
-                    accepted = accept(direction)
-                except np.linalg.LinAlgError:
-                    pass
-                if accepted is not None:
-                    diagnostics.lm_steps[k] += 1
-                    break
-                damping *= 10
-        if accepted is None:
-            break
-        y, f = accepted
-        norm = float(np.max(np.abs(f)))
-        diagnostics.iterations[k] += 1
-    diagnostics.best_residual[k] = min(diagnostics.best_residual[k], norm)
-    return y, norm, False

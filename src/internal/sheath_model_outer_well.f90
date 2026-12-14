@@ -36,6 +36,7 @@ module sheath_model_outer_well
   !! nodes, from the edge, when they were solved (conserve).
   type :: turning_region
     type(outer_well_seed) :: seed
+    logical :: collapsed = .false.
     real(dp) :: wall = 0.0_dp
     real(dp) :: current = 0.0_dp
     real(dp) :: neutrality_error = 0.0_dp
@@ -239,6 +240,13 @@ contains
     if (.not. (norm <= 1e-8_dp)) return
     depth = exp(solution(nodes))
     gap = exp(solution(nodes + 1))
+    ! A vanishing turning region is the A solution. Test its gap before
+    ! checking the ordering of distances along this degenerate path.
+    region%collapsed = gap <= 1e-9_dp*depth
+    if (region%collapsed) then
+      message = 'The fold edge lies on the outer valley (the A solution).'
+      return
+    end if
     if (prescribed) then
       barrier = wall + depth
     else

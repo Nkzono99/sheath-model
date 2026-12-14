@@ -165,7 +165,7 @@ bin fluxes recovered: True
 | $`G(B) = \Gamma`$ となる障壁 | `source.barrier(flux)` | — |
 
 - 有限箱と外側領域付きモデルの求解には、全流束が正の bin 源が要ります。
-- Python と Fortran は同じ手順の再構成を実装しています。
+- Python の `BinnedEmission` は、遠方固定モデルの Fortran ソルバーと同じ再構成手続きを呼び出します。
 - 密度の積分は、各 bin を $`G`$ が $`e^2`$ 倍変わる幅以下の小区間に分け、小区間ごとに速度について 8 点の Gauss–Legendre 求積で行います。全流束の $`10^{-15}`$ 未満の bin は積分から省きます。
 
 ## 関連する頁

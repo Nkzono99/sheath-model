@@ -8,7 +8,8 @@ program test_numerics
   implicit none
   type(sheath_search_options) :: options
   real(dp) :: x(3), scalar(1), norm, nan
-  integer :: iterations
+  integer :: iterations, method
+  character(len=6), parameter :: methods(*) = [character(len=6) :: 'newton', 'lm', 'auto']
   logical :: success
 
   ! The zero leading diagonal requires pivoting; the exact solution is known.
@@ -24,8 +25,16 @@ program test_numerics
   call solve_guarded_system(1, [0.0_dp], square_root_residual, options, scalar, norm, iterations, success)
   call check(success .and. abs(scalar(1) - 4.0_dp) < 1e-8_dp, 'one-sided derivative at domain boundary')
   ! A full Newton step from x=10 leaves the log domain; backtracking recovers it.
-  call solve_guarded_system(1, [10.0_dp], logarithm_residual, options, scalar, norm, iterations, success)
-  call check(success .and. abs(scalar(1) - 1.0_dp) < 1e-8_dp, 'backtracking rejects invalid trials')
+  do method = 1, size(methods)
+    options%method = methods(method)
+    call solve_guarded_system(1, [10.0_dp], logarithm_residual, options, scalar, norm, iterations, success)
+    call check(success .and. abs(scalar(1) - 1.0_dp) < 1e-8_dp .and. norm <= 1e-10_dp, &
+        'backtracking rejects invalid trials')
+  end do
+  options%method = 'lm'
+  call solve_guarded_system(1, [0.0_dp], stationary_residual, options, scalar, norm, iterations, success)
+  call check(.not. success .and. norm == 1.0_dp, 'a nonzero least-squares minimum is not a root')
+  options%method = 'auto'
 
   call solve_guarded_system(1, [-1.0_dp], square_root_residual, options, scalar, norm, iterations, success)
   call check(.not. success .and. iterations == 0 .and. scalar(1) == -1.0_dp, 'invalid initial state')
@@ -71,6 +80,14 @@ contains
     valid = all(value > 0.0_dp)
     if (valid) residual = log(value)
   end subroutine logarithm_residual
+
+  subroutine stationary_residual(value, residual, valid)
+    real(dp), intent(in) :: value(:)
+    real(dp), intent(out) :: residual(:)
+    logical, intent(out) :: valid
+    residual = 1.0_dp + value**2
+    valid = .true.
+  end subroutine stationary_residual
 
   subroutine isolated_residual(value, residual, valid)
     real(dp), intent(in) :: value(:)
