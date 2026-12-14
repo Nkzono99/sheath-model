@@ -96,7 +96,7 @@ end program quickstart
 
 ```toml
 [dependencies]
-sheath-model = { git = "https://github.com/Nkzono99/sheath-model.git", tag = "v0.8.0" }
+sheath-model = { git = "https://github.com/Nkzono99/sheath-model.git", tag = "v0.9.0" }
 ```
 
 > [!NOTE]
@@ -134,6 +134,8 @@ gfortran host.o /path/to/sheath-model-install/lib/libsheath-model.a -o host
 ```bash
 python -m pip install -e .
 ```
+
+ソースを更新したら同じコマンドで Fortran 共有ライブラリを作り直し、実行中の Python を再起動してください。v0.9.0 の一括求解は、放出スペクトルを渡すために共有ライブラリの呼び出しが変わっています。
 
 Python パッケージは、4 つのモデルと補助計算に共通の Fortran 共有ライブラリを使います。ソースからインストールすると、fpm が Fortran の数値計算部分をビルドし、インストーラが Python から呼ぶための手続きと一緒に共有ライブラリにまとめます。ビルド済みのホイールを使う場合は、Python の版と実行環境に合うものを選び、コンパイラのランタイムライブラリを利用できるようにします。
 

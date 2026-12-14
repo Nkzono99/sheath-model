@@ -57,7 +57,12 @@ def _library():
 @lru_cache(maxsize=None)
 def bind(name, *types):
     """Bind a Fortran subroutine lazily, keeping imports independent of the build."""
-    fn = getattr(_library(), name)
+    lib = _library()
+    try:
+        fn = getattr(lib, name)
+    except AttributeError as exc:
+        raise ImportError(f"The Fortran library lacks {name}. Rebuild with "
+                          "'python -m pip install -e .' and restart Python.") from exc
     fn.argtypes = types
     fn.restype = None
     return fn
@@ -182,25 +187,25 @@ def solve(wind, source, kind, exterior, radius=0., flow=0., mu=None):
 
 
 def crossflow_exteriors(cases):
-    from .branch import FixedReservoir, MaxwellianEmission, _check_connection_wind
-    params, components = [], []
+    from .branch import FixedReservoir
+    params, components, energies, fluxes = [], [], [], []
     for i, case in enumerate(cases):
         try:
             wind, source = case
-            if not isinstance(wind, FixedReservoir) or not isinstance(source, MaxwellianEmission):
-                raise ValueError("expected a FixedReservoir and a MaxwellianEmission")
-            _check_connection_wind(wind)
-            if source.flux_m2_s <= 0:
-                raise ValueError("a steady layer requires positive Maxwellian emission")
-            scalars, count, electrons, _, energy, flux = reservoir(wind, source)
-            params.append((*scalars, count, energy[0], flux[0]))
+            if not isinstance(wind, FixedReservoir):
+                raise ValueError("expected a FixedReservoir")
+            scalars, count, electrons, nb, energy, flux = _wind(wind, source)
+            params.append((*scalars, count, nb))
             components.append(electrons)
+            energies.append(energy)
+            fluxes.append(flux)
         except (ValueError, TypeError) as exc:
             raise ValueError(f"cases[{i}]: {exc}") from exc
     if not params:
         return ()
-    fn = bind("sm_crossflow_exteriors", error_ptr, ct.c_int, vec, vec, _Sink)
-    return _collect(fn, len(params), vector(np.ravel(params)), vector(np.concatenate(components)))["cases"]
+    fn = bind("sm_crossflow_exteriors_packed", error_ptr, ct.c_int, vec, vec, vec, vec, _Sink)
+    return _collect(fn, len(params), vector(np.ravel(params)), vector(np.concatenate(components)),
+                    vector(np.concatenate(energies)), vector(np.concatenate(fluxes)))["cases"]
 
 
 def weights(speed, height, radius, flow, mu):

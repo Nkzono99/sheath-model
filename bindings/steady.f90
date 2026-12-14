@@ -190,24 +190,33 @@ contains
     end if
   end subroutine
 
-  ! params(:, i): the six wind scalars, electron component count, emission eV and flux.
-  subroutine sm_crossflow_exteriors(error, n, params, electrons, send) bind(c)
+  ! params(:, i): six wind scalars, component count and bin count.
+  ! Append one temperature and flux for Maxwellians (nb=0), otherwise
+  ! nb+1 energy edges and nb fluxes in the same order as the cases.
+  ! A distinct symbol prevents mixing this layout with the former
+  ! thermal-only entry point in a stale editable installation.
+  subroutine sm_crossflow_exteriors_packed(error, n, params, electrons, energy, flux, send) bind(c)
     type(error_info), intent(out) :: error
     integer(c_int), value :: n
-    real(c_double), intent(in) :: params(9, n), electrons(4, *)
+    real(c_double), intent(in) :: params(8, n), electrons(4, *), energy(*), flux(*)
     procedure(sink) :: send
     type(fixed_reservoir_input), allocatable :: inputs(:)
     type(crossflow_exterior), allocatable :: results(:)
     integer(i32), allocatable :: statuses(:)
     character(256), allocatable :: messages(:)
     character(32) :: prefix
-    integer :: i, first, last
+    integer :: i, first, last, ie, ig, nb
 
     allocate (inputs(n), results(n), statuses(n), messages(n))
     first = 1
+    ie = 1
+    ig = 1
     do i = 1, n
       last = first + int(params(7, i)) - 1
-      call wind(inputs(i), params(:6, i), electrons(:, first:last), 0, params(8:8, i), params(9:9, i))
+      nb = int(params(8, i))
+      call wind(inputs(i), params(:6, i), electrons(:, first:last), nb, energy(ie), flux(ig))
+      ie = ie + nb + 1
+      ig = ig + max(1, nb)
       first = last + 1
     end do
     call solve_crossflow_exteriors(inputs, results, statuses, messages)

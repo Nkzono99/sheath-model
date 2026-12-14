@@ -195,8 +195,8 @@ def solve_crossflow_disk(reservoir: FixedReservoir, emission: MaxwellianEmission
     The geometry defaults to the CROSSFLOW_DEFAULT_* values.
 
     exterior is "linear" or "nonlinear": the edge condition of the layer
-    and the exterior that goes with it. The nonlinear one requires a
-    Maxwellian emission.
+    and the exterior that goes with it. Both take Maxwellian or binned
+    emission.
     """
     return _solve(reservoir, emission, radius_m, transverse_speed_mps, None, exterior)
 

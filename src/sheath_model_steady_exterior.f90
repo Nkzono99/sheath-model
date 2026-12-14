@@ -45,7 +45,7 @@ module sheath_model_steady_exterior
     type(valley_model) :: m
     real(dp) :: a = 0.0_dp, b = 0.0_dp, edge = 0.0_dp
     integer :: n = 0, low = 0
-    real(dp), allocatable :: xi(:), tail_out(:), tail_in(:)
+    real(dp), allocatable :: xi(:), tail_out(:), tail_in(:), launch(:)
   end type similarity
 
   integer, parameter :: order = 12
@@ -313,6 +313,86 @@ contains
     end do
   end subroutine critical
 
+  !> A launch energy edge can produce two moving quadrature cuts at
+  !! the same height. Follow the outgoing orbit and, when it turns,
+  !! the inward branch back through the lower knots. An orbit that
+  !! stops in a flat interval supplies no cut beyond that interval.
+  pure subroutine emission_cuts(s, g, speed, cuts, dcuts)
+    type(similarity), intent(in) :: s
+    real(dp), intent(in) :: g(:), speed
+    real(dp), intent(out) :: cuts(0:, :), dcuts(0:, :, :)
+    real(dp) :: y, out, a, b, t(s%n)
+    integer :: k, i
+    logical :: turned
+    cuts = 0
+    dcuts = 0
+    cuts(0, 1) = speed
+    y = -speed
+    t = 0
+    do k = 1, s%n
+      call cell_step(y, g(k), s%xi(k) - s%xi(k - 1), out, turned, a, b)
+      t = a*t
+      t(k) = t(k) + b
+      y = out
+      if (turned) then
+        ! cell_step returns the speed at the starting knot on a turn.
+        do i = k - 1, 0, -1
+          if (y <= 0) return
+          cuts(i, 2) = y
+          dcuts(i, :, 2) = t
+          if (i == 0) return
+          call cell_step(y, g(i), s%xi(i - 1) - s%xi(i), out, turned, a, b)
+          if (turned) return
+          t = a*t
+          t(i) = t(i) + b
+          y = out
+        end do
+        return
+      end if
+      if (y >= 0) return
+      cuts(k, 1) = -y
+      dcuts(k, :, 1) = -t
+    end do
+  end subroutine emission_cuts
+
+  !> Merge the ordered, nonzero launch cuts into the orbit panels.
+  !! Unlike a boundary of origin, a bin edge needs no geometric
+  !! grading. Keep the derivative of a moving discontinuity even
+  !! when it coincides with an ordinary tail subdivision.
+  pure subroutine insert_cuts(edges, dedges, cuts, dcuts)
+    real(dp), allocatable, intent(inout) :: edges(:), dedges(:, :)
+    real(dp), intent(in) :: cuts(:), dcuts(:, :)
+    real(dp), allocatable :: values(:), derivatives(:, :)
+    integer :: i, j, k, n
+    real(dp) :: tolerance
+    if (size(cuts) == 0) return
+    if (all(cuts <= 0)) return
+    n = size(edges)
+    allocate (values(n + size(cuts)), derivatives(size(dedges, 1), n + size(cuts)))
+    k = 0
+    i = 1
+    do j = 1, size(cuts)
+      tolerance = 1.e-11_dp*max(1._dp, cuts(j))
+      if (cuts(j) <= tolerance) cycle
+      do while (i <= n)
+        if (edges(i) >= cuts(j) - tolerance) exit
+        k = k + 1
+        values(k) = edges(i)
+        derivatives(:, k) = dedges(:, i)
+        i = i + 1
+      end do
+      if (i <= n) then
+        if (abs(edges(i) - cuts(j)) <= tolerance) i = i + 1
+      end if
+      if (cuts(j) - values(k) <= tolerance) cycle
+      k = k + 1
+      values(k) = cuts(j)
+      derivatives(:, k) = dcuts(:, j)
+    end do
+    edges = [values(:k), edges(i:)]
+    dedges = reshape([derivatives(:, :k), dedges(:, i:)], [size(dedges, 1), k + n - i + 1])
+  end subroutine insert_cuts
+
   !> Panel boundaries from zero: graded segments up to each boundary in breaks (ascending, each with the
   !! derivatives dbreaks(:, j) with respect to the slopes), then the tail. dedges(:, i) are the derivatives of
   !! edges(i).
@@ -392,7 +472,8 @@ contains
     real(dp), intent(out), optional :: ddensity(0:, :), dstress(0:, :), returned
     real(dp), intent(in), optional :: previous(:), weight
     real(dp) :: g(s%n), kink(0:s%n), jump(0:s%n), up(0:s%n), down(0:s%n), width(s%n)
-    real(dp) :: dkink(0:s%n, s%n), djump(0:s%n, s%n), dup(0:s%n, s%n), ddown(0:s%n, s%n), slope
+    real(dp) :: dkink(0:s%n, s%n), djump(0:s%n, s%n), dup(0:s%n, s%n), ddown(0:s%n, s%n)
+    real(dp), allocatable :: cuts(:, :, :), dcuts(:, :, :, :)
     integer :: i, lo, hi, j, priority(first:last), n
     real(dp) :: score(first:last), partial, bound, cost, abscissae(order), weights(order)
     logical :: want, resolved(first:last), limited
@@ -434,8 +515,10 @@ contains
       call critical(s, g, hi, 0, tiny(1.0_dp), down, ddown)
       call critical(s, g, lo, s%n, -tiny(1.0_dp), up, dup)
     end if
-    ! Derivative of the logarithm of the emitted distribution with respect to the energy at the wall.
-    slope = -s%m%temp/s%m%source%temperature
+    allocate (cuts(0:s%n, 2, size(s%launch)), dcuts(0:s%n, s%n, 2, size(s%launch)))
+    do j = 1, size(s%launch)
+      call emission_cuts(s, g, s%launch(j), cuts(:, :, j), dcuts(:, :, :, j))
+    end do
     call gauss_legendre_unit(order, abscissae, weights)
     limited = present(previous) .and. present(weight)
     if (limited) limited = size(previous) == 2*(last - first + 1)
@@ -484,6 +567,7 @@ contains
       real(dp), allocatable :: edges(:), dedges(:, :), yo(:), wo(:), dyo(:, :), dwo(:, :), yi(:), wi(:), dyi(:, :)
       real(dp), allocatable :: dwi(:, :), y(:), w(:), dy(:, :), dw(:, :), f(:), label(:), far(:), dfar(:)
       real(dp), allocatable :: tangent(:, :), start(:)
+      real(dp) :: energy
       integer, allocatable :: origin(:)
       integer :: j, k, nb
 
@@ -500,6 +584,7 @@ contains
           dbreaks(:, nb) = -djump(i, :)
         end if
         call side(breaks(:nb), dbreaks(:, :nb), s%tail_out, edges, dedges)
+        call insert_cuts(edges, dedges, cuts(i, 1, :), dcuts(i, :, 1, :))
         call nodes(edges, dedges, abscissae, weights, yo, wo, dyo, dwo)
         call side(breaks(:0), none, s%tail_in, edges, dedges)
         call nodes(edges, dedges, abscissae, weights, yi, wi, dyi, dwi)
@@ -510,6 +595,7 @@ contains
           dbreaks(:, 1) = -dup(i, :)
         end if
         call side(breaks(:nb), dbreaks(:, :nb), s%tail_out, edges, dedges)
+        call insert_cuts(edges, dedges, cuts(i, 1, :), dcuts(i, :, 1, :))
         call nodes(edges, dedges, abscissae, weights, yo, wo, dyo, dwo)
         nb = 0
         if (down(i) > 0 .and. i < hi) then
@@ -518,6 +604,7 @@ contains
           dbreaks(:, 1) = ddown(i, :)
         end if
         call side(breaks(:nb), dbreaks(:, :nb), s%tail_in, edges, dedges)
+        call insert_cuts(edges, dedges, cuts(i, 2, :), dcuts(i, :, 2, :))
         call nodes(edges, dedges, abscissae, weights, yi, wi, dyi, dwi)
       end if
       ! The panels up to a boundary at rest in a flat cell have no width. They open with the slope of that cell,
@@ -552,8 +639,13 @@ contains
           f(j) = far(j)
           df = dfar(j)
         else
-          f(j) = emitted_vdf(s%m, s%a + 0.5_dp*(label(j)**2 - s%b**2))
-          df = slope*label(j)*f(j)
+          energy = s%a + 0.5_dp*(label(j)**2 - s%b**2)
+          if (want) then
+            f(j) = emitted_vdf(s%m, energy, df)
+            df = label(j)*df
+          else
+            f(j) = emitted_vdf(s%m, energy)
+          end if
         end if
         if (want) then
           x = y(j) - s%xi(i)
@@ -592,7 +684,8 @@ contains
     s%n = size(xi) - 1
     s%low = low
     s%xi = xi
-    ratio = max(1.0_dp, 2*sqrt(m%source%temperature/m%temp))
+    ratio = max(1.0_dp, 2*sqrt(m%source%energy_scale()/m%temp))
+    s%launch = m%source%edge_speeds(m%temp, s%a, s%b)
     s%tail_out = [0.0_dp, fine, 0.05_dp, 0.12_dp, 0.25_dp, 0.5_dp, 0.8_dp, 1.2_dp, 1.7_dp, 2.3_dp, 3.0_dp, 4.0_dp, &
         5.5_dp, 7.5_dp, 10.0_dp]*ratio
     ! Incoming speeds up to the fastest wind electrons at the last knot, in panels no wider than the narrowest
@@ -799,8 +892,8 @@ contains
     ok = all(ieee_is_finite(x))
   end subroutine solve_positive
 
-  !> Exterior above the layer of the nonlinear edge condition for this input (solve_crossflow_layer). The emission
-  !! must be Maxwellian.
+  !> Exterior above the nonlinear layer (solve_crossflow_layer).
+  !! Accepts thermal or energy-binned outward number flux.
   !! Above a layer without returned electrons (branches A and C, and B at the transition to A) the potential
   !! is fitted among the profiles that never fall below the edge, as that edge condition assumes; where the
   !! fit holds the potential at the edge value, density_error measures how far this is from quasi-neutral.
@@ -818,9 +911,6 @@ contains
     type(valley_model) :: m
     type(crossflow_exterior) :: blank
 
-    status = SHEATH_INVALID_ARGUMENT
-    message = 'The exterior profile requires a Maxwellian emission.'
-    if (input%emission%is_binned()) return
     call fit_valley(input, .false., m, result%layer, status, message)
     if (status == SHEATH_OK) call exterior_of_layer(m, result, status, message)
     if (status /= SHEATH_OK) result = blank
@@ -851,10 +941,9 @@ contains
     real(dp) :: lowest, edge, c, returned
     logical :: converged, ok
     integer :: iterations, k, n, low, flat
+    character(192) :: diagnostic
 
     status = SHEATH_INVALID_ARGUMENT
-    message = 'The exterior profile requires a Maxwellian emission.'
-    if (m%source%binned) return
     message = 'The exterior profile follows a layer of the nonlinear edge condition.'
     if (m%linear_exterior) return
     status = SHEATH_NUMERICAL_FAILURE
@@ -911,7 +1000,12 @@ contains
     ! The last knot too: there the potential is that of the wind, but not all its electrons need be.
     result%density_error = maxval(abs(density - 1))
     result%pressure_error_v = maxval(abs(phi - (stress - m%far_stress)))*m%temp
-    if (.not. (result%density_error <= density_limit .and. result%pressure_error_v <= pressure_limit*m%temp)) return
+    if (.not. (result%density_error <= density_limit .and. result%pressure_error_v <= pressure_limit*m%temp)) then
+      write (diagnostic, '(4(a,es10.3),a)') 'Exterior residuals: density error ', result%density_error, &
+          ' (limit ', density_limit, '), pressure error ', result%pressure_error_v, ' V (limit ', pressure_limit*m%temp, ' V).'
+      message = trim(diagnostic)
+      return
+    end if
     result%returned_speed_mps = returned*m%v0
     ! The incident electrons of the layer against those the exterior orbits bring to the edge.
     associate (u => result%layer%inward_speed_mps, f => result%layer%inward_vdf_s_m4, &

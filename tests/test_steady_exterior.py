@@ -182,11 +182,63 @@ class SteadyExteriorTests(unittest.TestCase):
         for key in ("A", "C"):
             self.assertEqual(self.cases[key][1].returned_speed_mps, 0.)
 
-    def test_requires_maxwellian_emission(self):
-        edges = np.arange(21.)
-        source = BinnedEmission(edges, -36.e-6/QE*np.diff(np.exp(-edges/2.2)))
-        with self.assertRaisesRegex(ValueError, "Maxwellian emission"):
-            solve_crossflow_exterior(_wind(12.), source)
+    def test_exponential_bins_match_thermal_source(self):
+        edges = 80.*np.linspace(0., 1., 17)**2
+        for key, temperature, current in (("A", 7., 36.), ("C", 12., .36)):
+            tail = current*1.e-6/QE*np.exp(-edges/2.2)
+            tail[-1] = 0.
+            source = BinnedEmission(edges, -np.diff(tail))
+            actual = solve_crossflow_exterior(_wind(temperature), source)
+            expected = self.cases[key][1]
+            self.assertEqual(actual.layer.branch, key)
+            for field in ("edge_potential_v", "minimum_potential_v", "wall_potential_v"):
+                self.assertAlmostEqual(getattr(actual.layer, field), getattr(expected.layer, field), delta=2.e-6)
+            np.testing.assert_allclose(actual.potential_v, expected.potential_v, atol=5.e-6, rtol=0.)
+
+    def test_two_temperature_spectrum(self):
+        wind = _wind(12.)
+        # Hold both total flux and energy range fixed while refining the bins.
+        profiles = []
+        for count in (32, 64, 128):
+            edges = 80.*np.linspace(0., 1., count+1)**2
+            tail = 36.e-6/QE*(.8*np.exp(-edges/1.6) + .2*np.exp(-edges/4.))
+            tail[-1] = 0.
+            source = BinnedEmission(edges, -np.diff(tail))
+            result = solve_crossflow_exterior(wind, source)
+            self.assertEqual(result.layer.branch, "A")
+            self.assertLess(result.density_error, 2.e-4)
+            self.assertLess(result.pressure_error_v, 5.e-3)
+            self.assertLess(result.edge_mismatch, 5.e-5)
+            profiles.append(result.potential_v)
+        self.assertLess(abs(profiles[2]-profiles[1]).max(), 2.e-4)
+        self.assertLess(abs(profiles[2]-profiles[1]).max(), .1*abs(profiles[1]-profiles[0]).max())
+        self.assertAlmostEqual(result.layer.wall_potential_v, 5.22786, delta=1.e-4)
+
+        # Reintegrate the fitted potential with an independent velocity
+        # mesh and test the flux, which is absent from the fit residual.
+        model = _Valley(wind, source)
+        sim = _Similarity(model, result.layer, result.speed_mps/model.v0, 0)
+        phi = result.potential_v/model.temp
+        density, flux, stress, ok = _moments(sim, phi)
+        self.assertTrue(ok)
+        np.testing.assert_allclose(flux, model.drift, atol=2.e-4, rtol=0.)
+        self.assertAlmostEqual(abs(density-1).max(), result.density_error, delta=1.e-5)
+        self.assertAlmostEqual(abs(phi-stress+model.far_stress).max()*model.temp,
+                               result.pressure_error_v, delta=3.e-4)
+
+    def test_nonzero_threshold_and_empty_bins(self):
+        wind = _wind(12.)
+        for edges, flux in [([.1, 1., 2., 6.], [1.3e14, 4.e13, 2.e13]),
+                            ([0., 1., 2., 3., 6.], [9.e13, 4.e13, 0., 2.e13])]:
+            result = solve_crossflow_exterior(wind, BinnedEmission(edges, flux))
+            extended = solve_crossflow_exterior(wind, BinnedEmission(edges+[100.], flux+[0.]))
+            self.assertLess(result.density_error, 2.e-3)
+            self.assertLess(result.pressure_error_v, .03)
+            np.testing.assert_allclose(result.potential_v, extended.potential_v, atol=1.e-8, rtol=0.)
+
+    def test_zero_emission_is_invalid(self):
+        with self.assertRaisesRegex(ValueError, "positive"):
+            solve_crossflow_exterior(_wind(12.), BinnedEmission([0., 2., 6.], [0., 0.]))
 
 
 class SteadySimilarSheathTests(unittest.TestCase):
@@ -257,10 +309,18 @@ class SteadySimilarSheathTests(unittest.TestCase):
         wind = _wind(12.)
         with self.assertRaisesRegex(ValueError, "exterior must be"):
             solve_crossflow_disk(wind, _source(36.), exterior="smooth")
+
+    def test_binned_nonlinear_projections(self):
+        wind = _wind(12.)
         edges = np.arange(21.)
         source = BinnedEmission(edges, -36.e-6/QE*np.diff(np.exp(-edges/2.2)))
-        with self.assertRaisesRegex(ValueError, "Maxwellian emission"):
-            solve_crossflow_sphere(wind, source, exterior="nonlinear")
+        exterior = solve_crossflow_exterior(wind, source)
+        for solve in (solve_crossflow_disk, solve_crossflow_sphere):
+            sheath = solve(wind, source, exterior="nonlinear")
+            np.testing.assert_array_equal(sheath.similarity.potential_v, exterior.potential_v)
+            self.assertAlmostEqual(sheath.exterior_voltage_at(0.), exterior.layer.edge_potential_v, places=12)
+            self.assertGreater(sheath.exterior_voltage_at(1.e6), exterior.layer.edge_potential_v)
+            self.assertLess(sheath.exterior_voltage_at(1.e6), 0.)
 
 
 if __name__ == "__main__":

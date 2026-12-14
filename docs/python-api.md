@@ -148,15 +148,31 @@ print(sheath.profile_at([0.0, 100.0, 1e5, 1e6, 1e7, 1e8]).potential_v)
 
 端（+0.194 V）の外で電位は風の電位より 8.0 mV 低い点まで下がり、そこから 0 V へ戻ります。最低点は高さ ÷ 経過時間が 1453 km/s（風の熱速度の 2 倍）の所で、誤差の指標は順に $`1.3 \times 10^{-5}`$、0.35 mV、$`8.7 \times 10^{-5}`$ です。外側の軌道が端へ戻す放出電子の速さの上限は 84.0 km/s で、内層の 84.2 km/s と 0.3 % で合います（[非線形の外側](model/steady/exterior.md#steady-nonlinear-exterior)）。月の上の電位は、高さ 0、100 m、100 km、10³ km、10⁴ km、10⁵ km で 9.744、0.194、0.176、0.067、−0.002、0 V です。球や円板をすでに解いたときは、`sheath.similarity` から非線形の外側を取り出せます。
 
-### 条件を変えて繰り返し計算する
+<a id="steady-spectrum"></a>
 
-風や放出が変わるときは、独立な条件を `solve_crossflow_exteriors` でまとめて解けます。[OpenMP を有効にしたビルド](getting-started.md#crossflow-openmp)では複数の条件を並列に解きます。
+### 放出スペクトルを指定して外側まで解く
+
+`BinnedEmission` には法線運動エネルギーの境界 N+1 個 [eV] と、各区間で積分した外向きの数流束 N 個 [m⁻² s⁻¹] を渡します。微分流束を測ったときは各区間で積分します。上で定義した 12 eV の `wind` に、総流束を揃えた 2 種類の放出を与え、壁と端の電位を比較します。ここでは 1.6 eV と 4 eV の放出を数流束で 8 対 2 に混ぜ、80 eV 以上の小さな残りを最後の bin に含めます。
 
 ```python
-from sheath_model import solve_crossflow_exteriors
+import numpy as np
+from sheath_model import BinnedEmission, solve_crossflow_exteriors
 
-warm_result, cold_result = solve_crossflow_exteriors([(wind, emission), (cold, emission)])
+edges = 80.0 * np.linspace(0.0, 1.0, 65)**2
+tail = emission.flux_m2_s * (0.8 * np.exp(-edges / 1.6) + 0.2 * np.exp(-edges / 4.0))
+tail[-1] = 0.0
+spectrum = BinnedEmission(edges, -np.diff(tail))
+thermal, mixed = solve_crossflow_exteriors([(wind, emission), (wind, spectrum)])
+for result in (thermal, mixed):
+    print(result.layer.branch, result.layer.wall_potential_v, result.layer.edge_potential_v)
+    print(result.density_error, result.pressure_error_v, result.edge_mismatch)
 ```
+
+どちらも Type A で、壁と端は 2.2 eV の半 Maxwell 源で +3.912 V と −3.603 V、2 温度の 64 bin で +5.228 V と −3.071 V です。ビン幅の影響は、刻みを変えて電位と 3 つの誤差を比較して確かめます。1 件だけなら `solve_crossflow_exterior(wind, spectrum)`、球なら `solve_crossflow_sphere(wind, spectrum, exterior="nonlinear")` を使います。円板でも `exterior="nonlinear"` を指定できます。
+
+### 条件を変えて繰り返し計算する
+
+`solve_crossflow_exteriors` には、異なる風、半 Maxwell 源と bin 源、境界の異なる bin 源を混ぜて渡せます。[OpenMP を有効にしたビルド](getting-started.md#crossflow-openmp)では複数の条件を並列に解きます。
 
 入射分布と入射角の補正を済ませた放出が同じときは、非線形解の `reproject` で、内層と外側の軌道を解き直さずに幾何を変えられます。次は上の `sheath` から別の球と円板の解を作る例です。太陽天頂角とともに放出強度も変える場合や、流れの法線成分を変える場合は、新しい入力で解き直します。
 
@@ -170,16 +186,16 @@ disk = sheath.reproject(radius_m=1e6, transverse_speed_mps=3e5)
 風と放出は遠方固定モデルと共通の型です（[入力クラス](#fixed-inputs)）。
 
 - `reservoir`：`FixedReservoir`。電子は `MaxwellianElectrons` の和に限り（$`\kappa`$ 分布は不可）、遠方で中性かつ電流 0（電子密度の和 $`=`$ `ion_density_m3`、電子の内向き流束の和 $`=`$ イオンの流束、どちらも相対 $`10^{-12}`$ 以内）が必要です。イオンは高マッハ数として密度一定で扱います。
-- `emission`：正の外向き流束を持つ `MaxwellianEmission` か `BinnedEmission`。表面の実面積あたりで、照射角による減衰を含めた量を与えます（関数の中で余弦を掛けません）。全運動エネルギーのスペクトルは `lambertian_emission` で法線エネルギーへ写します。
+- `emission`：正の外向き流束を持つ `MaxwellianEmission` か `BinnedEmission`。表面の実面積あたりで、照射角による減衰を含めた量を与えます（関数の中で余弦を掛けません）。全運動エネルギーのスペクトルは、各区間で位相空間密度が一定で流束の角分布が余弦則に従う場合に `lambertian_emission` で法線エネルギーへ写せます。
 
 ### 求解関数
 
 | 関数 | 動作と引数 |
 | --- | --- |
 | `solve_crossflow_layer(reservoir, emission, *, exterior="nonlinear") -> InnerLayer` | 壁から準中性の端までの零電流の内層。`exterior` は端に入ってくる電子の条件（[端の条件](model/steady/inner-layer.md#steady-edge-condition)）で、`"nonlinear"`（既定）は端に入る風の電子の軌道を未擾乱の風までたどり、天体の幾何も横流れの速さも含まない。`"linear"` は外側の定常な線形応答。形（Type A：内層の中に谷、Type C：壁が最低、Type B：壁が最高）は [形の判定](model/steady/inner-layer.md#steady-branch-decision) の順に解き、Type B は `"nonlinear"` だけにある |
-| `solve_crossflow_exterior(reservoir, emission) -> CrossflowExterior` | 非線形の条件の内層と、それに続く非線形の外側（[非線形の外側](model/steady/exterior.md#steady-nonlinear-exterior)）。端から未擾乱の風までの電位を、高さ ÷ 経過時間の関数として返す。`emission` は `MaxwellianEmission` に限る。幾何を取らない |
-| `solve_crossflow_exteriors(cases) -> tuple[CrossflowExterior, ...]` | `(FixedReservoir, MaxwellianEmission)` の組を入力順に解いて返す。空なら空タプル。失敗時は添字（0 始まり）を含む例外を送出し、部分解は返さない |
-| `solve_crossflow_sphere(reservoir, emission, *, radius_m=CROSSFLOW_DEFAULT_RADIUS_M, transverse_speed_mps=CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS, solar_cosine=CROSSFLOW_DEFAULT_SOLAR_COSINE, exterior="linear") -> CrossflowSheath` | 半径 `radius_m` [m] の球の昼側。`transverse_speed_mps` [m/s] は磁場に垂直な風の速さ（$`\mathbf E\times\mathbf B`$ ドリフト）、`solar_cosine` は代表地点の太陽天頂角の余弦 $`0 < \mu \le 1`$。磁場を代表地点の法線に取り、その面へ投影した太陽の方向を風上とする。`exterior` は内層の端の条件と、それに続く外側：`"linear"`（既定）は線形のモードの和、`"nonlinear"` は非線形の外側を日照面で平均したもの（`MaxwellianEmission` に限る。[日照面の投影](model/steady/exterior.md#steady-projection)） |
+| `solve_crossflow_exterior(reservoir, emission) -> CrossflowExterior` | 非線形の条件の内層と、それに続く非線形の外側（[非線形の外側](model/steady/exterior.md#steady-nonlinear-exterior)）。端から未擾乱の風までの電位を、高さ ÷ 経過時間の関数として返す。幾何を取らない |
+| `solve_crossflow_exteriors(cases) -> tuple[CrossflowExterior, ...]` | `(reservoir, emission)` の組を入力順に解いて返す。放出源は上の 2 種類を利用できる。空なら空タプル。失敗時は添字（0 始まり）を含む例外を送出し、部分解は返さない |
+| `solve_crossflow_sphere(reservoir, emission, *, radius_m=CROSSFLOW_DEFAULT_RADIUS_M, transverse_speed_mps=CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS, solar_cosine=CROSSFLOW_DEFAULT_SOLAR_COSINE, exterior="linear") -> CrossflowSheath` | 半径 `radius_m` [m] の球の昼側。`transverse_speed_mps` [m/s] は磁場に垂直な風の速さ（$`\mathbf E\times\mathbf B`$ ドリフト）、`solar_cosine` は代表地点の太陽天頂角の余弦 $`0 < \mu \le 1`$。磁場を代表地点の法線に取り、その面へ投影した太陽の方向を風上とする。`exterior` は内層の端の条件と、それに続く外側：`"linear"`（既定）は線形のモードの和、`"nonlinear"` は非線形の外側を日照面で平均したもの（[日照面の投影](model/steady/exterior.md#steady-projection)） |
 | `solve_crossflow_disk(reservoir, emission, *, radius_m=CROSSFLOW_DEFAULT_RADIUS_M, transverse_speed_mps=CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS, exterior="linear") -> CrossflowSheath` | 半径 `radius_m` の一様な円板。外側は円板の面平均。`exterior` は球と同じ |
 
 半径と横流れの速さは正の有限値です。球・円板の既定値の定数は次のとおりです（理由は [既定の幾何](model/steady/index.md#steady-defaults)。風の速さとコーン角から横流れ・太陽天頂角・法線ドリフトをそろえる方法は [風の向きとコーン角](model/steady/index.md#steady-cone-angle)）。
@@ -296,7 +312,7 @@ Type A が 1 つ返り、谷 −5.951 V、上端 −4.737 V（中性）、壁の
 
 ### 例外
 
-引数の型・範囲の不正（電流を持つ風、$`\kappa`$ 成分、正でない放出、`"nonlinear"`・`"linear"` 以外の `exterior`、非線形の外側に渡した bin 源の放出、範囲外の幾何や高さ、有限でない壁電位、`solve_crossflow_at_wall` に渡した Type B の内層、`"nonlinear"` の球・円板の解での `exterior_at`）は `ValueError` です。内層の零電流解が見つからない、求積の次数で結果が変わる、外へ出るモードが端の分布やエネルギー流束を再現しない、といった場合は `ArithmeticError` です。非線形の外側に渡した bin 源の放出は、内層を解く前に調べます。内層の解が見つからないときの文は、最初に棄却された候補の理由です。受理した内層の電位がイオンの流入を止めるときは、ほかの候補を試さずに `inner voltages block the assumed ion beam` です。反復がどの形にも届かなければ `no resolved layer from the edge conditions`、Type A・C の候補で端に入る軌道が風から直接来ていなければ `the incident branch folds or contains returning orbits`、Type B の戻ってきた電子の条件の残差が許容値を超えれば `no layer with returned emitted electrons from the edge conditions` などになります。非線形の外側の最小二乗が終わらないか、誤差が許容値を超えると `no similarity profile of the exterior from this layer` です。`solve_crossflow_at_wall` は、指定した壁電位に内層がないとき例外を送出せず、空のタプルを返します。
+引数の型・範囲の不正（電流を持つ風、$`\kappa`$ 成分、正でない放出、`"nonlinear"`・`"linear"` 以外の `exterior`、範囲外の幾何や高さ、有限でない壁電位、`solve_crossflow_at_wall` に渡した Type B の内層、`"nonlinear"` の球・円板の解での `exterior_at`）は `ValueError` です。内層の零電流解が見つからない、求積の次数で結果が変わる、外へ出るモードが端の分布やエネルギー流束を再現しない、といった場合は `ArithmeticError` です。内層の解が見つからないときの文は、最初に棄却された候補の理由です。受理した内層の電位がイオンの流入を止めるときは、ほかの候補を試さずに `inner voltages block the assumed ion beam` です。反復がどの形にも届かなければ `no resolved layer from the edge conditions`、Type A・C の候補で端に入る軌道が風から直接来ていなければ `the incident branch folds or contains returning orbits`、Type B の戻ってきた電子の条件の残差が許容値を超えれば `no layer with returned emitted electrons from the edge conditions` などになります。非線形の外側で最小二乗が収束しなければ `No similarity profile of the exterior from this layer.`、最終的な密度・圧力の誤差が許容値を超えれば `Exterior residuals` で両方の誤差と許容値を示します。`solve_crossflow_at_wall` は、指定した壁電位に内層がないとき例外を送出せず、空のタプルを返します。
 
 ---
 

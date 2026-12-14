@@ -209,8 +209,18 @@ class _Similarity:
         self.xi = np.array(xi, dtype=float)
         self.n = len(self.xi) - 1
         self.low = low
-        ratio = max(1., 2*math.sqrt(model.source.temperature_ev/model.temp))
+        self.binned = hasattr(model.source, "bin_flux_m2_s")
+        if self.binned:
+            edges = np.array(model.source.energy_edges_ev)
+            scale = np.average(.5*(edges[:-1]+edges[1:]), weights=model.source.bin_flux_m2_s)
+        else:
+            scale = model.source.temperature_ev
+        ratio = max(1., 2*math.sqrt(scale/model.temp))
         self.tail_out = np.r_[0., _FINE, .05, .12, .25, .5, .8, 1.2, 1.7, 2.3, 3., 4., 5.5, 7.5, 10.]*ratio
+        if self.binned:
+            # Resolve the smooth spectra tested here on an independent
+            # dense grid. The production solver follows moving bin edges.
+            self.tail_out = np.union1d(self.tail_out, np.arange(.025, max(self.tail_out), .025))
         # Incoming speeds up to the fastest wind electrons at the last knot, in panels no
         # wider than the narrowest wind component resolves.
         top = max(d + 8.5*sigma for _, d, sigma in model.components) + self.xi[-1]
@@ -426,8 +436,14 @@ def _moments(sim, phi, first=0, last=None, jacobian=False):
     if jacobian:
         dy, dw = np.concatenate(dys), np.concatenate(dws)
         # Derivative of the logarithm of the emitted distribution with respect to the energy at the wall.
-        slope = -model.temp/model.source.temperature_ev
-        df = np.where(wind, dfar, slope*label*emitted)
+        if sim.binned:
+            h = 1.e-6
+            e = np.where(wind, 0., energy)
+            derivative = (model._differential(e+h)-model._differential(e-h))/(2*h)
+            df = np.where(wind, dfar, label*derivative)
+        else:
+            slope = -model.temp/model.source.temperature_ev
+            df = np.where(wind, dfar, slope*label*emitted)
         dlabel = start[:, None]*dy + tangent
     for i, begin, end in zip(knots, bounds[:-1], bounds[1:]):
         part = slice(begin, end)

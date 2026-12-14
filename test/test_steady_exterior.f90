@@ -121,24 +121,123 @@ program test_steady_exterior
   call sheath%exterior_voltage_at(3.0e6_dp, voltage, status, message)
   if (voltage >= sheath%layer%edge_potential_v .or. voltage < x%minimum_potential_v) error stop 'sphere below the edge'
 
-  ! Binned emission has no exterior profile.
+  ! The outgoing and returning velocities of a binned source share
+  ! the same trial barrier. The cumulative exponential is exact up to
+  ! the last bin, where its negligible tail falls smoothly to zero.
   block
-    real(dp) :: edges(3)
-    edges = [0.0_dp, 2.0_dp, 6.0_dp]
-    wind%electrons = [maxwellian_electrons(20.e6_dp, 12.0_dp, 400.e3_dp)]
-    wind%emission = binned_emission(edges, [1.5e14_dp, 0.7e14_dp])
+    integer, parameter :: bins = 16
+    real(dp) :: edges(0:bins), tail(0:bins), counts(bins)
+    type(crossflow_exterior) :: thermal
+    integer :: j
+    edges = [(80._dp*(real(j, dp)/bins)**2, j=0, bins)]
+    tail = 36.e-6_dp/qe*exp(-edges/2.2_dp)
+    tail(bins) = 0
+    counts = tail(:bins - 1) - tail(1:)
+    wind%emission = binned_emission(edges, counts)
+    thermal = x
     call solve_crossflow_exterior(wind, x, status, message)
-    if (status /= SHEATH_INVALID_ARGUMENT) error stop 'binned emission'
-    ! A failure leaves nothing of an earlier result.
+    if (status /= SHEATH_OK) error stop message
+    if (x%layer%branch /= 'B' .or. x%layer%returned_flux_m2_s <= 0) error stop 'binned return band'
+    if (abs(x%layer%wall_potential_v - thermal%layer%wall_potential_v) > 1.e-5_dp .or. &
+        maxval(abs(x%potential_v - thermal%potential_v)) > 5.e-6_dp) error stop 'binned cold wind'
+    if (abs(x%returned_speed_mps/x%layer%returned_speed_mps - 1) > 1.e-2_dp) error stop 'binned return speed'
+    call check_moments('binned return')
+    call check_opening('binned return')
+    call check_source()
+    call check_bin_derivatives()
+    wind%electrons = [maxwellian_electrons(20.e6_dp, 12.0_dp, 400.e3_dp)]
+    wind%emission = binned_emission([0._dp, 2._dp, 6._dp], [1.5e14_dp, 0.7e14_dp])
+    call solve_crossflow_disk(wind, disk, status, message, exterior='nonlinear')
+    if (status /= SHEATH_OK) error stop message
+    if (disk%layer%branch /= 'A') error stop 'binned nonlinear disk'
+    call disk%exterior_voltage_at(0._dp, voltage, status, message)
+    if (status /= SHEATH_OK .or. abs(voltage - disk%layer%edge_potential_v) > 1.e-12_dp) error stop 'binned disk edge'
+    ! An invalid source still clears all fields from a previous solution.
+    wind%emission = binned_emission([0._dp, 2._dp, 6._dp], [0._dp, 0._dp])
+    call solve_crossflow_exterior(wind, x, status, message)
+    if (status /= SHEATH_INVALID_ARGUMENT) error stop 'empty binned emission'
     if (allocated(x%speed_mps) .or. allocated(x%layer%potential_v) .or. x%minimum_potential_v /= 0 .or. &
         x%density_error /= 0 .or. len_trim(x%layer%branch) /= 0) error stop 'result of a failure'
     call solve_crossflow_sphere(wind, sheath, status, message, exterior='nonlinear')
-    if (status /= SHEATH_INVALID_ARGUMENT) error stop 'binned emission under the sphere'
+    if (status /= SHEATH_INVALID_ARGUMENT) error stop 'empty binned emission under the sphere'
     if (allocated(sheath%similarity%speed_mps) .or. allocated(sheath%layer%potential_v)) &
         error stop 'sheath of a failure'
   end block
 
 contains
+
+  !> Verify the curvature of log tails and the final polynomial against
+  !! differences, and reintegrate the differential flux in every bin.
+  subroutine check_source()
+    use sheath_model_fixed_emission, only: fixed_emission
+    use sheath_model_quadrature, only: gauss_legendre_unit
+    integer, parameter :: nb = 6
+    real(dp), parameter :: e(0:nb) = [.25_dp, .5_dp, 1.4_dp, 2._dp, 3.5_dp, 9._dp, 11._dp]
+    real(dp), parameter :: f(nb) = [1._dp, 4._dp, 0._dp, .8_dp, .04_dp, 0._dp]
+    type(fixed_emission) :: src
+    real(dp) :: u(32), w(32), h, t, measured, exact, integral, differential
+    integer :: i, j
+    call src%initialize(binned_emission(e, f), wind%electron_mass_kg, 1._dp)
+    if (abs(src%energy_scale() - dot_product(f, (e(1:) + e(:nb - 1))/2)/sum(f)) > 1.e-13_dp) error stop 'emission scale'
+    call src%differential_with_slope(.1_dp, differential, exact)
+    if (differential /= 0 .or. exact /= 0) error stop 'below spectrum'
+    call src%differential_with_slope(9.5_dp, differential, exact)
+    if (differential /= 0 .or. exact /= 0) error stop 'above spectrum'
+    call gauss_legendre_unit(size(u), u, w)
+    do i = 1, nb
+      h = 1.e-6_dp*(e(i) - e(i - 1))
+      integral = 0
+      do j = 1, size(u)
+        t = e(i - 1) + (e(i) - e(i - 1))*u(j)
+        measured = (src%differential(t + h) - src%differential(t - h))/(2*h)
+        call src%differential_with_slope(t, differential, exact)
+        if (differential /= src%differential(t)) error stop 'differential with derivative'
+        if (.not. (abs(measured - exact) < 2.e-7_dp*max(1._dp, abs(exact)))) error stop 'binned spectral derivative'
+        integral = integral + w(j)*differential
+      end do
+      if (abs(integral*(e(i) - e(i - 1)) - f(i)) > 1.e-11_dp) error stop 'integrated spectrum'
+    end do
+  end subroutine
+
+  !> Check the full Jacobian of density and stress on strictly sloped
+  !! profiles. The final bin clips the derivative at the join, producing
+  !! a jump in the outgoing distribution. In the falling case the
+  !! corresponding orbit turns, moving an inward discontinuity too.
+  subroutine check_bin_derivatives()
+    integer, parameter :: nk = 5
+    real(dp), parameter :: h = 1.e-6_dp
+    real(dp), parameter :: xi(0:nk) = [0._dp, .08_dp, .2_dp, .45_dp, .9_dp, 1.8_dp]
+    type(similarity) :: sim
+    type(inner_layer) :: layer
+    real(dp) :: phi(0:nk), plus(0:nk), minus(0:nk), d(0:nk), f(0:nk), p(0:nk)
+    real(dp) :: dp1(0:nk), dm1(0:nk), pp(0:nk), pm(0:nk), dd(0:nk, nk - 1), ds(0:nk, nk - 1)
+    logical :: ok
+    integer :: j, k
+    layer%wall_potential_v = 0
+    layer%minimum_potential_v = 0
+    layer%edge_potential_v = 0
+    call m%source%initialize(binned_emission([0._dp, .05_dp, .2_dp, 1.5_dp], [.03_dp, .02_dp, .001_dp]), &
+        wind%electron_mass_kg, 1._dp)
+    do k = 0, 2, 2
+      phi = [-.28_dp, -.24_dp, -.2_dp, -.14_dp, -.08_dp, 0._dp]
+      if (k == 2) phi(:2) = [.06_dp, -.06_dp, -.2_dp]
+      call similarity_setup(m, layer, xi, k, sim)
+      call similarity_moments(sim, phi, 0, nk, d, f, p, ok, dd, ds)
+      if (.not. ok) error stop 'bin derivative orbits'
+      do j = 1, nk - 1
+        plus = phi
+        minus = phi
+        plus(j) = plus(j) + h
+        minus(j) = minus(j) - h
+        call similarity_moments(sim, plus, 0, nk, dp1, f, pp, ok)
+        if (.not. ok) error stop 'bin derivative forward'
+        call similarity_moments(sim, minus, 0, nk, dm1, f, pm, ok)
+        if (.not. ok) error stop 'bin derivative backward'
+        if (.not. (maxval(abs((dp1 - dm1)/(2*h) - dd(:, j))) < 3.e-5_dp)) error stop 'bin density Jacobian'
+        if (.not. (maxval(abs((pp - pm)/(2*h) - ds(:, j))) < 3.e-5_dp)) error stop 'bin stress Jacobian'
+      end do
+    end do
+  end subroutine
 
   !> Inverse of s - log(1 + s) = k in cell_step on both branches around the |r| = 0.25 switch, plus turning.
   subroutine check_cell_step()

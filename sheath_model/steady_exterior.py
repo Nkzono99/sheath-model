@@ -21,7 +21,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from . import _native
-from .branch import FixedReservoir, MaxwellianEmission
+from .branch import BinnedEmission, FixedReservoir, MaxwellianEmission
 from .valley import InnerLayer, _layer
 
 
@@ -68,10 +68,11 @@ def _exterior(data, layer):
     return CrossflowExterior(layer, data["speed_mps"], data["exterior_v"], *data["exterior"].tolist())
 
 
-def solve_crossflow_exterior(reservoir: FixedReservoir, emission: MaxwellianEmission) -> CrossflowExterior:
+def solve_crossflow_exterior(reservoir: FixedReservoir, emission: MaxwellianEmission | BinnedEmission) -> CrossflowExterior:
     """Layer of the nonlinear edge condition and the similarity profile of the exterior above it.
 
-    The emission must be Maxwellian (ValueError otherwise). A profile is
+    The source gives the flux per normal energy, as a half Maxwellian or
+    integrated over energy bins. A profile is
     returned when the fit has ended, n_e/n_0 - 1 stays within 5e-3 at
     the knots and phi - (P - P_far) within 1e-2 T_e; otherwise
     ArithmeticError is raised. Errors of solve_crossflow_layer pass unchanged.
@@ -81,11 +82,12 @@ def solve_crossflow_exterior(reservoir: FixedReservoir, emission: MaxwellianEmis
 
 
 def solve_crossflow_exteriors(
-    cases: Iterable[tuple[FixedReservoir, MaxwellianEmission]],
+    cases: Iterable[tuple[FixedReservoir, MaxwellianEmission | BinnedEmission]],
 ) -> tuple[CrossflowExterior, ...]:
     """Solve independent nonlinear exteriors, returning a tuple in input order.
 
-    Each pair is a wind and a Maxwellian source. OpenMP builds distribute
+    Each pair contains a wind and a Maxwellian or binned source. Different
+    energy grids can be mixed in one call. OpenMP builds distribute
     multiple cases across threads. An empty iterable gives an empty tuple.
     Invalid inputs raise ValueError. If a solve fails, the exception identifies
     the first failing index (zero based) and no partial tuple is returned.

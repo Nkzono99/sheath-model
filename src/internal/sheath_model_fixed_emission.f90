@@ -27,6 +27,9 @@ module sheath_model_fixed_emission
   contains
     procedure :: initialize => emission_initialize
     procedure :: differential => emission_differential
+    procedure :: differential_with_slope => emission_differential_with_slope
+    procedure :: energy_scale => emission_energy_scale
+    procedure :: edge_speeds => emission_edge_speeds
     procedure :: phase => emission_phase
     procedure :: flux_above => emission_flux_above
     procedure :: barrier => emission_barrier
@@ -137,12 +140,41 @@ contains
     end function signum
   end function monotone_slopes
 
-  !> Outward flux above K and its derivative for a binned source.
-  pure subroutine evaluate(self, energy, value, slope)
+  !> Speeds at the edge corresponding to the occupied range of
+  !! wall-energy bins above the barrier. Energies a and b^2/2 are
+  !! in units T, speeds in sqrt(eT/m_e).
+  pure function emission_edge_speeds(self, temperature, a, b) result(speed)
+    class(fixed_emission), intent(in) :: self
+    real(dp), intent(in) :: temperature, a, b
+    real(dp), allocatable :: speed(:), excess(:)
+    if (self%binned) then
+      excess = self%edges(:self%last + 1)/temperature - a
+      speed = sqrt(b**2 + 2*pack(excess, excess > 0))
+    else
+      allocate (speed(0))
+    end if
+  end function emission_edge_speeds
+
+  !> Energy scale in eV for choosing velocity panels. For bins use
+  !! the flux-weighted mean of the bin centres, including empty gaps.
+  pure real(dp) function emission_energy_scale(self) result(energy)
+    class(fixed_emission), intent(in) :: self
+    integer :: n
+    energy = self%temperature
+    if (.not. self%binned .or. self%total <= 0) return
+    n = self%last
+    energy = dot_product(0.5_dp*(self%edges(:n) + self%edges(2:n + 1)), &
+        self%tails(:n) - self%tails(2:n + 1))/self%total
+  end function
+
+  !> Outward flux above K, its derivative and optional curvature for a binned source.
+  pure subroutine evaluate(self, energy, value, slope, curvature)
+    real(dp), optional, intent(out) :: curvature
     class(fixed_emission), intent(in) :: self
     real(dp), intent(in) :: energy
     real(dp), intent(out) :: value, slope
     integer :: lo, hi, mid
+    if (present(curvature)) curvature = 0
     value = 0.0_dp
     slope = 0.0_dp
     if (energy < self%edges(1)) then
@@ -161,16 +193,17 @@ contains
         hi = mid
       end if
     end do
-    call evaluate_bin(self, lo, energy, self%edges(lo + 1) - self%edges(lo), value, slope)
+    call evaluate_bin(self, lo, energy, self%edges(lo + 1) - self%edges(lo), value, slope, curvature)
   end subroutine evaluate
 
   !> Evaluate the Hermite reconstruction within a bin whose index is already known.
-  pure subroutine evaluate_bin(self, k, energy, h, value, slope)
+  pure subroutine evaluate_bin(self, k, energy, h, value, slope, curvature)
+    real(dp), optional, intent(out) :: curvature
     class(fixed_emission), intent(in) :: self
     integer, intent(in) :: k
     real(dp), intent(in) :: energy, h
     real(dp), intent(out) :: value, slope
-    real(dp) :: t, h00, h10, h01, h11, d00, d10, d01, d11, a, b, ma, mb
+    real(dp) :: t, h00, h10, h01, h11, d00, d10, d01, d11, a, b, ma, mb, gradient
     t = (energy - self%edges(k))/h
     h00 = 2.0_dp*t**3 - 3.0_dp*t**2 + 1.0_dp
     h10 = t**3 - 2.0_dp*t**2 + t
@@ -186,12 +219,20 @@ contains
       ma = self%log_slopes(k)
       mb = self%log_slopes(k + 1)
       value = exp(h00*a + h10*h*ma + h01*b + h11*h*mb)
-      slope = value*(d00*a + d10*ma + d01*b + d11*mb)
+      gradient = d00*a + d10*ma + d01*b + d11*mb
+      slope = value*gradient
     else
+      a = self%tails(k)
+      b = 0
       ma = self%final_slopes(1)
       mb = self%final_slopes(2)
-      value = h00*self%tails(k) + h10*h*ma + h11*h*mb
-      slope = d00*self%tails(k) + d10*ma + d11*mb
+      value = h00*a + h10*h*ma + h11*h*mb
+      slope = d00*a + d10*ma + d11*mb
+    end if
+    if (present(curvature)) then
+      ! Hermite polynomial for log G, or for G in the last occupied bin.
+      curvature = ((12*t - 6)*(a - b)/h + (6*t - 4)*ma + (6*t - 2)*mb)/h
+      if (k < self%last) curvature = value*(gradient**2 + curvature)
     end if
   end subroutine evaluate_bin
 
@@ -199,15 +240,32 @@ contains
   pure real(dp) function emission_differential(self, energy) result(value)
     class(fixed_emission), intent(in) :: self
     real(dp), intent(in) :: energy
-    real(dp) :: g, slope
-    value = 0.0_dp
+    call self%differential_with_slope(energy, value)
+  end function emission_differential
+
+  !> Evaluate the differential flux and optionally its energy derivative
+  !! per eV^2 in a single bin search. At breakpoints use the bin on the
+  !! right. Moving quadrature boundaries account for jumps separately.
+  pure subroutine emission_differential_with_slope(self, energy, value, derivative)
+    class(fixed_emission), intent(in) :: self
+    real(dp), intent(in) :: energy
+    real(dp), intent(out) :: value
+    real(dp), intent(out), optional :: derivative
+    real(dp) :: g, slope, curvature
     if (.not. self%binned) then
-      if (energy >= 0.0_dp) value = self%total/self%temperature*exp(-energy/self%temperature)
+      value = 0
+      if (energy >= 0) value = self%total/self%temperature*exp(-energy/self%temperature)
+      if (present(derivative)) derivative = -value/self%temperature
       return
     end if
-    call evaluate(self, energy, g, slope)
-    value = max(-slope, 0.0_dp)
-  end function emission_differential
+    if (present(derivative)) then
+      call evaluate(self, energy, g, slope, curvature)
+      derivative = merge(-curvature, 0._dp, slope <= 0)
+    else
+      call evaluate(self, energy, g, slope)
+    end if
+    value = max(-slope, 0._dp)
+  end subroutine emission_differential_with_slope
 
   !> Phase-space density per ion density at the wall normal energy K (zero below K = 0).
   pure real(dp) function emission_phase(self, energy) result(value)

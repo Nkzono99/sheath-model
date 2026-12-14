@@ -388,6 +388,8 @@ fpm run --example fixed_matching_plane -- presheath
 
 横流れモデルの閉じ方では、面の条件は内層（壁から準中性域の端まで）だけで決まります。`initialize` は面を表面（内層の壁）とみなした零電流解を `solve_crossflow_layer` と同じ計算で解き（`'crossflow'` は端の条件 `'nonlinear'`、`'crossflow_linear'` は `'linear'`）、面電位・面電場・経路の最低電位・流束を内層の壁と谷から取ります。内層は天体の大きさにも横流れの速さにも依らないので、ソルバーに幾何の設定はありません。球や円板の幾何が決めるのは面よりずっと上（月半径の程度の高さ）の回復で、面の条件には入りません。
 
+接合面の流出を測定した場合は、法線運動エネルギーの区間ごとに数えた流束を `observed_outflow_source` で放出源に変換し、`update` に渡します。端から風までの電位も必要なら、同じ放出源を `input%emission` として [非線形の外側](fortran-api.md#steady-connection) を別に解けます。この追加計算には外側の準中性と圧力の残差の検査があり、面の条件が得られても外側のプロファイルが得られない場合があります。
+
 - **入ってくる電子**：外側の電場を受けて変わった端の分布から入ります。遠方の Maxwell 分布の半分ではありません。条件の `exterior_inward_energy_edges_ev` と `exterior_inward_flux_m2_s` がその表で、障壁（谷）の速さが bin の境界になっています。位置 $`\phi_{\mathrm{loc}}`$ に届くのは $`E \ge K_{\mathrm{acc},e} = -\min(\phi_{\mathrm{loc}}, \phi_{\mathrm{path}})`$ の電子で（`plane_electron_access_energy_ev`。横流れモデルでは 0 V で切らない）、到達流束 `plane_electron_inward_flux_m2_s` は表のうちこのエネルギー以上の和です（境界をまたぐ bin は $`E`$ について一様として按分）。注入では、この範囲の bin を流束に比例して選び、bin の中で $`E`$ を一様に取り、法線エネルギー $`K = E + \phi_{\mathrm{loc}}`$ で入れます。
 - **出ていく電子**：置換がないので、[第 3 節](#粒子の注入反射除去) と同じ 2 区分です（`plane_electron_reflection_threshold_ev` は `plane_electron_escape_threshold_ev` に等しい）。
 - **枝**：1 つの放出源に返す零電流の根は 1 つ（受理された最初の根）です。`'crossflow'` では `A`、`B`、`C` のどれか、`'crossflow_linear'` では `A` か `C` です。`branch` は `'auto'`（既定）とこれらの枝名を受け付け、枝を明示して根が違う枝なら `SHEATH_NO_PHYSICAL_SOLUTION` です。閉じ方にない枝名は `SHEATH_INVALID_ARGUMENT` です。
