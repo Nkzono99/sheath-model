@@ -1,5 +1,4 @@
 from sheath_model import SheathSolver
-from sheath_model._equilibrium import EquilibriumProblem
 from dataclasses import replace
 import math
 import unittest
@@ -7,7 +6,8 @@ import numpy as np
 
 from sheath_model import FixedEntryParams, ZhaoParams, SearchOptions, SearchFailure
 from sheath_model._constants import ME, QE
-from sheath_model.search import SearchDiagnostics, solve_guarded_system
+from sheath_model.search import SearchDiagnostics
+from tests._search_reference import solve_guarded_system
 
 
 class SearchTests(unittest.TestCase):
@@ -46,10 +46,8 @@ class SearchTests(unittest.TestCase):
                     self.assertAlmostEqual(result.surface_potential_v, reference.surface_potential_v, delta=2e-07)
                     self.assertAlmostEqual(result.ambient_electron_density_m3 / scale, reference.ambient_electron_density_m3, delta=0.1)
         changed = replace(base, emission_density_m3=base.emission_density_m3*1.01)
-        solver = EquilibriumProblem(changed)
-        seed = (reference.surface_potential_v, reference.minimum_potential_v, reference.ambient_electron_density_m3)
-        result = SheathSolver(search=SearchOptions(method='newton', use_default_guesses=False)).solve_equilibrium(solver.p, branch='A', initial_guess=reference)
-        independently = SheathSolver(search=solver.search).solve_equilibrium(solver.p, branch='A')
+        result = SheathSolver(search=SearchOptions(method='newton', use_default_guesses=False)).solve_equilibrium(changed, branch='A', initial_guess=reference)
+        independently = SheathSolver().solve_equilibrium(changed, branch='A')
         self.assertAlmostEqual(result.surface_potential_v, independently.surface_potential_v, delta=2e-08)
         self.assertEqual(result.diagnostics.starts[0], 1)
         self.assertEqual(result.inputs.ion_entry_speed_mps, base.ion_entry_speed_mps)

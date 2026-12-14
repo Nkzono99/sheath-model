@@ -43,11 +43,6 @@ class DensityResult:
         return QE*(self.ion_m3-self.electron_free_m3-self.electron_reflected_m3
                    -self.emitted_free_m3-self.emitted_captured_m3)
 
-    @classmethod
-    def _from_normalized(cls, data, scale):
-        return cls(*(np.asarray(data[key])*scale for key in
-                     ('n_swi_hat', 'n_swe_f_hat', 'n_swe_r_hat', 'n_phe_f_hat', 'n_phe_c_hat')))
-
 
 @dataclass(frozen=True)
 class EquilibriumResult:
@@ -88,32 +83,10 @@ class EquilibriumResult:
                 self.branch == 'C' and (self.surface_potential_v >= 0 or self.minimum_potential_v != self.surface_potential_v)):
             raise ValueError('potentials are inconsistent with the branch')
 
-    def _kernel_data(self):
-        p = self.inputs
-        return dict(branch=self.branch, phi0_V=self.surface_potential_v,
-                    phi_m_V=self.minimum_potential_v, n_swe_inf_m3=self.ambient_electron_density_m3,
-                    phi0_hat=self.surface_potential_v/p.emission_temperature_ev,
-                    phi_m_hat=self.minimum_potential_v/p.emission_temperature_ev,
-                    n_swe_inf_hat=self.ambient_electron_density_m3/p.density_scale_m3)
-
     def density(self, potential_v, *, side='upper'):
         """Local densities [m^-3]; side selects lower/upper for A."""
-        from ._physics import SheathPhysics
-        if self.branch == 'A' and side not in {'lower', 'upper'}:
-            raise ValueError('A requires side=lower or upper')
-        p = self.inputs
-        phi = np.asarray(potential_v)/p.emission_temperature_ev
-        lo = self.minimum_potential_v if self.branch == 'A' else min(self.surface_potential_v, 0.)
-        hi = self.surface_potential_v if self.branch == 'A' and side == 'lower' else (0. if self.branch == 'A' else max(self.surface_potential_v, 0.))
-        if not np.all(np.isfinite(phi)) or np.any(np.asarray(potential_v) < lo) or np.any(np.asarray(potential_v) > hi):
-            raise ValueError('potential is outside the selected profile segment')
-        physics = SheathPhysics(p)
-        args = (phi, self.surface_potential_v/p.emission_temperature_ev,
-                self.ambient_electron_density_m3/p.density_scale_m3,
-                self.minimum_potential_v/p.emission_temperature_ev)
-        data = (physics._densities_hat_type_a_side(*args, side=side) if self.branch == 'A'
-                else physics._densities_hat(self.branch, *args))
-        return DensityResult._from_normalized(data, p.density_scale_m3)
+        from ._zhao_native import density
+        return density(self, potential_v, side)
 
 
 @dataclass(frozen=True)
@@ -126,44 +99,32 @@ class CandidateSet:
 class SheathProfile:
     """Profile arrays and local orbit diagnostics; positions default to metres."""
     equilibrium: EquilibriumResult
-    _data: dict = field(repr=False, compare=False)
-    _physics: object = field(repr=False, compare=False)
-    z_m: np.ndarray = field(init=False, repr=False, compare=False)
-    potential_v: np.ndarray = field(init=False, repr=False, compare=False)
-    electric_field_v_m: np.ndarray = field(init=False, repr=False, compare=False)
-    turning_height_m: float = field(init=False)
-    density: DensityResult = field(init=False, repr=False, compare=False)
+    z_m: np.ndarray = field(repr=False, compare=False)
+    potential_v: np.ndarray = field(repr=False, compare=False)
+    electric_field_v_m: np.ndarray = field(repr=False, compare=False)
+    turning_height_m: float
+    density: DensityResult = field(repr=False, compare=False)
+    z_hat: np.ndarray = field(init=False, repr=False, compare=False)
 
     def __post_init__(self):
-        data, equilibrium = self._data, self.equilibrium
-        for value in data.values():
-            if isinstance(value, np.ndarray):
-                value.flags.writeable = False
-        object.__setattr__(self, 'z_m', data['z_m_array_m'])
-        object.__setattr__(self, 'potential_v', data['phi_V'])
-        object.__setattr__(self, 'electric_field_v_m', data['E_Vpm'])
-        object.__setattr__(self, 'turning_height_m', data['z_m_m'] if equilibrium.branch == 'A' else -1.)
-        object.__setattr__(self, 'density', DensityResult._from_normalized(data, equilibrium.inputs.density_scale_m3))
-        for value in vars(self.density).values():
-            if isinstance(value, np.ndarray):
-                value.flags.writeable = False
-
-    @property
-    def z_hat(self):
-        return self._data['z_hat']
+        object.__setattr__(self, 'z_hat', self.z_m/self.equilibrium.inputs.length_scale_m)
+        for value in (self.z_m, self.z_hat, self.potential_v, self.electric_field_v_m, *vars(self.density).values()):
+            value.flags.writeable = False
 
     def sample(self, z, *, unit='m'):
-        return self._physics.sample_at_z(self._data, z, unit=unit)
+        from ._profile import sample
+        return sample(self, z, unit)
 
     def fluxes(self, z, *, unit='m'):
-        return self._physics.fluxes_at_z(self._data, z, unit=unit)
+        from ._profile import sample
+        return sample(self, z, unit, fluxes=True)
 
     def vdf(self, z, *, species='all', unit='m', n_v=4001, n_sigma=6., ion_sigma_frac=.03):
         if species not in {'swi', 'swe', 'phe', 'all'}:
             raise ValueError('species must be swi, swe, phe, or all')
-        if not isinstance(n_v, int) or isinstance(n_v, bool) or n_v < 3:
-            raise ValueError('n_v must be an integer >= 3')
+        if not isinstance(n_v, int) or isinstance(n_v, bool) or n_v < 201:
+            raise ValueError('n_v must be an integer >= 201')
         if not math.isfinite(n_sigma) or n_sigma <= 0:
             raise ValueError('n_sigma must be finite and positive')
-        return self._physics.vdf_1d_at_z(self._data, z, species=species, unit=unit,
-                                       n_v=n_v, n_sigma=n_sigma, ion_sigma_frac=ion_sigma_frac)
+        from ._profile import vdf
+        return vdf(self, z, unit, species, n_v, n_sigma, ion_sigma_frac)

@@ -5,7 +5,7 @@ import math
 import unittest
 
 from sheath_model import FixedEntryParams, ProfileOptions, SearchFailure, SearchOptions, SheathSolver
-from sheath_model._physics import SheathPhysics
+from tests._zhao_reference import SheathPhysics
 
 QE, ME = 1.602176634e-19, 9.1093837139e-31
 # Regolith test conditions: n=5 cm^-3, Te=10 eV, 400 km/s normal wind, 4.5 uA/m^2 photoelectrons at 2.2 eV.

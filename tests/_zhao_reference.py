@@ -1,4 +1,4 @@
-"""Orbit moments, ion transport, J=0 equations and physical profile conditions."""
+"""Independent quadrature for synthetic states and tests of the native connection condition."""
 
 from __future__ import annotations
 
@@ -7,11 +7,11 @@ from typing import Dict, Literal
 
 import numpy as np
 from scipy.special import erf, erfc
-from ._orbits import electron_density, separable_electron_density, POTENTIAL_NODES, POTENTIAL_WEIGHTS
-from ._ions import ion_density_ratio, ion_critical_potential
+from sheath_model._orbits import electron_density, separable_electron_density, POTENTIAL_NODES, POTENTIAL_WEIGHTS
+from sheath_model._ions import ion_density_ratio
 
-from .params import FixedEntryParams, ZhaoParams
-from ._constants import QE, EPS0
+from sheath_model.params import FixedEntryParams, ZhaoParams
+from sheath_model._constants import QE, EPS0
 
 Branch = Literal["A", "B", "C"]
 TypeASide = Literal["lower", "upper"]
@@ -20,33 +20,6 @@ TypeASide = Literal["lower", "upper"]
 class SheathPhysics:
     def __init__(self, params: FixedEntryParams | ZhaoParams):
         self.p = params
-        if not isinstance(params, (FixedEntryParams, ZhaoParams)):
-            raise TypeError("inputs must be FixedEntryParams or ZhaoParams")
-        if isinstance(params, ZhaoParams):
-            if not math.isfinite(params.sun_elevation_deg) or not 0 <= params.sun_elevation_deg <= 90:
-                raise ValueError("sun_elevation_deg must be finite and in [0, 90]")
-            if params.electron_drift_mode not in {"zero", "normal", "full"}:
-                raise ValueError("electron_drift_mode must be zero, normal, or full")
-            if params.ion_drift_mode not in {"normal", "full"}:
-                raise ValueError("ion_drift_mode must be normal or full")
-            if params.electron_distribution not in {"orbit", "separable"}:
-                raise ValueError("electron_distribution must be orbit or separable")
-        for name in ("ion_density_m3", "density_scale_m3", "electron_temperature_ev",
-                     "emission_temperature_ev", "ion_mass_kg", "electron_mass_kg", "ion_pressure_factor"):
-            value = getattr(params, name)
-            if not math.isfinite(value) or value <= 0:
-                raise ValueError(f"{name} must be finite and positive")
-        for name in ("ion_temperature_ev", "emission_density_m3"):
-            value = getattr(params, name)
-            if not math.isfinite(value) or value < 0:
-                raise ValueError(f"{name} must be finite and nonnegative")
-        if not math.isfinite(params.electron_drift_mps):
-            raise ValueError("electron_drift_mps must be finite")
-        if not math.isfinite(params.ion_entry_speed_mps) or params.ion_entry_speed_mps <= 0:
-            raise ValueError("Zero or negative ion entry speed is degenerate; specify a positive normal speed")
-        ion_critical_potential(0.5*params.electron_temperature_ev*params.mach**2,
-                               params.ion_pressure_factor*params.ion_temperature_ev)
-
 
     @property
     def separable_electrons(self) -> bool:
@@ -62,20 +35,6 @@ class SheathPhysics:
         return (p.ion_density_m3/p.density_scale_m3)*ion_density_ratio(
             np.asarray(phi_hat)*p.emission_temperature_ev, 0.5*p.electron_temperature_ev*p.mach**2,
             p.ion_pressure_factor*p.ion_temperature_ev)
-
-
-    def _validate_params_for_branch(self, branch: Branch) -> None:
-        if branch not in {"A", "B", "C"}:
-            raise ValueError(f"unknown branch: {branch}")
-
-
-    def _swe_free_current_term(self, n_swe_inf_m3: float, a_swe: float) -> float:
-        """Normalized free solar-wind electron current term from Eq. (16)."""
-        p = self.p
-        return n_swe_inf_m3 * (
-            math.sqrt(p.electron_temperature_ev / p.emission_temperature_ev) * math.exp(-(a_swe**2))
-            + math.sqrt(math.pi) * (p.electron_drift_mps / p.v_emission_th_mps) * erfc(a_swe)
-        )
 
 
     def _type_a_upper_e2(self, phi0, phim, density):
@@ -135,38 +94,6 @@ class SheathPhysics:
         return (self._type_a_upper_e2(phi0, phim, density)/depth)*\
                (p.density_scale_m3/p.ion_density_m3)/math.sqrt(depth)
 
-
-    def _ion_current_term(self):
-        p = self.p
-        return p.ion_density_m3 * math.sqrt(
-            2.0*math.pi*p.electron_temperature_ev/p.emission_temperature_ev*p.electron_mass_kg/p.ion_mass_kg
-        ) * p.mach
-
-    def _balance_residuals(self, branch, phi0, phim, density):
-        """Neutrality and current residuals in density units at a trial state."""
-        p = self.p
-        if density <= 0 or (branch == "A" and phim >= min(phi0, 0.)) or (
-                branch == "B" and phi0 <= 0.) or (branch == "C" and phi0 >= 0.):
-            return np.array([1e6, 1e6])
-        if branch == "A" and phi0 > ion_critical_potential(
-                0.5*p.electron_temperature_ev*p.mach**2, p.ion_pressure_factor*p.ion_temperature_ev):
-            return np.array([1e6, 1e6])
-
-        if branch == "B":
-            cutoff = -p.u
-            electron_weight = 1.0 + erf(p.u)
-            photo_weight = 1.0
-        else:
-            cutoff = math.sqrt(max(0.0, -phim/p.electron_temperature_ev)) - p.u
-            electron_weight = 1.0 + 2.0*erf(p.u) + erf(cutoff)
-            photo_cutoff = math.sqrt(max(0.0, -phim/p.emission_temperature_ev))
-            photo_weight = 1.0 - erf(photo_cutoff) if branch == "A" else erfc(photo_cutoff)
-        neutrality = (0.5*density*electron_weight
-                      + 0.5*p.emission_density_m3*math.exp(-phi0/p.emission_temperature_ev)*photo_weight
-                      - p.ion_density_m3)
-        source = p.emission_density_m3*math.exp((phim-phi0)/p.emission_temperature_ev)
-        current = source - self._swe_free_current_term(density, cutoff) + self._ion_current_term()
-        return np.array([neutrality, current])
 
     def _validate_profile_root(self, branch, phi0, phim, density, tolerance=0., field_floor_v_m=0.):
         """Raise unless the root has a real connecting profile; return (band, field deficit).

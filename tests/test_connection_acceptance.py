@@ -5,7 +5,7 @@ import numpy as np
 
 from sheath_model import FixedEntryParams, ZhaoParams, SheathSolver
 from sheath_model._constants import QE
-from sheath_model._physics import SheathPhysics
+from tests._zhao_reference import SheathPhysics
 from sheath_model._orbits import electron_density
 
 

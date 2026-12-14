@@ -8,7 +8,7 @@ import numpy as np
 
 from sheath_model import EquilibriumAtlas, AtlasOptions, ContinuationOptions, FixedEntryParams, ZhaoParams, SearchOptions, SearchFailure
 from sheath_model.search import SearchDiagnostics
-from sheath_model.continuation import continue_guarded_system, find_guarded_roots
+from tests._search_reference import continue_guarded_system, find_guarded_roots
 
 
 class AtlasTests(unittest.TestCase):

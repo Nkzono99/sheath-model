@@ -1,5 +1,4 @@
 from sheath_model import SheathSolver
-from sheath_model._equilibrium import EquilibriumProblem
 import math
 import unittest
 
@@ -58,8 +57,7 @@ class WarmIonTests(unittest.TestCase):
 
     def test_public_solver_density_current_and_local_speed(self):
         params = ZhaoParams(electron_drift_mode='zero', ion_temperature_ev=12.0, ion_pressure_factor=3.0)
-        solver = EquilibriumProblem(params)
-        profile = SheathSolver(search=solver.search).solve_profile(solver.p, branch='A')
+        profile = SheathSolver().solve_profile(params, branch='A')
         heights = profile.z_m
         for height in (0., float(heights[len(heights)//2])):
             state = profile.sample(height, unit='m')
@@ -75,14 +73,13 @@ class WarmIonTests(unittest.TestCase):
         for extra in ({"ion_temperature_ev": -1.}, {"ion_temperature_ev": math.nan}, {"ion_pressure_factor": 0.},
                       {"sun_elevation_deg": 1., "ion_temperature_ev": 100.}):
             with self.assertRaises(ValueError):
-                EquilibriumProblem(ZhaoParams(**extra))
+                SheathSolver().solve_equilibrium(ZhaoParams(**extra))
 
     def test_warm_monotonic_profiles(self):
         for branch, elevation in (("B", 20.), ("C", 10.)):
             params = ZhaoParams(sun_elevation_deg=elevation, electron_drift_mode="zero", ion_temperature_ev=1.,
                                 ion_pressure_factor=3.)
-            solver = EquilibriumProblem(params)
-            profile = SheathSolver(search=solver.search).solve_profile(solver.p, branch=branch)
+            profile = SheathSolver().solve_profile(params, branch=branch)
             for height in (0., float(profile.z_m[-1])):
                 flux = profile.fluxes(height, unit='m')
                 self.assertAlmostEqual(flux["J_net_Apm2"], 0., delta=1e-12)
