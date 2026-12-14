@@ -1,0 +1,225 @@
+! SPDX-License-Identifier: MIT
+program test_rarefaction_matching
+  use sheath_model
+  use sheath_model_constants, only: pi, qe, electron_mass, proton_mass
+  implicit none
+  type(fixed_reservoir_input) :: reservoir, other
+  type(fixed_reservoir_solver) :: solver, crossflow
+  type(fixed_reservoir_matching_iteration) :: iteration, restored, from_wall
+  type(fixed_reservoir_matching_conditions) :: plane, updated, again, low, seen
+  type(fixed_reservoir_matching_conditions), allocatable :: candidates(:), grid(:)
+  type(rarefaction_input) :: wind
+  type(rarefaction_sheath) :: direct, held
+  type(rarefaction_profile) :: sheath
+  type(emission_source) :: source, observed
+  type(outer_well_seed) :: seed
+  integer(i32) :: status
+  character(len=256) :: message
+  real(dp), allocatable :: edges(:), bins(:)
+  real(dp) :: sine, flux, wall_energy, height
+  integer :: unit, selected, target, i
+
+  solver%closure = 'rarefaction'
+
+  ! Night side, 10 degrees past the terminator: the plane faces away from the wind and nothing leaves it.
+  ! The reservoir is the neutral, current-free wind of the cross-flow closures; the electron drift is not used.
+  reservoir%electrons = [maxwellian_electrons(8.7e6_dp, 12.0_dp, -8.25e4_dp)]
+  reservoir%ion_density_m3 = 8.7e6_dp
+  reservoir%ion_entry_speed_mps = -8.25e4_dp
+  wind = rarefaction_input(electrons=[maxwellian_electrons(8.7e6_dp, 12.0_dp)], ion_speed_mps=-8.25e4_dp)
+  call solve_rarefaction_sheath(wind, direct, status, message)
+  call ok('direct dark solve')
+  call iteration%initialize(reservoir, solver, status, message)
+  call ok('dark initialize')
+  plane = iteration%conditions()
+  if (.not. plane%valid .or. trim(plane%closure) /= 'rarefaction' .or. trim(plane%branch) /= 'C') error stop 'closure and branch'
+  call same(plane%plane_potential_v, direct%wall_potential_v, 'dark plane potential')
+  call same(plane%plane_field_v_m, direct%wall_field_v_m, 'dark plane field')
+  if (.not. (plane%plane_potential_v < -70 .and. plane%plane_field_v_m < 0)) error stop 'dark plane signs'
+  call same(plane%ion_inward_flux_m2_s, direct%ion_flux_m2_s, 'dark ion flux')
+  call same(plane%electron_inward_flux_m2_s, direct%electron_flux_m2_s, 'dark electron flux')
+  call same(plane%electron_inward_flux_m2_s, plane%ion_inward_flux_m2_s, 'dark zero current')
+  if (abs(plane%net_current_a_m2) > 1.e-10_dp*qe*plane%ion_inward_flux_m2_s) error stop 'dark net current'
+  if (plane%emitted_outward_flux_m2_s /= 0 .or. plane%emitted_escape_flux_m2_s /= 0 .or. &
+      plane%emitted_return_flux_m2_s /= 0 .or. plane%emitted_reflected_flux_m2_s /= 0) error stop 'dark emitted fluxes'
+  if (size(plane%exterior_inward_flux_m2_s) /= 0 .or. size(plane%replaced_return_flux_m2_s) /= 0) error stop 'dark tables'
+
+  ! Electrons: the scaled wind without drift, reaching a local potential with far energy -phi_loc or more.
+  if (size(plane%electrons) /= 1) error stop 'stored electrons'
+  call same(plane%electrons(1)%density_m3, direct%electron_normalization*8.7e6_dp, 'scaled electron density')
+  if (plane%electrons(1)%drift_mps /= 0 .or. plane%electrons(1)%temperature_ev /= 12) error stop 'stored electron drift'
+  if (plane%electron_path_minimum_v /= 0 .or. plane%electron_reflection_potential_v /= 0) error stop 'electron path'
+  call same(plane_electron_access_energy_ev(plane, -30.0_dp), 30.0_dp, 'electron access energy')
+  if (plane_electron_escape_threshold_ev(plane, plane%plane_potential_v) /= 0) error stop 'escape threshold'
+  if (plane_electron_reflection_threshold_ev(plane, plane%plane_potential_v) /= 0) error stop 'reflection threshold'
+  call same(plane_electron_inward_flux_m2_s(plane, plane%plane_potential_v, 0.0_dp), plane%electron_inward_flux_m2_s, &
+      'electron flux at the plane')
+  call same(plane_electron_inward_flux_m2_s(plane, -30.0_dp, 0.0_dp), &
+      plane%electrons(1)%density_m3*sqrt(qe*12/(2*pi*electron_mass))*exp(-30.0_dp/12), 'electron flux above the plane')
+
+  ! Ions: the fluid that leaves the edge of the wave at the sound speed.
+  call same(plane%ion_entry_potential_v, direct%edge_potential_v, 'ion entry potential')
+  call same(plane%ion_reservoir_density_m3*plane%ion_entry_speed_mps, plane%ion_inward_flux_m2_s, 'ion fluid flux')
+  wall_energy = proton_mass*plane%ion_entry_speed_mps**2/(2*qe) + plane%ion_entry_potential_v - plane%plane_potential_v
+  call same(wall_energy, direct%ion_wall_energy_ev, 'ion energy at the plane')
+  if (.not. (plane%ion_entry_potential_v < 0 .and. plane%ion_entry_potential_v > plane%plane_potential_v)) &
+      error stop 'ion entry between the plane and the plasma'
+
+  ! The outflow a simulator observes: wind electrons reflected below the plane, as bins of normal energy.
+  edges = log_energy_edges()
+  allocate (bins(size(edges) - 1))
+  bins = 2.e10_dp*(exp(-edges(:size(bins))/12) - exp(-edges(2:)/12))
+  call observed_outflow_source(edges, bins, observed, status, message)
+  call ok('observed outflow')
+  call iteration%update(observed, status, message)
+  call ok('update')
+  updated = iteration%conditions()
+  if (iteration%accepted_solves() /= 2 .or. .not. iteration%relative_change() > 0) error stop 'accepted update'
+  if (.not. updated%plane_potential_v > plane%plane_potential_v) error stop 'outflow raises the plane'
+  call same(updated%emitted_outward_flux_m2_s, sum(bins), 'observed outward flux')
+  call same(updated%emitted_escape_flux_m2_s, sum(bins), 'observed escape flux')
+  if (updated%emitted_return_flux_m2_s /= 0) error stop 'nothing returns'
+  call same(updated%electron_inward_flux_m2_s, updated%ion_inward_flux_m2_s + updated%emitted_outward_flux_m2_s, &
+      'zero current with outflow')
+  wind%emission = observed
+  call solve_rarefaction_sheath(wind, direct, status, message)
+  call ok('direct solve with outflow')
+  call same(updated%plane_potential_v, direct%wall_potential_v, 'updated plane potential')
+
+  ! Checkpoint round trip, and a state of another closure.
+  open (newunit=unit, status='scratch', form='unformatted', access='stream')
+  call iteration%write_state(unit, status, message)
+  call ok('write_state')
+  rewind (unit)
+  call restored%read_state(unit, reservoir, solver, status, message)
+  call ok('read_state')
+  again = restored%conditions()
+  call same(again%plane_potential_v, updated%plane_potential_v, 'restored potential')
+  call same(again%plane_field_v_m, updated%plane_field_v_m, 'restored field')
+  if (restored%accepted_solves() /= 2) error stop 'restored solves'
+  rewind (unit)
+  call restored%read_state(unit, reservoir, crossflow, status, message)
+  if (status /= SHEATH_INVALID_ARGUMENT) error stop 'state of another closure'
+  close (unit)
+
+  ! Candidates at a prescribed plane potential leave the current free.
+  other = reservoir
+  other%emission = observed
+  allocate (grid(0))
+  do i = -1, 1
+    call matching_states_at(other, solver, updated%plane_potential_v + 2*i, candidates, status, message)
+    call ok('matching_states_at')
+    if (size(candidates) /= 1) error stop 'one candidate'
+    if (trim(candidates(1)%closure) /= 'rarefaction' .or. trim(candidates(1)%branch) /= 'C') error stop 'candidate branch'
+    grid = [grid, candidates(1)]
+  end do
+  call same(grid(2)%plane_field_v_m, updated%plane_field_v_m, 'candidate at the floating potential')
+  if (abs(grid(2)%net_current_a_m2) > 1.e-9_dp*qe*updated%ion_inward_flux_m2_s) error stop 'candidate floating current'
+  if (.not. (grid(1)%net_current_a_m2 < 0 .and. grid(3)%net_current_a_m2 > 0)) error stop 'candidate current signs'
+  if (.not. (abs(grid(1)%plane_field_v_m) > abs(grid(3)%plane_field_v_m))) error stop 'candidate fields'
+  call solve_rarefaction_at_wall(wind, updated%plane_potential_v + 2, held, status, message)
+  call ok('held wall')
+  call same(grid(3)%net_current_a_m2, held%net_current_a_m2, 'candidate current')
+  call same(grid(3)%ion_entry_potential_v, held%edge_potential_v, 'candidate ion entry')
+  call select_combined_matching_conditions(grid, updated, updated%plane_field_v_m, 1.e-3_dp, 1.e-3_dp, 1.0_dp, 0.0_dp, &
+      selected, target, status, message)
+  call ok('select_combined_matching_conditions')
+  if (selected /= 2 .or. target /= 2) error stop 'combined selection'
+  call matching_states_at(other, solver, updated%plane_potential_v, candidates, status, message, seed=seed)
+  if (status /= SHEATH_INVALID_ARGUMENT) error stop 'outer-well seed'
+  call matching_states_at(other, solver, updated%plane_potential_v, candidates, status, message, frozen=updated)
+  if (status /= SHEATH_INVALID_ARGUMENT) error stop 'frozen exterior'
+  call matching_states_at(other, solver, 1.0_dp, candidates, status, message)
+  if (status /= SHEATH_NO_PHYSICAL_SOLUTION .or. size(candidates) /= 0) error stop 'candidate above the plasma'
+
+  ! Low sun, 2 degrees: photoelectrons from a surface that the ions reach through the wave.
+  sine = sin(2*pi/180)
+  flux = 64.e6_dp*sine*sqrt(2*qe*2.2_dp/electron_mass)/(2*sqrt(pi))
+  source = maxwellian_emission(1.0_dp, 2.2_dp)
+  reservoir%electrons = [maxwellian_electrons(8.7e6_dp, 12.0_dp, 468.e3_dp*sine)]
+  reservoir%ion_entry_speed_mps = 468.e3_dp*sine
+  reservoir%emission = source%with_outward_flux(flux, electron_mass)
+  call iteration%initialize(reservoir, solver, status, message, branch='C')
+  call ok('low sun initialize')
+  low = iteration%conditions()
+  wind = rarefaction_input(electrons=[maxwellian_electrons(8.7e6_dp, 12.0_dp)], ion_speed_mps=468.e3_dp*sine, &
+      emission=reservoir%emission)
+  call solve_rarefaction_sheath(wind, direct, status, message)
+  call ok('direct low sun solve')
+  call same(low%plane_potential_v, direct%wall_potential_v, 'low sun surface potential')
+  call same(low%emitted_escape_flux_m2_s, flux, 'low sun emitted flux')
+  if (.not. (low%plane_potential_v > -25 .and. low%plane_potential_v < -21)) error stop 'low sun surface range'
+
+  ! The same solution seen on a plane inside its Debye sheath: the plane root reproduces the sheath there, and
+  ! the plane source holds the photoelectrons and the wind electrons that turn below the plane.
+  call rarefaction_sheath_profile(wind, direct, sheath, status, message, points=513, closest=1.e-4_dp)
+  call ok('surface sheath')
+  height = 10.0_dp
+  call from_wall%initialize_from_wall(reservoir, solver, height, status, message)
+  call ok('initialize_from_wall')
+  seen = from_wall%conditions()
+  if (trim(seen%branch) /= 'C') error stop 'plane branch'
+  if (.not. (seen%plane_potential_v > low%plane_potential_v + 1 .and. seen%plane_potential_v < low%ion_entry_potential_v)) &
+      error stop 'plane inside the sheath'
+  i = count(sheath%height_m <= height)
+  if (.not. (seen%plane_potential_v >= sheath%potential_v(i) - 1.e-3_dp .and. &
+      seen%plane_potential_v <= sheath%potential_v(i + 1) + 1.e-3_dp)) error stop 'plane potential on the surface sheath'
+  if (.not. (seen%plane_field_v_m <= sheath%electric_field_v_m(i + 1)*(1 - 2.e-3_dp) .and. &
+      seen%plane_field_v_m >= sheath%electric_field_v_m(i)*(1 + 2.e-3_dp))) error stop 'plane field on the surface sheath'
+  if (abs(seen%ion_inward_flux_m2_s/low%ion_inward_flux_m2_s - 1) > 1.e-4_dp) error stop 'ion flux through the plane'
+  ! The plane source bins the turning electrons, which moves the edge of the wave by millivolts.
+  if (abs(seen%ion_entry_potential_v - low%ion_entry_potential_v) > 5.e-3_dp) error stop 'edge seen from the plane'
+  if (abs(seen%electrons(1)%density_m3/low%electrons(1)%density_m3 - 1) > 1.e-4_dp) error stop 'normalization at the plane'
+  ! Wind electrons that pass the plane and not the surface come back out of it.
+  call same(seen%emitted_outward_flux_m2_s - flux, seen%electron_inward_flux_m2_s - low%electron_inward_flux_m2_s, &
+      'turning electrons in the plane source', 1.e-4_dp)
+  call from_wall%initialize_from_wall(reservoir, solver, 1.e5_dp, status, message)
+  if (status /= SHEATH_INVALID_ARGUMENT) error stop 'plane above the sampled sheath'
+
+  ! Inputs and branches outside the closure.
+  call iteration%initialize(reservoir, solver, status, message, branch='A')
+  if (status /= SHEATH_INVALID_ARGUMENT) error stop 'branch A'
+  call iteration%initialize(reservoir, solver, status, message, initial_order='A C')
+  if (status /= SHEATH_INVALID_ARGUMENT) error stop 'order with A'
+  other = reservoir
+  other%electrons = [kappa_electrons(8.7e6_dp, 12.0_dp, 4.0_dp)]
+  call iteration%initialize(other, solver, status, message)
+  if (status /= SHEATH_INVALID_ARGUMENT) error stop 'kappa electrons'
+  other = reservoir
+  other%ion_density_m3 = 8.0e6_dp
+  call iteration%initialize(other, solver, status, message)
+  if (status /= SHEATH_INVALID_ARGUMENT) error stop 'charged wind'
+  ! High sun: the photoelectrons lift the surface above a potential minimum, which belongs to the cross-flow closure.
+  sine = sin(30*pi/180)
+  other = reservoir
+  other%electrons = [maxwellian_electrons(8.7e6_dp, 12.0_dp, 468.e3_dp*sine)]
+  other%ion_entry_speed_mps = 468.e3_dp*sine
+  other%emission = source%with_outward_flux(flux*sine/sin(2*pi/180), electron_mass)
+  call iteration%initialize(other, solver, status, message)
+  if (status /= SHEATH_NO_PHYSICAL_SOLUTION) error stop 'high sun'
+  print '(a)', ' Rarefaction closure on a matching plane checks passed.'
+
+contains
+
+  subroutine ok(label)
+    character(len=*), intent(in) :: label
+    if (status /= SHEATH_OK) then
+      print '(a)', label//': '//trim(message)
+      error stop 'rarefaction matching status'
+    end if
+  end subroutine ok
+
+  subroutine same(value, reference, label, tolerance)
+    real(dp), intent(in) :: value, reference
+    character(len=*), intent(in) :: label
+    real(dp), intent(in), optional :: tolerance
+    real(dp) :: allowed
+    allowed = 1.e-9_dp
+    if (present(tolerance)) allowed = tolerance
+    if (.not. abs(value - reference) <= allowed*abs(reference)) then
+      print '(a,2es24.16)', label, value, reference
+      error stop 'rarefaction matching value'
+    end if
+  end subroutine same
+
+end program test_rarefaction_matching

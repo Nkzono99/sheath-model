@@ -2,9 +2,9 @@
 !> Conditions that a fixed-reservoir outer sheath imposes on a simulator's matching plane, and the zero-current
 !! iteration that follows the electrons observed leaving it. The plane is the outer model's wall (z = 0).
 !! Electrons crossing the plane outward, of any origin, form the outer model's emitted source.
-!! The outer sheath is closed as solver%closure selects: crossflow (default) or crossflow_linear, presheath or
-!! finite_column. Potentials are relative to the far reservoir at 0 V; number fluxes are positive in their named
-!! direction.
+!! The outer sheath is closed as solver%closure selects: crossflow (default) or crossflow_linear, presheath,
+!! finite_column or rarefaction. Potentials are relative to the far reservoir at 0 V; number fluxes are positive in
+!! their named direction.
 module sheath_model_fixed_matching
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   use sheath_model_constants, only: dp, i32, qe
@@ -19,6 +19,8 @@ module sheath_model_fixed_matching
   use sheath_model_fixed_orbits, only: fixed_orbits
   use sheath_model_valley, only: inner_layer, solve_crossflow_layer
   use sheath_model_frozen, only: crossflow_wall_state, steady_states_from_table, edge_inward_table
+  use sheath_model_rarefaction, only: rarefaction_input, rarefaction_sheath, rarefaction_profile, &
+      solve_rarefaction_sheath, solve_rarefaction_at_wall, rarefaction_sheath_profile
   use sheath_model_quadrature, only: sort_unique
   use sheath_model_selection, only: select_combined_candidate
   implicit none
@@ -42,8 +44,9 @@ module sheath_model_fixed_matching
   !! exterior_inward_* table, not from the far components.
   type :: fixed_reservoir_matching_conditions
     logical :: valid = .false.
-    !> 'crossflow', 'crossflow_linear', 'presheath' or 'finite_column', and the branch (A, B, C for crossflow; A, C for
-    !! crossflow_linear; A, B_out, B_nw, C for the presheath; A, B, C for the column).
+    !> 'crossflow', 'crossflow_linear', 'presheath', 'finite_column' or 'rarefaction', and the branch (A, B, C for
+    !! crossflow; A, C for crossflow_linear; A, B_out, B_nw, C for the presheath; A, B, C for the column; C for
+    !! rarefaction).
     character(len=16) :: closure = ''
     character(len=5) :: branch = ''
     !> phi_H [V] and E(H+)=-dphi/dz [V/m].
@@ -60,12 +63,18 @@ module sheath_model_fixed_matching
     !! and B_nw, the valley for presheath A), otherwise the path minimum.
     real(dp) :: electron_reflection_potential_v = 0.0_dp
     !> Far reservoir electrons (full-velocity-space components) and electron mass [kg]; inward electrons at the
-    !! plane are their inward half restricted to the access energy.
+    !! plane are their inward half restricted to the access energy. The rarefaction closure stores the components it
+    !! uses: without normal drift, their densities multiplied by the electron normalization of the root.
     type(reservoir_electrons), allocatable :: electrons(:)
     real(dp) :: electron_mass_kg = 0.0_dp
-    !> Far ion fluid: density, inward entry speed and temperature.
+    !> Far ion fluid: density, inward entry speed and temperature. They hold where the potential is
+    !! ion_entry_potential_v [V]: 0 V, the far reservoir, except in the rarefaction closure, where the ions enter the
+    !! sheath from the edge of the rarefaction wave with the density, the (sound) speed and the potential of that
+    !! edge. A cold ion passes a local potential phi_loc with the normal energy
+    !! m_i ion_entry_speed_mps**2/(2e) + ion_entry_potential_v - phi_loc [eV].
     real(dp) :: ion_reservoir_density_m3 = 0.0_dp
     real(dp) :: ion_entry_speed_mps = 0.0_dp
+    real(dp) :: ion_entry_potential_v = 0.0_dp
     real(dp) :: ion_temperature_ev = 0.0_dp
     real(dp) :: electron_inward_flux_m2_s = 0.0_dp
     real(dp) :: ion_inward_flux_m2_s = 0.0_dp
@@ -90,7 +99,7 @@ module sheath_model_fixed_matching
   end type fixed_reservoir_matching_conditions
 
   interface evaluate_matching_conditions
-    module procedure matching_from_column, matching_from_presheath, matching_from_crossflow
+    module procedure matching_from_column, matching_from_presheath, matching_from_crossflow, matching_from_rarefaction
   end interface evaluate_matching_conditions
   interface matching_states_at
     module procedure fixed_matching_states_at
@@ -119,8 +128,8 @@ module sheath_model_fixed_matching
   !! current branch first, then the branch it joins continuously (continuation_order), then the rest, seeding B_out
   !! from the current outer valley. A cross-flow closure has one zero-current root for a source (A, C or, with the
   !! nonlinear edge condition, B with emitted electrons returned by the exterior); an explicit
-  !! branch only accepts it when it matches. initialize_from_wall starts
-  !! from the surface solution seen on a plane above the emitting surface.
+  !! branch only accepts it when it matches. The rarefaction closure has the single monotone root C.
+  !! initialize_from_wall starts from the surface solution seen on a plane above the emitting surface.
   type :: fixed_reservoir_matching_iteration
     private
     logical :: initialized = .false.
@@ -131,6 +140,7 @@ module sheath_model_fixed_matching
     type(finite_column_result) :: column
     type(presheath_result) :: presheath
     type(inner_layer) :: steady
+    type(rarefaction_sheath) :: wave
     type(fixed_reservoir_matching_conditions) :: matching
     integer(i32) :: solves = 0_i32
     real(dp) :: change = 0.0_dp
@@ -156,7 +166,8 @@ contains
   !! same closure whose exterior_inward_* table is kept (from the matching iteration or
   !! evaluate_matching_conditions); without it the root is solved here for the reservoir's source, at the cost of
   !! a cross-flow solve per call. A root of branch B cannot be frozen (SHEATH_INVALID_ARGUMENT). These candidates carry
-  !! the frozen table and hold only while the exterior has not answered the changed outflow.
+  !! the frozen table and hold only while the exterior has not answered the changed outflow. The rarefaction closure
+  !! has one candidate, the wave and sheath of a wall held at the potential (solve_rarefaction_at_wall).
   !! Empty with SHEATH_NO_PHYSICAL_SOLUTION when none is found; a finite scan can miss roots.
   subroutine fixed_matching_states_at(reservoir, solver_in, plane_potential_v, candidates, status, message, seed, frozen)
     type(fixed_reservoir_input), intent(in) :: reservoir
@@ -173,6 +184,8 @@ contains
     type(inner_layer) :: steady
     type(crossflow_wall_state), allocatable :: states(:)
     type(fixed_reservoir_matching_conditions) :: trial
+    type(rarefaction_input) :: wind
+    type(rarefaction_sheath) :: held
     real(dp), allocatable :: edges(:), flux(:)
     integer(i32) :: st
     integer :: i
@@ -225,8 +238,17 @@ contains
             states(i)%wall_field_v_m, states(i)%minimum_potential_v, trial, st, attempt)
         if (st == SHEATH_OK) candidates = [candidates, trial]
       end do
+    case ('rarefaction')
+      message = 'Only the presheath closure uses an outer-well seed.'
+      if (present(seed)) return
+      call rarefaction_wind(reservoir, wind, status, message)
+      if (status /= SHEATH_OK) return
+      call solve_rarefaction_at_wall(wind, plane_potential_v, held, status, message)
+      if (status /= SHEATH_OK) return
+      call evaluate_matching_conditions(wind, held, trial, st, attempt)
+      if (st == SHEATH_OK) candidates = [candidates, trial]
     case default
-      message = 'closure must be crossflow, crossflow_linear, presheath or finite_column.'
+      message = 'closure must be crossflow, crossflow_linear, presheath, finite_column or rarefaction.'
       return
     end select
     status = SHEATH_NUMERICAL_FAILURE
@@ -420,6 +442,82 @@ contains
     message = ''
   end subroutine crossflow_conditions
 
+  !> Conditions of a rarefaction root (solve_rarefaction_sheath, or solve_rarefaction_at_wall with a free plane
+  !! current) for the input it was solved with. The potential rises monotonically from the plane (branch C): every
+  !! electron leaving the plane escapes, and an entering electron reaches a local potential phi_loc with far energy
+  !! -phi_loc or more. The entering electrons are the components of conditions%electrons, the wind without normal
+  !! drift scaled by the electron normalization of the root. The ions enter from the edge of the wave
+  !! (ion_entry_potential_v), not from the far reservoir.
+  subroutine matching_from_rarefaction(input, root, conditions, status, message)
+    type(rarefaction_input), intent(in) :: input
+    type(rarefaction_sheath), intent(in) :: root
+    type(fixed_reservoir_matching_conditions), intent(out) :: conditions
+    integer(i32), intent(out) :: status
+    character(len=*), intent(out) :: message
+    status = SHEATH_INVALID_ARGUMENT
+    message = 'Matching conditions need a solved rarefaction sheath and its input.'
+    if (.not. allocated(input%electrons) .or. .not. allocated(root%wave_speed_mps)) return
+    if (.not. all(ieee_is_finite([root%wall_potential_v, root%wall_field_v_m, root%edge_potential_v, &
+        root%edge_density_m3, root%edge_speed_mps, root%ion_flux_m2_s, root%electron_flux_m2_s, &
+        root%emitted_flux_m2_s, root%electron_normalization]))) return
+    conditions%closure = 'rarefaction'
+    conditions%branch = 'C'
+    conditions%plane_potential_v = root%wall_potential_v
+    conditions%plane_field_v_m = root%wall_field_v_m
+    conditions%electrons = input%electrons
+    conditions%electrons%density_m3 = root%electron_normalization*input%electrons%density_m3
+    conditions%electron_mass_kg = input%electron_mass_kg
+    conditions%ion_reservoir_density_m3 = root%edge_density_m3
+    conditions%ion_entry_speed_mps = root%edge_speed_mps
+    conditions%ion_entry_potential_v = root%edge_potential_v
+    conditions%ion_temperature_ev = input%ion_temperature_ev
+    conditions%electron_inward_flux_m2_s = fixed_electron_inward_flux_m2_s(conditions, root%wall_potential_v, 0.0_dp)
+    conditions%ion_inward_flux_m2_s = root%ion_flux_m2_s
+    conditions%emitted_outward_flux_m2_s = root%emitted_flux_m2_s
+    conditions%emitted_escape_flux_m2_s = root%emitted_flux_m2_s
+    allocate (conditions%replaced_return_energy_edges_ev(0), conditions%replaced_return_flux_m2_s(0))
+    allocate (conditions%exterior_inward_energy_edges_ev(0), conditions%exterior_inward_flux_m2_s(0))
+    conditions%net_current_a_m2 = qe*(conditions%electron_inward_flux_m2_s - conditions%ion_inward_flux_m2_s &
+        - conditions%emitted_outward_flux_m2_s)
+    status = SHEATH_NUMERICAL_FAILURE
+    message = 'Matching plane fluxes of the rarefaction sheath are non-finite or have unphysical signs.'
+    if (.not. ieee_is_finite(conditions%electron_inward_flux_m2_s)) return
+    if (conditions%electron_inward_flux_m2_s < 0.0_dp .or. conditions%emitted_outward_flux_m2_s < 0.0_dp) return
+    conditions%valid = .true.
+    status = SHEATH_OK
+    message = ''
+  end subroutine matching_from_rarefaction
+
+  !> The wind of the rarefaction closure from a fixed reservoir: Maxwellian components whose densities add up to the
+  !! ion density, the signed normal ion speed ion_entry_speed_mps (negative where the plane faces away from the flow)
+  !! and the emitted source. The closure takes the electrons without normal drift, so the drifts of the components
+  !! are not used.
+  subroutine rarefaction_wind(reservoir, wind, status, message)
+    type(fixed_reservoir_input), intent(in) :: reservoir
+    type(rarefaction_input), intent(out) :: wind
+    integer(i32), intent(out) :: status
+    character(len=*), intent(out) :: message
+    status = SHEATH_INVALID_ARGUMENT
+    message = 'The rarefaction closure needs Maxwellian electron components.'
+    if (.not. allocated(reservoir%electrons)) return
+    if (size(reservoir%electrons) < 1) return
+    if (any(reservoir%electrons%kappa /= 0.0_dp)) return
+    message = 'The rarefaction closure needs finite electron drifts and a neutral wind.'
+    if (.not. all(ieee_is_finite(reservoir%electrons%drift_mps))) return
+    if (.not. abs(sum(reservoir%electrons%density_m3) - reservoir%ion_density_m3) <= &
+        1.e-12_dp*reservoir%ion_density_m3) return
+    wind%electrons = reservoir%electrons
+    wind%electrons%drift_mps = 0.0_dp
+    wind%emission = reservoir%emission
+    wind%ion_speed_mps = reservoir%ion_entry_speed_mps
+    wind%ion_temperature_ev = reservoir%ion_temperature_ev
+    wind%ion_pressure_factor = reservoir%ion_pressure_factor
+    wind%ion_mass_kg = reservoir%ion_mass_kg
+    wind%electron_mass_kg = reservoir%electron_mass_kg
+    status = SHEATH_OK
+    message = ''
+  end subroutine rarefaction_wind
+
   !> Sum of the bins above energy, with the partial bin linear in energy. Bins ascend and adjoin.
   pure real(dp) function table_above(edges, flux, energy) result(total)
     real(dp), intent(in) :: edges(:), flux(:), energy
@@ -456,7 +554,8 @@ contains
 
   pure logical function known_closure(closure)
     character(len=*), intent(in) :: closure
-    known_closure = crossflow_closure(closure) .or. trim(closure) == 'presheath' .or. trim(closure) == 'finite_column'
+    known_closure = crossflow_closure(closure) .or. trim(closure) == 'presheath' .or. &
+        trim(closure) == 'finite_column' .or. trim(closure) == 'rarefaction'
   end function known_closure
 
   !> The zero-current inner layer of solver%closure: crossflow has the nonlinear edge condition, crossflow_linear the
@@ -537,7 +636,9 @@ contains
   end subroutine replaced_return
 
   !> Solve the first root with reservoir%emission as the emitted source. branch is auto (default) or one branch of
-  !! the closure (crossflow: A, B, C; crossflow_linear: A, C; finite_column: A, B, C; presheath: A, B_out, B_nw, C).
+  !! the closure (crossflow: A, B, C; crossflow_linear: A, C; finite_column: A, B, C; presheath: A, B_out, B_nw, C;
+  !! rarefaction: C). The rarefaction closure reads the reservoir as rarefaction_wind does: the ion entry speed is
+  !! signed and may be below the sound speed, and the electron drifts are not used.
   !! initial_order lists branches separated by spaces for auto; the default is the column's monotone-first search
   !! or, for the presheath, the order of presheath_branch_order (that of solve_presheath with branch auto). A cross-flow
   !! closure solves once and accepts its root when it is in the order.
@@ -557,7 +658,7 @@ contains
     self%solver = solver
     if (present(branch)) self%policy = branch
     status = SHEATH_INVALID_ARGUMENT
-    message = 'closure must be crossflow, crossflow_linear, presheath or finite_column.'
+    message = 'closure must be crossflow, crossflow_linear, presheath, finite_column or rarefaction.'
     if (.not. known_closure(solver%closure)) return
     message = 'branch must be auto or a branch of the closure.'
     if (.not. allowed(solver%closure, self%policy, .true.)) return
@@ -572,7 +673,7 @@ contains
       if (status /= SHEATH_OK) return
     end if
     call solve_in_order(self%solver, self%reservoir, order, no_seed, .false., self%column, self%presheath, &
-        self%steady, self%matching, status, message)
+        self%steady, self%wave, self%matching, status, message)
     if (status /= SHEATH_OK) return
     self%current = self%matching%branch
     self%solves = 1_i32
@@ -591,7 +692,8 @@ contains
   !! stays uninitialized. The branch policy is auto, and the stored source, root and conditions are those of the
   !! plane problem, so update, write_state and read_state continue as after initialize. In the cross-flow closures the
   !! plane lies in the inner layer of the surface root, and the electrons that turn below the plane come from its
-  !! edge distribution.
+  !! edge distribution. In the rarefaction closure the plane lies in the Debye sheath below the edge of the wave,
+  !! which has no finite height: the sheath is sampled to within 1e-4 of the wall-to-edge voltage span.
   subroutine initialize_from_wall(self, reservoir, solver_in, plane_height_m, status, message, initial_order, &
       potential_tolerance_v)
     class(fixed_reservoir_matching_iteration), intent(out) :: self
@@ -607,6 +709,10 @@ contains
     type(finite_column_result) :: column
     type(presheath_result) :: presheath
     type(inner_layer) :: steady
+    type(rarefaction_sheath) :: wave
+    type(rarefaction_input) :: wind
+    type(rarefaction_profile) :: sheath
+    type(fixed_reservoir_input) :: scaled
     type(fixed_reservoir_matching_conditions) :: surface, empty
     type(outer_well_seed) :: no_seed
     character(len=64) :: order
@@ -617,7 +723,7 @@ contains
 
     solver = current_closure(solver_in)
     status = SHEATH_INVALID_ARGUMENT
-    message = 'closure must be crossflow, crossflow_linear, presheath or finite_column.'
+    message = 'closure must be crossflow, crossflow_linear, presheath, finite_column or rarefaction.'
     if (.not. known_closure(solver%closure)) return
     message = 'The plane height must be positive and finite, and so must a finite column above the plane.'
     if (.not. (ieee_is_finite(plane_height_m) .and. plane_height_m > 0.0_dp)) return
@@ -637,7 +743,7 @@ contains
       call default_order(surface_solver, reservoir, order, status, message)
       if (status /= SHEATH_OK) return
     end if
-    call solve_in_order(surface_solver, reservoir, order, no_seed, .false., column, presheath, steady, surface, &
+    call solve_in_order(surface_solver, reservoir, order, no_seed, .false., column, presheath, steady, wave, surface, &
         status, message)
     if (status /= SHEATH_OK) then
       message = 'Surface solve: '//trim(message)
@@ -649,6 +755,17 @@ contains
       call profile_at(column%z_m, column%potential_v, column%field_v_m, plane_height_m, plane, field, lowest, ok)
     else if (crossflow_closure(solver%closure)) then
       call profile_at(steady%z_m, steady%potential_v, steady%electric_field_v_m, plane_height_m, &
+          plane, field, lowest, ok)
+    else if (trim(solver%closure) == 'rarefaction') then
+      call rarefaction_wind(reservoir, wind, status, message)
+      if (status == SHEATH_OK) call rarefaction_sheath_profile(wind, wave, sheath, status, message, points=513, &
+          closest=1.0e-4_dp)
+      if (status /= SHEATH_OK) then
+        message = 'Surface sheath: '//trim(message)
+        return
+      end if
+      status = SHEATH_INVALID_ARGUMENT
+      call profile_at(sheath%height_m, sheath%potential_v, sheath%electric_field_v_m, plane_height_m, &
           plane, field, lowest, ok)
     else
       call profile_at(presheath%sheath_z_m, presheath%sheath_potential_v, presheath%sheath_field_v_m, &
@@ -662,6 +779,12 @@ contains
     if (crossflow_closure(solver%closure)) then
       call plane_source_from_surface(reservoir, wall, plane, lowest, self%reservoir, status, message, &
           surface%exterior_inward_energy_edges_ev, surface%exterior_inward_flux_m2_s)
+    else if (trim(solver%closure) == 'rarefaction') then
+      ! The electrons that turn below the plane are those of the surface root, scaled and without drift.
+      scaled = reservoir
+      scaled%electrons = surface%electrons
+      call plane_source_from_surface(scaled, wall, plane, lowest, self%reservoir, status, message)
+      self%reservoir%electrons = reservoir%electrons
     else
       call plane_source_from_surface(reservoir, wall, plane, lowest, self%reservoir, status, message)
     end if
@@ -669,7 +792,7 @@ contains
 
     self%solver = solver
     call solve_in_order(solver, self%reservoir, branch, presheath%seed, trim(branch) == 'B_out', self%column, &
-        self%presheath, self%steady, self%matching, status, message)
+        self%presheath, self%steady, self%wave, self%matching, status, message)
     if (status /= SHEATH_OK) then
       message = 'Plane solve: '//trim(message)
       self%matching = empty
@@ -701,6 +824,7 @@ contains
     type(finite_column_result) :: column
     type(presheath_result) :: presheath
     type(inner_layer) :: steady
+    type(rarefaction_sheath) :: wave
     type(fixed_reservoir_matching_conditions) :: matching
     character(len=64) :: order
 
@@ -717,7 +841,7 @@ contains
     trial = self%reservoir
     trial%emission = source
     call solve_in_order(self%solver, trial, order, self%presheath%seed, trim(self%current) == 'B_out', column, &
-        presheath, steady, matching, status, message)
+        presheath, steady, wave, matching, status, message)
     if (status /= SHEATH_OK) return
     self%change = max(relative_difference(matching%emitted_outward_flux_m2_s, self%matching%emitted_outward_flux_m2_s), &
         relative_difference(source%mean_normal_energy(), self%reservoir%emission%mean_normal_energy()))
@@ -725,6 +849,7 @@ contains
     self%column = column
     self%presheath = presheath
     self%steady = steady
+    self%wave = wave
     self%matching = matching
     self%current = matching%branch
     self%solves = self%solves + 1_i32
@@ -823,7 +948,7 @@ contains
     self%solver = solver
     branch = self%current
     call solve_in_order(self%solver, self%reservoir, branch, seed, branch == 'B_out', self%column, self%presheath, &
-        self%steady, self%matching, status, message)
+        self%steady, self%wave, self%matching, status, message)
     if (status /= SHEATH_OK) then
       message = 'Saved matching state does not reproduce a root for this reservoir: '//trim(message)
       return
@@ -936,9 +1061,10 @@ contains
     end function inward_above
   end subroutine plane_source_from_surface
 
-  !> Try branches in order and return the first root with valid conditions. A cross-flow closure solves once and
-  !! accepts its root when auto or its branch is in the order.
-  subroutine solve_in_order(solver, input, order, seed, use_seed, column, presheath, steady, matching, status, message)
+  !> Try branches in order and return the first root with valid conditions. A cross-flow closure and the rarefaction
+  !! closure solve once and accept the root when auto or its branch is in the order.
+  subroutine solve_in_order(solver, input, order, seed, use_seed, column, presheath, steady, wave, matching, status, &
+      message)
     type(fixed_reservoir_solver), intent(in) :: solver
     type(fixed_reservoir_input), intent(in) :: input
     character(len=*), intent(in) :: order
@@ -947,10 +1073,12 @@ contains
     type(finite_column_result), intent(out) :: column
     type(presheath_result), intent(out) :: presheath
     type(inner_layer), intent(out) :: steady
+    type(rarefaction_sheath), intent(out) :: wave
     type(fixed_reservoir_matching_conditions), intent(out) :: matching
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
     type(fixed_reservoir_matching_conditions) :: empty
+    type(rarefaction_input) :: wind
     character(len=5) :: words(8)
     character(len=256) :: attempt
     integer :: count, i
@@ -958,15 +1086,22 @@ contains
     call split_words(order, words, count)
     message = ''
     status = SHEATH_NUMERICAL_FAILURE
-    if (crossflow_closure(solver%closure)) then
-      call solve_crossflow(solver, input, steady, status, message)
-      if (status == SHEATH_OK) call evaluate_matching_conditions(input, steady, matching, status, message)
+    if (crossflow_closure(solver%closure) .or. trim(solver%closure) == 'rarefaction') then
+      if (crossflow_closure(solver%closure)) then
+        call solve_crossflow(solver, input, steady, status, message)
+        if (status == SHEATH_OK) call evaluate_matching_conditions(input, steady, matching, status, message)
+      else
+        call rarefaction_wind(input, wind, status, message)
+        if (status == SHEATH_OK) call solve_rarefaction_sheath(wind, wave, status, message)
+        if (status == SHEATH_OK) call evaluate_matching_conditions(wind, wave, matching, status, message)
+      end if
       if (status /= SHEATH_OK) return
       do i = 1, count
         if (trim(words(i)) == 'auto' .or. trim(words(i)) == trim(matching%branch)) return
       end do
       status = SHEATH_NO_PHYSICAL_SOLUTION
       message = 'The cross-flow root is '//trim(matching%branch)//', not '//trim(order)//'.'
+      if (.not. crossflow_closure(solver%closure)) message = 'The rarefaction root is C, not '//trim(order)//'.'
       matching = empty
       return
     end if
@@ -1020,7 +1155,7 @@ contains
     character(len=64) :: order
     character(len=5) :: words(4)
     integer :: i, count
-    if (crossflow_closure(closure)) then
+    if (crossflow_closure(closure) .or. trim(closure) == 'rarefaction') then
       order = 'auto'
       return
     end if
@@ -1048,7 +1183,9 @@ contains
     logical, intent(in) :: allow_auto
     allowed = allow_auto .and. trim(branch) == 'auto'
     if (allowed) return
-    if (trim(closure) == 'finite_column' .or. trim(closure) == 'crossflow') then
+    if (trim(closure) == 'rarefaction') then
+      allowed = trim(branch) == 'C'
+    else if (trim(closure) == 'finite_column' .or. trim(closure) == 'crossflow') then
       allowed = trim(branch) == 'A' .or. trim(branch) == 'B' .or. trim(branch) == 'C'
     else if (crossflow_closure(closure)) then
       allowed = trim(branch) == 'A' .or. trim(branch) == 'C'
