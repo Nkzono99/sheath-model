@@ -455,8 +455,8 @@ contains
       logical, intent(out) :: fine_orbits
       real(dp) :: breaks(2), dbreaks(s%n, 2), none(s%n, 0), x, df, dn(s%n), dp_(s%n), dlabel(s%n)
       real(dp), allocatable :: edges(:), dedges(:, :), yo(:), wo(:), dyo(:, :), dwo(:, :), yi(:), wi(:), dyi(:, :)
-      real(dp), allocatable :: dwi(:, :), y(:), w(:), dy(:, :), dw(:, :), f(:), label(:), far(:), dfar(:), re(:)
-      real(dp), allocatable :: dr(:), tangent(:, :), start(:)
+      real(dp), allocatable :: dwi(:, :), y(:), w(:), dy(:, :), dw(:, :), f(:), label(:), far(:), dfar(:)
+      real(dp), allocatable :: tangent(:, :), start(:)
       integer, allocatable :: origin(:)
       integer :: j, k, nb
 
@@ -507,7 +507,7 @@ contains
       end do
       dw(:, :size(yo)) = dwo
       dw(:, size(yo) + 1:) = dwi
-      allocate (origin(k), label(k), f(k), tangent(s%n, k), start(k), far(k), dfar(k), re(k), dr(k))
+      allocate (origin(k), label(k), f(k), tangent(s%n, k), start(k), far(k), dfar(k))
       do j = 1, k
         if (want) then
           call trace(s, g, y(j), i, origin(j), label(j), start(j), tangent(:, j))
@@ -517,7 +517,7 @@ contains
       end do
       fine_orbits = all(origin /= 0)
       if (.not. fine_orbits) return
-      call incident(s%m, label, far, dfar, re, dr)
+      call incident(s%m, label, far, dfar)
       dn = 0
       dp_ = 0
       do j = 1, k
@@ -811,7 +811,7 @@ contains
     real(dp), parameter :: weight = 0.03_dp, held = 1.e-12_dp
     real(dp), parameter :: density_limit = 5.e-3_dp, pressure_limit = 1.e-2_dp
     type(similarity) :: s
-    real(dp), allocatable :: xi(:), phi(:), density(:), flux(:), stress(:), far(:), df(:), re(:), dr(:), labels(:)
+    real(dp), allocatable :: xi(:), phi(:), density(:), flux(:), stress(:), far(:), df(:), labels(:)
     real(dp), allocatable :: slopes(:)
     integer, allocatable :: origins(:)
     logical, allocatable :: tried(:)
@@ -884,12 +884,12 @@ contains
     associate (u => result%layer%inward_speed_mps, f => result%layer%inward_vdf_s_m4, &
         w => result%layer%speed_weights_mps)
       k = size(u)
-      allocate (far(k), df(k), re(k), dr(k), labels(k), origins(k), slopes(n))
+      allocate (far(k), df(k), labels(k), origins(k), slopes(n))
       slopes = (phi(1:n) - phi(0:n - 1))/(xi(1:n) - xi(0:n - 1))
       do k = 1, size(u)
         call trace(s, slopes, u(k)/m%v0, 0, origins(k), labels(k))
       end do
-      call incident(m, labels, far, df, re, dr)
+      call incident(m, labels, far, df)
       do k = 1, size(u)
         if (origins(k) == 2) far(k) = emitted_vdf(m, s%a + 0.5_dp*(labels(k)**2 - s%b**2))
       end do

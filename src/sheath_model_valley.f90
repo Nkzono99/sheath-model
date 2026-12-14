@@ -118,7 +118,7 @@ module sheath_model_valley
   type :: returned_state
     logical :: finite = .false.
     real(dp) :: c, a, p(5), neutrality, current, edge
-    real(dp), allocatable :: u(:), shift(:), fw(:), df(:), dr(:), t(:), wt(:), fb(:), g(:), wind(:), band(:)
+    real(dp), allocatable :: u(:), shift(:), fw(:), df(:), dr(:), t(:), wt(:), fb(:), g(:), wind(:)
   end type returned_state
 
 contains
@@ -385,22 +385,25 @@ contains
   subroutine incident(m, speed, f, df, re, dr)
     type(valley_model), intent(in) :: m
     real(dp), intent(in) :: speed(:)
-    real(dp), intent(out) :: f(:), df(:), re(:), dr(:)
+    real(dp), intent(out) :: f(:), df(:)
+    real(dp), intent(out), optional :: re(:), dr(:)
     real(dp) :: y(size(speed)), g(size(speed)), r(size(speed))
     integer :: j
     f = 0
     df = 0
-    re = 0
-    dr = 0
+    if (present(re)) re = 0
+    if (present(dr)) dr = 0
     do j = 1, size(m%mean)
       associate (p => m%fraction(j), sigma => m%sigma(j))
         y = (speed - m%mean(j))/sigma
         g = p/(sigma*sqrt(2*pi))*exp(-0.5_dp*y*y)
-        r = p/sigma*sqrt(2.0_dp)*dawson(y/sqrt(2.0_dp))
         f = f + g
         df = df - y*g/sigma
-        re = re + r
-        dr = dr + (p/sigma - y*r)/sigma
+        if (present(re) .or. present(dr)) then
+          r = p/sigma*sqrt(2.0_dp)*dawson(y/sqrt(2.0_dp))
+          if (present(re)) re = re + r
+          if (present(dr)) dr = dr + (p/sigma - y*r)/sigma
+        end if
       end associate
     end do
   end subroutine incident
@@ -429,25 +432,24 @@ contains
     integer, intent(in) :: order
     real(dp), intent(out) :: h(:, :)
     real(dp) :: x(order), wt(order), bary(order), last
-    integer :: i, j, k, l
+    integer :: i, j, k, l, first
     call gauss_legendre_unit(order, x, wt)
     bary = sqrt(x*(1 - x)*wt)
     bary(2 :: 2) = -bary(2 :: 2)
     last = u(size(u)) + (1 - x(order))*w(size(w))/wt(order)
     do j = 1, size(u)
       l = 1 + mod(j - 1, order)
-      do i = 1, size(u)
-        h(i, j) = 0
-        if (i /= j) then
-          h(i, j) = w(j)
-          if ((i - 1)/order == (j - 1)/order) then
-            k = 1 + mod(i - 1, order)
-            h(i, j) = h(i, j) - w(i)*bary(l)/bary(k)
-          end if
-          h(i, j) = h(i, j)/(u(j) - u(i))
-        end if
-        if (u(j) < b) h(i, j) = h(i, j) - w(j)/(u(i) + u(j))
+      ! Only the panel of the pole needs the interpolant correction.
+      first = j - l
+      h(:, j) = w(j)
+      do k = 1, order
+        i = first + k
+        h(i, j) = h(i, j) - w(i)*bary(l)/bary(k)
       end do
+      h(:j - 1, j) = h(:j - 1, j)/(u(j) - u(:j - 1))
+      h(j, j) = 0
+      h(j + 1:, j) = h(j + 1:, j)/(u(j) - u(j + 1:))
+      if (u(j) < b) h(:, j) = h(:, j) - w(j)/(u + u(j))
     end do
     do i = 1, size(u)
       h(i, i) = h(i, i) + log((last - u(i))/(u(i) + b)) - sum(h(i, :))
@@ -745,7 +747,8 @@ contains
     real(dp), intent(in), optional :: seed_u(:), seed_shift(:)
     type(trial) :: test
     real(dp), allocatable :: x(:), r(:), rp(:), rm(:), jac(:, :), h(:), scale(:), step(:), u(:), w(:), start(:)
-    integer :: j, n, iter, k
+    real(dp), allocatable :: normal(:, :)
+    integer :: i, j, n, iter, k
     logical :: ok, wall_minimum
 
     wall_minimum = a <= 0
@@ -763,6 +766,7 @@ contains
     end if
     n = size(x)
     allocate (r(n + 1), rp(n + 1), rm(n + 1), jac(n + 1, n), h(n), scale(n), step(n))
+    allocate (normal(n, n))
     do iter = 1, 24
       call evaluate(m, x, wall_minimum, s, r, jac)
       if (.not. all(ieee_is_finite(r))) return
@@ -784,7 +788,14 @@ contains
         jac(:, j) = jac(:, j)/scale(j)
       end do
       ! One redundant continuum constraint. Minimize the discrete residual.
-      call solve_guarded_linear_system(n, matmul(transpose(jac), jac), -matmul(transpose(jac), r), step, ok)
+      ! Form each dot product of the scaled columns only once.
+      do j = 1, n
+        do i = 1, j
+          normal(i, j) = dot_product(jac(:, i), jac(:, j))
+          normal(j, i) = normal(i, j)
+        end do
+      end do
+      call solve_guarded_linear_system(n, normal, -matmul(transpose(jac), r), step, ok)
       if (.not. ok) return
       step = step/scale
       do k = 1, 16
@@ -1302,7 +1313,7 @@ contains
     real(dp), intent(in) :: z(6), y(:)
     type(returned_state), intent(out) :: e
     real(dp), allocatable :: re(:), left(:)
-    real(dp) :: g0, gc, limit, q_end, u_end, total, at_t, incoming, value
+    real(dp) :: g0, gc, limit, q_end, total
     integer :: n, nx, nq, i, j, k
 
     n = size(r%s)
@@ -1313,7 +1324,7 @@ contains
     e%a = exp(y(n + 1))
     e%shift = y(:n)
     e%u = e%c + r%s
-    allocate (e%fw(n), e%df(n), e%dr(n), re(n), e%fb(nx), e%g(nq), e%wind(n), e%band(nx))
+    allocate (e%fw(n), e%df(n), e%dr(n), re(n), e%fb(nx), e%g(nq), e%wind(n))
     call incident(m, e%u + e%shift, e%fw, e%df, re, e%dr)
     e%t = e%c*r%x
     e%wt = e%c*r%wx
@@ -1328,20 +1339,56 @@ contains
     limit = e%c*exp(z(2) + z(3) + z(4))
     gc = emitted_vdf(m, e%a + 0.5_dp*limit**2)
     q_end = r%q_edges(size(r%q_edges))
-    u_end = e%c + r%s_edges(size(r%s_edges))
     e%finite = .false.
     if (.not. (all(left > 0) .and. all(left < q_end))) return
 
     associate (u => e%u, w => r%ws, t => e%t, wt => e%wt, q => r%q, wq => r%wq, fw => e%fw, fb => e%fb, g => e%g)
       do i = 1, n
-        total = dot_product(r%hw(i, :), fw) + gc*log(r%s(i)/u(i)) - outgoing(u(i)) + re(i)
+        total = dot_product(r%hw(i, :), fw) + gc*log(r%s(i)/u(i)) - outgoing(r, e, g0, u(i)) + re(i)
         do k = 1, nx
           total = total + wt(k)*(fb(k) - gc)/(t(k) - u(i))
         end do
         e%wind(i) = total
       end do
+      e%neutrality = dot_product(w, fw) + dot_product(wt, fb) + dot_product(wq, g) - 1
+      e%current = dot_product(w*u, fw) + dot_product(wt*t, fb) - m%drift - dot_product(wq*q, g)
+      e%edge = dot_product(w*u*u, fw) + dot_product(wt*t*t, fb) + dot_product(wq*q*q, g) - m%far_stress
+    end associate
+    e%finite = all(ieee_is_finite(e%wind)) .and. &
+        all(ieee_is_finite([e%neutrality, e%current, e%edge]))
+
+  end subroutine returned_evaluate
+
+  !> int g(q)/(q + x) dq over the outgoing emitted electrons.
+  real(dp) function outgoing(r, e, g0, x) result(value)
+    type(returned_model), intent(in) :: r
+    type(returned_state), intent(in) :: e
+    real(dp), intent(in) :: g0, x
+    integer :: l
+    value = g0*log((r%q_edges(size(r%q_edges)) + x)/x)
+    do l = 1, size(r%q)
+      value = value + r%wq(l)*(e%g(l) - g0)/(r%q(l) + x)
+    end do
+  end function outgoing
+
+  !> The band residual is only needed by the outer fit, once the wind has converged.
+  subroutine band_residual(m, r, e, band)
+    type(valley_model), intent(in) :: m
+    type(returned_model), intent(in) :: r
+    type(returned_state), intent(in) :: e
+    real(dp), intent(out) :: band(:)
+    real(dp) :: left(size(r%x)), g0, q_end, u_end, at_t, incoming, value
+    integer :: i, j, k, n, nx, nq
+    n = size(r%s)
+    nx = size(r%x)
+    nq = size(r%q)
+    left = e%t*return_ratio(e%p, r%x)
+    g0 = emitted_vdf(m, e%a)
+    q_end = r%q_edges(size(r%q_edges))
+    u_end = e%c + r%s_edges(size(r%s_edges))
+    associate (u => e%u, w => r%ws, t => e%t, wt => e%wt, q => r%q, wq => r%wq, fw => e%fw, fb => e%fb, g => e%g)
       do k = 1, nx
-        at_t = dot_product(r%hx(k, :), fb) + fw(1)*log((u_end - t(k))/(e%c*(1 - r%x(k)))) - outgoing(t(k))
+        at_t = dot_product(r%hx(k, :), fb) + fw(1)*log((u_end - t(k))/(e%c*(1 - r%x(k)))) - outgoing(r, e, g0, t(k))
         do i = 1, n
           at_t = at_t + w(i)*(fw(i) - fw(1))/(u(i) - t(k))
         end do
@@ -1356,27 +1403,10 @@ contains
         do j = 1, nq
           if (abs(q(j) - left(k)) >= 1.e-13_dp) value = value + wq(j)*(g(j) - fb(k))/(q(j) - left(k))
         end do
-        e%band(k) = (at_t - incoming + value)/(t(k) + left(k))
+        band(k) = (at_t - incoming + value)/(t(k) + left(k))
       end do
-      e%neutrality = dot_product(w, fw) + dot_product(wt, fb) + dot_product(wq, g) - 1
-      e%current = dot_product(w*u, fw) + dot_product(wt*t, fb) - m%drift - dot_product(wq*q, g)
-      e%edge = dot_product(w*u*u, fw) + dot_product(wt*t*t, fb) + dot_product(wq*q*q, g) - m%far_stress
     end associate
-    e%finite = all(ieee_is_finite(e%wind)) .and. all(ieee_is_finite(e%band)) .and. &
-        all(ieee_is_finite([e%neutrality, e%current, e%edge]))
-
-  contains
-
-    !> int g(q)/(q + x) dq over the outgoing emitted electrons.
-    real(dp) function outgoing(x) result(value)
-      real(dp), intent(in) :: x
-      integer :: l
-      value = g0*log((q_end + x)/x)
-      do l = 1, nq
-        value = value + r%wq(l)*(e%g(l) - g0)/(r%q(l) + x)
-      end do
-    end function outgoing
-  end subroutine returned_evaluate
+  end subroutine band_residual
 
   !> Newton iteration in the wind shifts and ln a for a given band. With stalls, a step that lowers the residual
   !! by less than 2 % ends the iteration: where there is no marginal layer the residual stays of order one.
@@ -1417,13 +1447,13 @@ contains
       column = (new - [test%wind, test%neutrality, test%current])/2.e-6_dp
       density = r%ws*e%df
       flux = density*e%u
+      ! solve_positive_system reads only the upper triangle.
       do j = 1, n
-        normal(:n, j) = e%df*r%gram(:, j)*e%df(j) + e%df*r%hw(j, :)*e%dr(j) + e%dr*r%hw(:, j)*e%df(j) &
-            + density*density(j) + flux*flux(j)
+        normal(:j, j) = e%df(:j)*r%gram(:j, j)*e%df(j) + e%df(:j)*r%hw(j, :j)*e%dr(j) + e%dr(:j)*r%hw(:j, j)*e%df(j) &
+            + density(:j)*density(j) + flux(:j)*flux(j)
         normal(j, j) = normal(j, j) + e%dr(j)**2
         normal(j, n + 1) = e%df(j)*dot_product(r%hw(:, j), column(:n)) + e%dr(j)*column(j) &
             + density(j)*column(n + 1) + flux(j)*column(n + 2)
-        normal(n + 1, j) = normal(j, n + 1)
         rhs(j) = -(e%df(j)*dot_product(r%hw(:, j), res(:n)) + e%dr(j)*res(j) + density(j)*res(n + 1) &
             + flux(j)*res(n + 2))
       end do
@@ -1434,7 +1464,7 @@ contains
         if (.not. (scale(j) > 0)) return
       end do
       do j = 1, n + 1
-        normal(:, j) = normal(:, j)/(scale*scale(j))
+        normal(:j, j) = normal(:j, j)/(scale(:j)*scale(j))
       end do
       call solve_positive_system(normal, rhs/scale, step, ok)
       if (.not. ok) return
@@ -1466,24 +1496,28 @@ contains
     real(dp), intent(in) :: b(:)
     real(dp), intent(out) :: x(:)
     logical, intent(out) :: ok
-    real(dp) :: pivot
-    integer :: i, j, n
+    real(dp) :: pivot, products(size(b))
+    integer :: k, j, n
     n = size(b)
     ok = .false.
     x = b
-    ! a = transpose(u) u with u in the upper triangle; then transpose(u) y = b.
+    ! The upper triangle supplies A. Build L in the lower triangle, accumulating all
+    ! dot products for one column together in the same order. Then L y = b.
     do j = 1, n
-      do i = 1, j - 1
-        a(i, j) = (a(i, j) - dot_product(a(:i - 1, i), a(:i - 1, j)))/a(i, i)
+      products(j:) = 0
+      do k = 1, j - 1
+        products(j:) = products(j:) + a(j:, k)*a(j, k)
       end do
-      pivot = a(j, j) - dot_product(a(:j - 1, j), a(:j - 1, j))
+      pivot = a(j, j) - products(j)
       if (.not. (pivot > 1.e-14_dp)) return
       a(j, j) = sqrt(pivot)
-      x(j) = (x(j) - dot_product(a(:j - 1, j), x(:j - 1)))/a(j, j)
+      a(j + 1:, j) = (a(j, j + 1:) - products(j + 1:))/a(j, j)
+      x(j) = (x(j) - dot_product(a(j, :j - 1), x(:j - 1)))/a(j, j)
     end do
+    ! transpose(L) x = y.
     do j = n, 1, -1
       x(j) = x(j)/a(j, j)
-      x(:j - 1) = x(:j - 1) - x(j)*a(:j - 1, j)
+      x(:j - 1) = x(:j - 1) - x(j)*a(j, :j - 1)
     end do
     ok = all(ieee_is_finite(x))
   end subroutine solve_positive_system
@@ -1501,7 +1535,9 @@ contains
     y = start
     call returned_wind(m, r, z, y, e, ok)
     if (.not. ok) return
-    rho = sqrt(r%wx)*e%band
+    allocate (rho(size(r%x)))
+    call band_residual(m, r, e, rho)
+    rho = sqrt(r%wx)*rho
     ok = all(ieee_is_finite(rho))
   end subroutine returned_band
 
