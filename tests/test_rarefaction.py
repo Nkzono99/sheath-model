@@ -218,14 +218,15 @@ class RarefactionSheathTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             solve_rarefaction_at_wall(wind, math.nan)
 
-    def test_strong_emission_is_refused(self):
-        # High sun: the photoelectrons outrun the ions and the wall would rise above a potential minimum.
+    def test_strong_emission_has_no_monotone_state(self):
+        # High sun: the photoelectrons outrun the ions and the wall rises above a potential minimum
+        # (the state with the minimum is checked in test_rarefaction_night).
         wind = RarefactionWind((MaxwellianElectrons(self.density, self.te),), 1.6e5)
         with self.assertRaises(ArithmeticError):
-            solve_rarefaction_sheath(wind, MaxwellianEmission(5.4e12, 2.2))
+            solve_rarefaction_sheath(wind, MaxwellianEmission(5.4e12, 2.2), monotone=True)
         slow = RarefactionWind((MaxwellianElectrons(self.density, self.te),), 0.)
         with self.assertRaises(ArithmeticError):
-            solve_rarefaction_sheath(slow, MaxwellianEmission(5.4e12, 2.2))
+            solve_rarefaction_sheath(slow, MaxwellianEmission(5.4e12, 2.2), monotone=True)
         with self.assertRaises(ValueError):
             solve_rarefaction_sheath(slow, 5.4e12)
 

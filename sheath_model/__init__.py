@@ -37,7 +37,8 @@ from .frozen import CrossflowWallState, edge_inward_table, solve_crossflow_at_wa
 
 # Negative wall fed by an ion rarefaction wave (low sun and the night side).
 from .rarefaction import (
-    RarefactionProfile, RarefactionSheath, RarefactionWind, solve_rarefaction_at_wall, solve_rarefaction_sheath,
+    RarefactionProfile, RarefactionSecondaries, RarefactionSheath, RarefactionWind, solve_rarefaction_at_wall,
+    solve_rarefaction_sheath,
 )
 
 # Fixed-reservoir model.
@@ -91,7 +92,8 @@ __all__ = [
     "solve_crossflow_at_wall", "CrossflowWallState", "edge_inward_table",
     "similarity_drop_lower_bound",
     # Negative wall fed by an ion rarefaction wave
-    "RarefactionWind", "solve_rarefaction_sheath", "solve_rarefaction_at_wall", "RarefactionSheath",
+    "RarefactionWind", "RarefactionSecondaries", "solve_rarefaction_sheath", "solve_rarefaction_at_wall",
+    "RarefactionSheath",
     "RarefactionProfile",
     # Fixed-reservoir model
     "BranchCriterion", "classify_branch", "turning_field_difference",
