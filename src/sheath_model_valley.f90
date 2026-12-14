@@ -74,6 +74,8 @@ module sheath_model_valley
     integer :: order
     logical :: linear_exterior, line_contact = .false.
     logical :: reduced_wind = .false.
+    real(dp) :: start_a, start_b
+    real(dp), allocatable :: start_shift(:)
     ! (cs / ion entry speed)^2 inside a cold accelerating layer, zero for frozen ions.
     real(dp) :: ion_response = 0
     ! Field energy at the incoming edge in units n0*Te, including the factor 1/2.
@@ -90,7 +92,7 @@ module sheath_model_valley
     real(dp), allocatable :: u(:), w(:), initial(:), f(:), q(:), flux(:), wind(:)
   end type trial
 
-  integer, parameter :: intervals = 128
+  integer, parameter :: intervals = 128, predictor_order = 6
 
   ! The dark C solution is independent of density when expressed in
   ! local units. Save the Poisson integral on the entire Simpson grid,
@@ -299,7 +301,12 @@ contains
     end do
     if (m%line_contact .and. m%drift >= 1) original_tail = m%tail
     call resolve_beams(m)
+    if (m%line_contact .and. m%drift < 1) call predict_contact(m)
     call both(.false.)
+    if (allocated(m%start_shift)) then
+      deallocate (m%start_shift)
+      if (status /= SHEATH_OK) call both(.false.)
+    end if
     if (status /= SHEATH_OK .and. allocated(original_tail)) then
       first_status = status
       first_message = message
@@ -638,6 +645,51 @@ contains
         - 1/(1 + sqrt(1 + m%ion_response*s%b**2)) - m%edge_energy/s%b**2
   end subroutine add_emission
 
+  !> A low-order estimate is only a starting point. In particular the
+  !! coarse barrier, distribution and branch are never returned. Refine
+  !! the prediction independently on each full grid, including all
+  !! physical checks, and retry the unseeded solves on disagreement.
+  subroutine predict_contact(m)
+    type(valley_model), intent(inout) :: m
+    type(trial) :: seed
+    integer :: k
+    logical :: found
+
+    m%order = predictor_order
+    do k = 1, size(starts, 2)
+      if (m%source%total == 0 .and. starts(2, k) > 0) cycle
+      call iterate(m, starts(1, k), starts(2, k), starts(3, k), seed, found)
+      if (.not. found) cycle
+      m%start_a = seed%a
+      m%start_b = seed%b
+      m%start_shift = seed%initial - seed%u
+      return
+    end do
+  end subroutine
+
+  !> The panels in u/b below the barrier and u-b above it coincide.
+  !! Transfer each panel polynomial to the new Gauss nodes separately.
+  function refine_shift(coarse, order) result(value)
+    real(dp), intent(in) :: coarse(:)
+    integer, intent(in) :: order
+    integer, parameter :: n = predictor_order
+    real(dp) :: value(size(coarse)/n*order)
+    real(dp) :: x(n), w(n), t(order), v(order), bary(n), weights(n)
+    integer :: i, j, k
+    call gauss_legendre_unit(n, x, w)
+    call gauss_legendre_unit(order, t, v)
+    bary = sqrt(w*x*(1 - x))
+    bary(2 :: 2) = -bary(2 :: 2)
+    do j = 1, order
+      weights = bary/(t(j) - x)
+      weights = weights/sum(weights)
+      do i = 0, size(coarse)/n - 1
+        k = i*n
+        value(i*order + j) = dot_product(weights, coarse(k + 1:k + n))
+      end do
+    end do
+  end function
+
   !> An inner valley (A), a layer rising from the wall (C), or a layer falling to the edge with emitted electrons
   !! returned by the exterior (B). With the nonlinear exterior the marginal layer decides which of A and B to try
   !! first: its valley lies on the edge and nothing returns, and the phase-space density of the slowest emitted
@@ -673,6 +725,13 @@ contains
     message = 'No resolved layer from the edge conditions.'
     rejected = .false.
     nfound = 0
+    if (allocated(m%start_shift)) then
+      call iterate(m, 0._dp, m%start_a, m%start_b, s, converged, prediction=m%start_shift)
+      if (converged) then
+        call candidate(m, s, result, status, message, action)
+      end if
+      return
+    end if
     marginal = .false.
     if (.not. m%linear_exterior) then
       call returned_setup(m, r)
@@ -834,7 +893,8 @@ contains
 
   !> Newton iteration from a start. shift is the scale of the default profile of the incident speed shift; with
   !! seed_u and seed_shift the start is that shift as a function of the node speed instead.
-  subroutine iterate(m, shift, a, b, s, converged, seed_u, seed_shift)
+  subroutine iterate(m, shift, a, b, s, converged, seed_u, seed_shift, prediction)
+    real(dp), optional, intent(in) :: prediction(:)
     type(valley_model), intent(in) :: m
     real(dp), intent(in) :: shift, a, b
     type(trial), intent(out) :: s
@@ -845,7 +905,10 @@ contains
     real(dp), allocatable :: normal(:, :), jt(:, :)
     integer :: j, n, iter, k
     logical :: ok, wall_minimum, direct
-    real(dp) :: log_minimum
+    real(dp) :: log_minimum, tolerance
+
+    tolerance = 1.e-8_dp
+    if (m%line_contact .and. m%order == predictor_order) tolerance = 5.e-5_dp
 
     ! Angular sweeps resolve valleys shallower than the usual search
     ! window. Retain both independent quadratures and the profile test.
@@ -853,7 +916,9 @@ contains
     wall_minimum = a <= 0
     converged = .false.
     call panels([b*m%inner, b + m%tail], m%order, u, w)
-    if (present(seed_u) .and. present(seed_shift)) then
+    if (present(prediction)) then
+      start = refine_shift(prediction, m%order)
+    else if (present(seed_u) .and. present(seed_shift)) then
       start = interpolate(seed_u, seed_shift, u)
     else
       start = shift/(u + 0.85_dp)
@@ -870,7 +935,7 @@ contains
     call evaluate(m, x, wall_minimum, s, r, jac)
     do iter = 1, 24
       if (.not. all(ieee_is_finite(r))) return
-      if (maxval(abs(r)) < 1.e-8_dp) then
+      if (maxval(abs(r)) < tolerance) then
         converged = .true.
         return
       end if
