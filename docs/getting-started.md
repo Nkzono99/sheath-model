@@ -96,11 +96,11 @@ end program quickstart
 
 ```toml
 [dependencies]
-sheath-model = { git = "https://github.com/Nkzono99/sheath-model.git", tag = "v0.6.0" }
+sheath-model = { git = "https://github.com/Nkzono99/sheath-model.git", tag = "v0.7.0" }
 ```
 
 > [!NOTE]
-> タグ以降に追加された機能（例：[電場と電流を合わせる候補選択](coupling.md#combined-matching)）を使う場合は、その機能を含むコミットを `rev = "..."` で指定するか、新しいリリースタグを使用してください。
+> リリース後に追加された機能を使うには、その機能を含むコミットを `rev = "..."` で指定します。
 
 ローカルに配置したリポジトリを参照する場合は `path` を使います。
 
