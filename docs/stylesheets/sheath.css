@@ -360,6 +360,16 @@
   font-variant-numeric: tabular-nums;
 }
 
+.sm-widget[data-widget="steady-projection"] .sm-play {
+  min-width: 8em;
+}
+
+.sm-projection {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 0.65rem;
+}
+
 .sm-verdict {
   font-size: 0.78rem;
   padding: 0.45rem 0.7rem;
