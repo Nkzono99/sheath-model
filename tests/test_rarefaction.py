@@ -85,7 +85,7 @@ class RarefactionSheathTests(unittest.TestCase):
         # Sonic edge: the speed equals the sound speed of the electron response there.
         step = 1.e-4
         slope = (density(edge + step) - density(edge - step)) / (2 * step)
-        sound = math.sqrt(QE / MP * (s.edge_density_m3 / slope + wind.ion_pressure_ev))
+        sound = math.sqrt(QE / MP * (s.edge_density_m3 / slope + wind.ion_pressure_factor * wind.ion_temperature_ev))
         self.assertAlmostEqual(s.edge_speed_mps / sound, 1., delta=1.e-7)
         self.assertAlmostEqual(s.edge_debye_length_m / math.sqrt(EPS0 / (QE * slope)), 1., delta=1.e-7)
 
@@ -160,7 +160,7 @@ class RarefactionSheathTests(unittest.TestCase):
         self.assertLess(wall, edge)
         self.assertLess(edge, 0.)
         # Zero current with every emitted electron escaping.
-        self.assertEqual(s.emitted_flux_m2_s, emission.flux_m2_s)
+        self.assertAlmostEqual(s.emitted_flux_m2_s / emission.flux_m2_s, 1., delta=1.e-12)
         self.assertAlmostEqual(s.electron_flux_m2_s / (s.ion_flux_m2_s + emission.flux_m2_s), 1., delta=1.e-11)
         self.assertAlmostEqual(s.net_current_a_m2 / (QE * emission.flux_m2_s), 0., delta=1.e-11)
         absorbed = sum(scale * c.density_m3 * math.sqrt(QE * c.temperature_ev / (2 * math.pi * ME))
@@ -227,7 +227,27 @@ class RarefactionSheathTests(unittest.TestCase):
         with self.assertRaises(ArithmeticError):
             solve_rarefaction_sheath(slow, MaxwellianEmission(5.4e12, 2.2))
         with self.assertRaises(ValueError):
-            solve_rarefaction_sheath(slow, BinnedEmission((0., 1., 2.), (1.e9, 1.e9)))
+            solve_rarefaction_sheath(slow, 5.4e12)
+
+    def test_binned_emission(self):
+        # The flux a simulator observes per normal energy bin, uniform inside each bin.
+        wind = RarefactionWind((MaxwellianElectrons(self.density, self.te),), 1.6e4)
+        smooth = solve_rarefaction_sheath(wind, MaxwellianEmission(5.e11, 2.2))
+        edges = np.r_[0., np.geomspace(1.e-3, 1.e3, 145)]
+        bins = 5.e11 * (np.exp(-edges[:-1] / 2.2) - np.exp(-edges[1:] / 2.2))
+        binned = solve_rarefaction_sheath(wind, BinnedEmission(edges, bins))
+        self.assertAlmostEqual(binned.emitted_flux_m2_s / bins.sum(), 1., delta=1.e-12)
+        self.assertAlmostEqual(binned.wall_potential_v, smooth.wall_potential_v, delta=2.e-3)
+        self.assertAlmostEqual(binned.electron_flux_m2_s / (binned.ion_flux_m2_s + binned.emitted_flux_m2_s), 1.,
+                               delta=1.e-11)
+        # Density at the wall of bins with a uniform flux per energy: sum of 2 g (sqrt(b) - sqrt(a)) / sqrt(2 e / m).
+        unit = math.sqrt(2 * QE / ME)
+        wall = float(np.sum(2 * bins / (np.sqrt(edges[1:]) + np.sqrt(edges[:-1])))) / unit
+        p = binned.profile(points=50)
+        wind_part = reflected_density(wind, binned.electron_normalization, binned.wall_potential_v,
+                                      binned.wall_potential_v)
+        # The first point sits within rounding of the wall, where the reflected electrons have a square-root cusp.
+        self.assertAlmostEqual(p.electron_density_m3[0] / (wall + wind_part), 1., delta=1.e-6)
 
     def test_two_temperature_limits(self):
         # A cold dense and a hot thin component. Far enough down the wave the sound speed rises
