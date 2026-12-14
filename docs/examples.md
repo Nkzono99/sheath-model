@@ -263,7 +263,7 @@ fpm run --example presheath_point --profile release -- 8.7e6 12 405300 405300 0 
 
 - **列**：左が非線形の端の条件（`solve_steady_layer` と結合の `'steady'` の既定）、右が線形の端の条件（`solve_steady_sphere` / `solve_steady_disk` の既定と `'steady_linear'`）です。
 - **色**：返った解の形です。Type B のうち、境界の層を返した点（戻ってきた放出電子なし）は薄い色です。灰色は解が返らなかった点です。
-- **×**：内層は返ったが、その上の相似な外側（`solve_steady_exterior`）が返らなかった点です。
+- **×**：内層は返ったが、その上の非線形の外側（`solve_steady_exterior`）が返らなかった点です。
 
 | | 非線形の条件 | 線形の条件 |
 | --- | --- | --- |
@@ -274,16 +274,16 @@ fpm run --example presheath_point --profile release -- 8.7e6 12 405300 405300 0 
 
 - **形の境**：A と C の境は 2 つの条件でほぼ同じです。B は非線形の条件だけにあり、線形の条件はその範囲の全体で解を返しません。境の読み方は [形の判定](model/steady/inner-layer.md#steady-type-map) にあります。
 - **解が返らない範囲**（非線形）：$`T_e \le 2.4`$ eV で太陽高度が高い側（$`T_e = 2.4`$ eV で 60° 以上、2 eV で 40° 以上）と、下段の $`T_e = 2`$ eV の $`r \ge 0.8`$、C と B が接する $`r = 0.8`$〜1.3・$`T_e = 2.4`$〜3.4 eV の 5 点です。
-- **相似な外側が返らない点**：内層が返った 796 点のうち 37 点です。太陽高度 25° 以下の C、太陽高度 30° 以下で $`T_e \ge 27`$ eV の A、$`\alpha = 45^\circ`$ で $`T_e \ge 23`$ eV の A との境に接する C、$`T_e \le 2.8`$ eV・$`r \le 0.8`$ の C です。返った 759 点の準中性の残差は $`4.9 \times 10^{-3}`$ 以下です（受理の閾値は $`5 \times 10^{-3}`$）。
+- **非線形の外側が返らない点**：内層が返った 796 点のうち 37 点です。太陽高度 25° 以下の C、太陽高度 30° 以下で $`T_e \ge 27`$ eV の A、$`\alpha = 45^\circ`$ で $`T_e \ge 23`$ eV の A との境に接する C、$`T_e \le 2.8`$ eV・$`r \le 0.8`$ の C です。返った 759 点の準中性の残差は $`4.9 \times 10^{-3}`$ 以下です（受理の閾値は $`5 \times 10^{-3}`$）。
 - **イオンの仮定**：イオン密度を一定とみなす仮定の指標 `ion_density_change` が 0.1 を超えるのは 21 点で、どれも太陽高度 20° 以下（イオンの法線速度が遅い側）です。最大は 0.28（$`\alpha = 10^\circ`$、$`T_e = 32`$ eV の C）です。
 - **外側領域付きモデルとの比較**：同じ格子・同じ入力の外側領域付きモデル（滞在時間比例の置換、ドリフトあり）と比べると、両方に解のある 791 点のうち 785 点で形が同じです（定常接続モデルの B と外側領域付きモデルの `B_out` を同じ形とみなした場合）。違う 6 点は形の境に接する点です。非線形の条件で解が返らない 37 点のうち 31 点では、外側領域付きモデルが `B_out` を返します。電位の値の違いは [外側領域付きモデルとの数値の差](model/steady/index.md#steady-vs-presheath) にあります。
 - 有限個の格子点で、受理された最初の解を記録したものです。灰色の点で解が存在しないことは示していません。
 
 | ファイル | 内容 |
 | --- | --- |
-| [steady_type_maps.csv](figures/data/steady_type_maps.csv) | 格子点ごとの地図の名前（`family`）・座標（`x`, `y`）。非線形の条件の形（`nonlinear`）、戻ってきた放出電子があるか（`returned`）、壁・最低・端の電位（`wall_v`, `minimum_v`, `edge_v`）、`ion_density_change`、解が返らないときのメッセージ（`nonlinear_error`）。相似な外側が返ったか（`exterior`：1 が返った、0 が返らない）、その誤差の指標（`density_error`, `pressure_error_v`）と最低電位（`exterior_minimum_v`）、メッセージ（`exterior_error`）。線形の条件の形と電位（`linear`, `linear_wall_v`, `linear_minimum_v`, `linear_edge_v`）、メッセージ（`linear_error`） |
+| [steady_type_maps.csv](figures/data/steady_type_maps.csv) | 格子点ごとの地図の名前（`family`）・座標（`x`, `y`）。非線形の条件の形（`nonlinear`）、戻ってきた放出電子があるか（`returned`）、壁・最低・端の電位（`wall_v`, `minimum_v`, `edge_v`）、`ion_density_change`、解が返らないときのメッセージ（`nonlinear_error`）。非線形の外側が返ったか（`exterior`：1 が返った、0 が返らない）、その誤差の指標（`density_error`, `pressure_error_v`）と最低電位（`exterior_minimum_v`）、メッセージ（`exterior_error`）。線形の条件の形と電位（`linear`, `linear_wall_v`, `linear_minimum_v`, `linear_edge_v`）、メッセージ（`linear_error`） |
 
-[examples/steady_type_maps.py](../examples/steady_type_maps.py) が Python の実装で格子点ごとに解き、CSV と図を書き出します。計算ノードの 56 並列で約 3 分かかりました（1 点あたり、2 つの条件の内層と相似な外側を合わせて 5〜30 s）。`--reuse` を付けると保存済みの CSV から図だけを描き直します。図の文字には日本語フォント（BIZ UDPGothic、Noto Sans JP などのいずれか）が必要です。
+[examples/steady_type_maps.py](../examples/steady_type_maps.py) が Python の実装で格子点ごとに解き、CSV と図を書き出します。計算ノードの 56 並列で約 3 分かかりました（1 点あたり、2 つの条件の内層と非線形の外側を合わせて 5〜30 s）。`--reuse` を付けると保存済みの CSV から図だけを描き直します。図の文字には日本語フォント（BIZ UDPGothic、Noto Sans JP などのいずれか）が必要です。
 
 ```bash
 python examples/steady_type_maps.py --workers 8
@@ -345,14 +345,15 @@ python examples/branch_explorer_data.py --workers 8
 
 <a id="steady-figures"></a>
 
-定常接続モデルの 4 枚は、太陽風 20 cm⁻³・400 km/s（イオン 10 eV）と 2.2 eV の放出で描いています。最初の 3 枚は風の電子 12 eV での球・円板の解（`solve_steady_sphere` / `solve_steady_disk`。既定の線形の端の条件）と投影の式、4 枚めは風の電子温度を変えた相似な外側（`solve_steady_exterior`）です。
+定常接続モデルの 5 枚は、太陽風 20 cm⁻³・400 km/s（イオン 10 eV）と 2.2 eV の放出で描いています。最初の 3 枚は風の電子 12 eV での球・円板の解（`solve_steady_sphere` / `solve_steady_disk`。既定の線形の端の条件）と投影の式、4 枚めは風の電子温度を変えた非線形の外側（`solve_steady_exterior`）です。 5 枚めは、内層だけを `solve_steady_layer` で解いた 3 つの形です（Type A・C は線形の端の条件、Type B は非線形の端の条件）。
 
 | 図 | 内容 | 頁 | 作図 |
 | --- | --- | --- | --- |
-| [定常接続モデルの電位](figures/steady_structure.png) | 放出 36 µA/m²（Type A）と 0.4 µA/m²（Type C）の内層と、36 µA/m² の解を球（天頂角 0°・60°）と円板で壁から遠方まで描いた電位 | [定常接続モデル](model/steady/index.md#steady-connection) | `plot_model_steady.py --only structure` |
+| [定常接続モデルの電位](figures/steady_structure.png) | 放出 36 µA/m²（Type A）と 0.4 µA/m²（Type C）の内層と、36 µA/m² の解を球（既定の天頂角 45° と 0°）と円板で壁から遠方まで描いた電位 | [定常接続モデル](model/steady/index.md#steady-connection) | `plot_model_steady.py --only structure` |
 | [端の電子分布](figures/steady_edge.png) | Type A の端での法線速度分布（壁へ向かう側、跳ね返った風、谷を越えた放出電子）と未擾乱の風 | [内層](model/steady/inner-layer.md#steady-edge) | `plot_model_steady.py --only edge` |
-| [日照面の投影と外側の電位](figures/steady_exterior.png) | 1 つのモードが日照面の上に残る割合（球と円板）と、外側の電位が 0 V へ戻る様子 | [外側](model/steady/exterior.md#steady-projection) | `plot_model_steady.py --only exterior` |
-| [相似な外側の電位](figures/steady_similarity.png) | 端から風までの電位を高さ ÷ 経過時間の関数として、Type A・C の上（単調に上がる）と Type B の上（いったん下がって戻る）で | [外側](model/steady/exterior.md#steady-similarity) | `plot_model_steady.py --only similarity` |
+| [日照面の投影と外側の電位](figures/steady_exterior.png) | 1 つの前線（モード）が日照面の上に残る割合（球と円板）と、外側の電位が 0 V へ戻る様子 | [外側](model/steady/exterior.md#steady-projection) | `plot_model_steady.py --only exterior` |
+| [非線形の外側の電位](figures/steady_similarity.png) | 端から風までの電位を高さ ÷ 経過時間の関数として、Type A・C の上（単調に上がる）と Type B の上（いったん下がって戻る）で | [外側](model/steady/exterior.md#steady-nonlinear-exterior) | `plot_model_steady.py --only similarity` |
+| [内層の 3 つの形](figures/steady_layer_types.png) | Type A（12 eV、36 µA/m²）、Type B（3 eV、36 µA/m²）、Type C（12 eV、0.4 µA/m²）の内層の電位と、電子（合計・風・放出）とイオンの密度。ホームの対話図（粒子の動きと、選んだ高さでの法線速度分布）はこの図と同じ解を使う。データは [steady_populations.json](figures/data/steady_populations.json) | [ホーム](../README.md) | `steady_populations_data.py`（数秒） |
 | [粒子集団の密度](figures/model_zhao_populations.png) | 60°・無ドリフトの Type A の電位と、5 つの粒子集団の密度 | [Zhao モデル](model/zhao/index.md#zhao-モデル) | `plot_model_zhao.py --only populations` |
 | [背景電子の法線速度分布](figures/model_zhao_electron_vdf.png) | ドリフトのある Type A の境界・極小・上流での分布（自由・反射、分離形） | [背景電子](model/zhao/background-electrons.md#背景電子) | `plot_model_zhao.py --only electron_vdf` |
 | [背景電子の密度](figures/model_zhao_electron_density.png) | 電位に沿った自由・反射の密度（無ドリフトとドリフトあり、分離形） | [背景電子](model/zhao/background-electrons.md#背景電子) | `plot_model_zhao.py --only electron_density` |
@@ -378,7 +379,8 @@ python examples/branch_explorer_data.py --workers 8
 再生成はリポジトリ直下で行います。
 
 ```bash
-python examples/plot_model_steady.py           # 定常接続モデルの 4 枚（約 1 分。相似な外側の 1 枚が大半）
+python examples/plot_model_steady.py           # 定常接続モデルの 4 枚（約 1 分。非線形の外側の 1 枚が大半）
+python examples/steady_populations_data.py     # 内層の 3 つの形の図と、ホームの対話図のデータ（--reuse で図だけ）
 python examples/plot_model_zhao.py             # Zhao モデルの 10 枚（約 30 秒）
 python examples/plot_model_fixed.py            # 固定入射モデルの 8 枚（約 7 分）
 python examples/plot_model_fixed.py --only column_profiles column_height
@@ -409,7 +411,7 @@ python examples/plot_model_outer.py --only wall_scan --wall-scan build/wall_scan
 | --- | --- | --- |
 | [steady_sphere](../example/steady_sphere.f90) | 既定の定常接続モデルで月の昼側を解き、壁・谷・端の電位と、壁から遠方までの電位を出力 | [導入](getting-started.md#最初の計算を実行する) · [定常接続モデル](fortran-api.md#steady-connection) |
 | [wind_connection](../example/wind_connection.f90) | Wind 衛星の 1996-07-08 の電子分布・陽子・磁場（[examples/data](../examples/data)）を遠方の風にして、架空の昼側の地点を解く。引数 `uv` / `uv-tail` で放出スペクトル、`--sphere` / `--disk` で定常接続モデル、`--oblique` で斜め磁場の時間依存の平面、`19960523` で別の日。release ビルド向け（`--profile release`）。前提は Python 版の docstring | [定常接続モデル](fortran-api.md#steady-connection) · [時間発展](fortran-api.md#steady-tools) · [斜め磁場](fortran-api.md#steady-geometry) |
-| [steady_cold_wind](../example/steady_cold_wind.f90) | 冷たい風（3.5 eV）の Type B：内層、端から風までの相似な外側（`solve_steady_exterior`）とその誤差の指標、`exterior = 'nonlinear'` の球の上の電位を出力 | [相似な外側](model/steady/exterior.md#steady-similarity) · [定常接続モデル](fortran-api.md#steady-connection) |
+| [steady_cold_wind](../example/steady_cold_wind.f90) | 冷たい風（3.5 eV）の Type B：内層、端から風までの非線形の外側（`solve_steady_exterior`）とその誤差の指標、`exterior = 'nonlinear'` の球の上の電位を出力 | [非線形の外側](model/steady/exterior.md#steady-nonlinear-exterior) · [定常接続モデル](fortran-api.md#steady-connection) |
 | [steady_wall_scan](../example/steady_wall_scan.f90) | 定常接続モデルの内層の零電流解（`solve_steady_layer`）を解き、その外側を固定して壁電位を零電流の壁の −2 V から +1.25 V まで指定した内層（最低電位、上端、上端の過剰、壁の電場、壁の電流）を出力。最後に同じ状態を結合の候補として集め、電場と電流で選ぶ | [壁電位を指定した解](model/steady/at-wall.md#steady-at-wall) · [Fortran API](fortran-api.md#steady-at-wall) · [方式 B](coupling.md#steady-combined) |
 | [apollo_side](../example/apollo_side.f90) | Apollo 14 SIDE のイオンのエネルギー帯を、谷の電子密度の上限と、定常接続モデルの内層の零電流解（`solve_steady_layer`）の 2 通りに読む | [定常平面の必要条件](fortran-api.md#steady-tools) · [端の条件](model/steady/inner-layer.md#steady-edge-condition) |
 | [exterior_charge](../example/exterior_charge.f90) | 中性の二重層の電荷を実球面調和ごとに置き、遠方までと層の両側の電圧を比べる（電荷を与えた Poisson の検査） | [電荷からの電位](model/steady/geometry.md#電荷からの電位) |
@@ -438,8 +440,9 @@ python examples/plot_model_outer.py --only wall_scan --wall-scan build/wall_scan
 | [exterior_charge.py](../examples/exterior_charge.py) | Fortran の `exterior_charge` と同じ | [電荷からの電位](model/steady/geometry.md#電荷からの電位) |
 | [exterior_flight.py](../examples/exterior_flight.py) | Fortran の `exterior_flight` と同じ | [斜め磁場と三次元の幾何](python-api.md#steady-geometry) |
 | [spherical_exterior.py](../examples/spherical_exterior.py) | Fortran の `spherical_exterior` と同じ | [球の外側の線形応答](model/steady/geometry.md#球の外側の線形応答) |
-| [plot_model_steady.py](../examples/plot_model_steady.py) | 定常接続モデルの頁の図（模式図、電位の構造、端の電子分布、日照面の投影と外側の電位、相似な外側の電位）を生成 | [模式図の一覧](#模式図) · [物理モデルの頁の図](#steady-figures) |
-| [steady_type_maps.py](../examples/steady_type_maps.py) | 定常接続モデルの内層を 2 つの端の条件で、相似な外側とあわせて格子点ごとに解き、型マップ（PNG）とデータ（CSV）を生成 | [定常接続モデルの型マップ](#steady-maps) |
+| [plot_model_steady.py](../examples/plot_model_steady.py) | 定常接続モデルの頁の図（模式図、電位の構造、端の電子分布、日照面の投影と外側の電位、非線形の外側の電位）を生成 | [模式図の一覧](#模式図) · [物理モデルの頁の図](#steady-figures) |
+| [steady_populations_data.py](../examples/steady_populations_data.py) | 定常接続モデルの内層を Type A・B・C の 3 条件で解き、電位と密度の図（PNG）と、ホームの対話図が読むデータ（JSON：電位、電場、密度、端に入る電子の分布）を生成 | [物理モデルの頁の図](#steady-figures) |
+| [steady_type_maps.py](../examples/steady_type_maps.py) | 定常接続モデルの内層を 2 つの端の条件で、非線形の外側とあわせて格子点ごとに解き、型マップ（PNG）とデータ（CSV）を生成 | [定常接続モデルの型マップ](#steady-maps) |
 | [fixed_entry.py](../examples/fixed_entry.py) | Fortran の `fixed_entry` と同一条件を解き、境界の場と流束を表示 | [導入](getting-started.md#python-で始める) |
 | [plot_profiles.py](../examples/plot_profiles.py) | `ZhaoParams` の Type A / B / C プロファイルを `profiles.png` に描画 | [Python API](python-api.md) |
 | [solution_atlas.py](../examples/solution_atlas.py) | `EquilibriumAtlas` の構築・保存・読込と候補探索 | [解マップ](python-api.md#解マップ) |

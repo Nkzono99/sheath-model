@@ -141,7 +141,7 @@ def draw(rows, output):
     fig.subplots_adjust(left=0.07, right=0.985, top=0.9, bottom=0.125, hspace=0.34, wspace=0.16)
     fig.text(0.07, 0.968, "定常接続モデル：内層の零電流解の形", size=17, weight="bold", color=INK)
     fig.text(0.07, 0.932, "各格子点で solve_steady_layer が返した解（受理された最初の解）。"
-             "× は相似な外側（solve_steady_exterior）が返らない点\n"
+             "× は非線形の外側（solve_steady_exterior）が返らない点\n"
              "$n_i$ = 8.7 cm$^{-3}$、冷たいイオン、468 km/s の太陽風（法線成分 sin α、電子も同じ速さ）、"
              "2.2 eV の放出（密度 $r\\,n_i \\sin\\alpha$）", size=10.5, color=MUTED, linespacing=1.5)
     seen = Counter()
@@ -191,7 +191,7 @@ def draw(rows, output):
     handles = [Patch(facecolor=COLORS[k], label=NAMES[k]) for k in NAMES if k in seen]
     if refused:
         handles.append(Line2D([], [], marker="x", linestyle="none", color=INK, markersize=6,
-                              label="相似な外側が返らない（左列）"))
+                              label="非線形の外側が返らない（左列）"))
     fig.legend(handles=handles, loc="lower center", bbox_to_anchor=(0.53, 0.01), ncol=3, frameon=False, fontsize=10,
                title="返った解の形", title_fontproperties={"weight": "bold", "size": 10.5})
     fig.savefig(output, dpi=150, facecolor="white")
