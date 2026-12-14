@@ -300,6 +300,10 @@ contains
       m%tail = [m%tail, 1.5_dp*m%tail(size(m%tail))]
     end do
     if (m%line_contact .and. m%drift >= 1) original_tail = m%tail
+    ! At two thermal speeds the counter-streaming tail becomes small.
+    ! Try the projected wall minimum first in this limit. A failed
+    ! attempt still gets the full velocity search, with both grids.
+    m%reduced_wind = m%line_contact .and. m%drift >= 2
     call resolve_beams(m)
     ! Use the predictor and direct elimination while the drift energy
     ! is below one electron temperature. Near a vanishing reflected
@@ -314,10 +318,10 @@ contains
       first_status = status
       first_message = message
       call move_alloc(original_tail, m%tail)
-      m%reduced_wind = .true.
+      m%reduced_wind = .not. m%reduced_wind
       call resolve_beams(m)
       call both(.false.)
-      if (status /= SHEATH_OK) then
+      if (status /= SHEATH_OK .and. m%reduced_wind) then
         status = first_status
         message = first_message
       end if
