@@ -67,6 +67,10 @@ module sheath_model
       electron_crossing, trace_electron_orbit, sheath_transit
   use sheath_model_exterior, only: planar_exterior, exterior_flight
   use sheath_model_gyro, only: gyro_escape, maxwellian_gyro_escape
+  use sheath_model_field_line, only: field_line_input
+  use sheath_model_field_line_fan, only: field_line_fan
+  use sheath_model_advected_modes, only: field_line_contact, field_line_history, field_line_profile, field_line_slice, &
+      solve_field_line_contact, solve_field_line_contacts, prepare_field_line, sample_field_line
   use sheath_model_diurnal, only: diurnal_input, diurnal_boundary, diurnal_sheath, solve_diurnal_sheath, solve_diurnal_cycle
   use sheath_model_rarefaction, only: rarefaction_input, rarefaction_secondaries, rarefaction_sheath, &
       rarefaction_profile, &
@@ -125,6 +129,8 @@ module sheath_model
   public :: planar_exterior, exterior_flight
   public :: gyro_escape, maxwellian_gyro_escape
   public :: rarefaction_input, rarefaction_secondaries, rarefaction_sheath, rarefaction_profile
+  public :: field_line_input, field_line_contact, field_line_profile, field_line_fan, field_line_history, field_line_slice
+  public :: solve_field_line_contact, solve_field_line_contacts, prepare_field_line, sample_field_line
   public :: diurnal_input, diurnal_boundary, diurnal_sheath, solve_diurnal_sheath, solve_diurnal_cycle
   public :: solve_rarefaction_sheath, solve_rarefaction_at_wall, rarefaction_sheath_profile
   public :: fixed_reservoir_solver, fixed_branch_criterion, finite_column_result, outer_well_seed, presheath_result

@@ -11,7 +11,9 @@ Four model families share the input types:
   finite column or a quasineutral outer region with electron replacement;
 * the Zhao model: the background normalization is solved for a semi-infinite sheath.
 
-The remaining tools check the steady assumptions (necessary conditions, a time-dependent
+An optional field-line model follows one transverse field line past a circle and
+into the wake. It has its own input and reports unresolved surface contacts.
+Other tools check steady assumptions (necessary conditions, a time-dependent
 plane) and handle oblique fields and three-dimensional geometry.
 
 The names of the cross-flow model up to version 0.6 (``solve_steady_sphere``,
@@ -41,6 +43,10 @@ from .rarefaction import (
     solve_rarefaction_sheath,
 )
 
+from .field_line import (
+    FieldLineContact, FieldLineFan, FieldLineHistory, FieldLineProfile, FieldLineSlice, FieldLineWind,
+    prepare_field_line, solve_field_line_contact, solve_field_line_contacts,
+)
 from .diurnal import (
     DiurnalBoundary, DiurnalExterior, DiurnalSheath, DiurnalWind, solve_diurnal_cycle, solve_diurnal_sheath,
 )
@@ -99,6 +105,8 @@ __all__ = [
     "RarefactionWind", "RarefactionSecondaries", "solve_rarefaction_sheath", "solve_rarefaction_at_wall",
     "RarefactionSheath",
     "RarefactionProfile",
+    "FieldLineContact", "FieldLineFan", "FieldLineHistory", "FieldLineProfile", "FieldLineSlice", "FieldLineWind",
+    "prepare_field_line", "solve_field_line_contact", "solve_field_line_contacts",
     "DiurnalBoundary", "DiurnalExterior", "DiurnalSheath", "DiurnalWind", "solve_diurnal_cycle", "solve_diurnal_sheath",
     # Fixed-reservoir model
     "BranchCriterion", "classify_branch", "turning_field_difference",

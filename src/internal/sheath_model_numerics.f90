@@ -1,6 +1,7 @@
 ! SPDX-License-Identifier: Apache-2.0
 ! Adapted from BEACH (Jin Nakazono); see NOTICE and LICENSES/Apache-2.0.txt.
 ! Modified: extracted generic nonlinear solvers with residual callbacks.
+! Added a rectangular least-squares solver for one excess equation.
 !> Numerical algorithms without sheath parameters, branches, or status codes.
 module sheath_model_numerics
   use sheath_model_constants, only: dp
@@ -11,6 +12,7 @@ module sheath_model_numerics
 
   private
 
+  public :: solve_one_extra_row
   public :: solve_guarded_system, residual_norm, solve_guarded_linear_system
 
   abstract interface
@@ -230,5 +232,76 @@ contains
 
     success = all(ieee_is_finite(x(1:n)))
   end subroutine solve_guarded_linear_system
+
+  !> Least squares with exactly one extra row. Factor P A = L [U;0]
+  !! by partial pivoting. The only incompatible direction in P b is
+  !! z = L^(-T) e_(n+1). Remove its orthogonal projection in the
+  !! original Euclidean norm before back substitution. This avoids
+  !! forming A^T A and squaring the condition number. A is overwritten.
+  subroutine solve_one_extra_row(a, b, x, ok)
+    real(dp), intent(inout) :: a(:, :)
+    real(dp), intent(in) :: b(:)
+    real(dp), intent(out) :: x(:)
+    logical, intent(out) :: ok
+    real(dp) :: rhs(size(b)), z(size(b)), tmp
+    integer :: n, i, j, k, p, first, last
+
+    ok = .false.
+    n = size(x)
+    if (size(b) /= n + 1 .or. size(a, 1) /= n + 1 .or. size(a, 2) /= n) return
+    rhs = b
+    do first = 1, n, 4
+      last = min(n, first + 3)
+      do k = first, last
+        p = k
+        do i = k + 1, n + 1
+          if (abs(a(i, k)) > abs(a(p, k))) p = i
+        end do
+        if (.not. ieee_is_finite(a(p, k)) .or. abs(a(p, k)) <= 1.e-14_dp) return
+        if (p /= k) then
+          ! Include the stored factors on the left of the pivot.
+          do j = 1, n
+            tmp = a(k, j)
+            a(k, j) = a(p, j)
+            a(p, j) = tmp
+          end do
+          tmp = rhs(k)
+          rhs(k) = rhs(p)
+          rhs(p) = tmp
+        end if
+        a(k + 1:, k) = a(k + 1:, k)/a(k, k)
+        do j = k + 1, last
+          a(k + 1:, j) = a(k + 1:, j) - a(k + 1:, k)*a(k, j)
+        end do
+        rhs(k + 1:) = rhs(k + 1:) - a(k + 1:, k)*rhs(k)
+      end do
+      ! All but the final panel have four columns. Apply each group
+      ! of four updates in one pass over the remaining columns.
+      if (last == n) exit
+      do j = last + 1, n
+        do k = first, last - 1
+          a(k + 1:last, j) = a(k + 1:last, j) - a(k + 1:last, k)*a(k, j)
+        end do
+        a(last + 1:, j) = a(last + 1:, j) - a(last + 1:, first)*a(first, j) &
+            - a(last + 1:, first + 1)*a(first + 1, j) - a(last + 1:, first + 2)*a(first + 2, j) &
+            - a(last + 1:, last)*a(last, j)
+      end do
+    end do
+    z(n + 1) = 1
+    do k = n, 1, -1
+      z(k) = -dot_product(a(k + 1:, k), z(k + 1:))
+    end do
+    ! rhs is already L^(-1) P b. Apply L^(-1) to the correction too.
+    z = z*(rhs(n + 1)/dot_product(z, z))
+    do k = 1, n
+      rhs(k) = rhs(k) - z(k)
+      z(k + 1:) = z(k + 1:) - a(k + 1:, k)*z(k)
+    end do
+    do k = n, 1, -1
+      x(k) = rhs(k)/a(k, k)
+      rhs(:k - 1) = rhs(:k - 1) - a(:k - 1, k)*x(k)
+    end do
+    ok = all(ieee_is_finite(x))
+  end subroutine solve_one_extra_row
 
 end module sheath_model_numerics

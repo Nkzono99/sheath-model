@@ -96,7 +96,7 @@ end program quickstart
 
 ```toml
 [dependencies]
-sheath-model = { git = "https://github.com/Nkzono99/sheath-model.git", tag = "v0.9.0" }
+sheath-model = { git = "https://github.com/Nkzono99/sheath-model.git", tag = "v0.10.0" }
 ```
 
 > [!NOTE]
@@ -135,7 +135,7 @@ gfortran host.o /path/to/sheath-model-install/lib/libsheath-model.a -o host
 python -m pip install -e .
 ```
 
-ソースを更新したら同じコマンドで Fortran 共有ライブラリを作り直し、実行中の Python を再起動してください。v0.9.0 の一括求解は、放出スペクトルを渡すために共有ライブラリの呼び出しが変わっています。
+ソースを更新したら同じコマンドで Fortran 共有ライブラリを作り直し、実行中の Python を再起動してください。放出スペクトルの一括求解や磁力線移流を使うときは、Python と共有ライブラリの版を揃えてください。
 
 Python パッケージは、4 つのモデルと補助計算に共通の Fortran 共有ライブラリを使います。ソースからインストールすると、fpm が Fortran の数値計算部分をビルドし、インストーラが Python から呼ぶための手続きと一緒に共有ライブラリにまとめます。ビルド済みのホイールを使う場合は、Python の版と実行環境に合うものを選び、コンパイラのランタイムライブラリを利用できるようにします。
 
@@ -144,7 +144,7 @@ Python パッケージは、4 つのモデルと補助計算に共通の Fortran
 
 <a id="crossflow-openmp"></a>
 
-GNU Fortran で日変化・横流れ・希薄波の計算を並列化するには、Fortran では `fpm build --profile release --flag "-fopenmp"` を使い、Python ではインストール時に OpenMP を有効にします。既定のビルドは逐次実行です。次は 8 コアを使える環境での例です。
+GNU Fortran で日変化・磁力線移流・横流れ・希薄波の計算を並列化するには、Fortran では `fpm build --profile release --flag "-fopenmp"` を使い、Python ではインストール時に OpenMP を有効にします。既定のビルドは逐次実行です。次は 8 コアを使える環境での例です。
 
 ```bash
 FFLAGS="-O3 -fopenmp" python -m pip install -e .
@@ -154,6 +154,7 @@ export OMP_NUM_THREADS=8
 割り当てられたコア数に合わせてスレッド数を選んでください。
 
 - `solve_diurnal_cycle` は太陽高度が完全に一致する時刻で解を共有し、入力順に返します。通常は異なる高度を並列に解きます。分布も求め、日照のある高度が 1 種類だけなら、その高度での外側の計算にスレッドを使います。
+- [磁力線移流](model/field-line.md)の `solve_field_line_contacts` と `prepare_field_line` は異なる交点を並列に解きます。単点求解では 2 つの速度積分次数を並列に計算できます。履歴作成後の断面は逐次計算です。
 - `solve_crossflow_exterior` は 1 件の外側の軌道を高度ごとに、`solve_crossflow_exteriors` は複数件を条件ごとに並列に解きます。
 - 希薄波のシース全体の分布を求めるときは、高さを電位区間ごとに並列に積分し、壁から順に足し合わせます。
 
