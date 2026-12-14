@@ -190,6 +190,43 @@ contains
     end if
   end subroutine
 
+  ! params(:, i): the six wind scalars, electron component count, emission eV and flux.
+  subroutine sm_crossflow_exteriors(error, n, params, electrons, send) bind(c)
+    type(error_info), intent(out) :: error
+    integer(c_int), value :: n
+    real(c_double), intent(in) :: params(9, n), electrons(4, *)
+    procedure(sink) :: send
+    type(fixed_reservoir_input), allocatable :: inputs(:)
+    type(crossflow_exterior), allocatable :: results(:)
+    integer(i32), allocatable :: statuses(:)
+    character(256), allocatable :: messages(:)
+    character(32) :: prefix
+    integer :: i, first, last
+
+    allocate (inputs(n), results(n), statuses(n), messages(n))
+    first = 1
+    do i = 1, n
+      last = first + int(params(7, i)) - 1
+      call wind(inputs(i), params(:6, i), electrons(:, first:last), 0, params(8:8, i), params(9:9, i))
+      first = last + 1
+    end do
+    call solve_crossflow_exteriors(inputs, results, statuses, messages)
+    do i = 1, n
+      if (statuses(i) /= SHEATH_OK) then
+        write (prefix, '(a,i0,a)') 'cases[', i - 1, ']'
+        call finish(error, statuses(i), trim(prefix)//': '//messages(i))
+        return
+      end if
+    end do
+    ! Dispatch Python callbacks serially and only after all workers have joined.
+    do i = 1, n
+      call send('case'//c_null_char, 1, [real(i - 1, dp)])
+      call send_layer(results(i)%layer, send)
+      call send_exterior(results(i), send)
+    end do
+    call finish(error, SHEATH_OK, '')
+  end subroutine
+
   subroutine sm_release(owner) bind(c)
     type(c_ptr), value :: owner
     type(crossflow_sheath), pointer :: s

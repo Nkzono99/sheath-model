@@ -15,6 +15,7 @@ n_e = n_0 at the knots together with the momentum balance phi = P - P_far
 and which fixes the changes of phi the density barely responds to.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 import numpy as np
@@ -77,3 +78,16 @@ def solve_crossflow_exterior(reservoir: FixedReservoir, emission: MaxwellianEmis
     """
     data, _ = _native.solve(reservoir, emission, b"E", "nonlinear")
     return _exterior(data, _layer(data, "nonlinear"))
+
+
+def solve_crossflow_exteriors(
+    cases: Iterable[tuple[FixedReservoir, MaxwellianEmission]],
+) -> tuple[CrossflowExterior, ...]:
+    """Solve independent nonlinear exteriors, returning a tuple in input order.
+
+    Each pair is a wind and a Maxwellian source. OpenMP builds distribute
+    multiple cases across threads. An empty iterable gives an empty tuple.
+    Invalid inputs raise ValueError. If a solve fails, the exception identifies
+    the first failing index (zero based) and no partial tuple is returned.
+    """
+    return tuple(_exterior(data, _layer(data, "nonlinear")) for data in _native.crossflow_exteriors(cases))
