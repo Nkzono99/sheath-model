@@ -1,4 +1,4 @@
-"""Large ion Mach number limit of a collisionless connection with an inner minimum.
+"""Inner layer of the steady connected model: a floating Debye layer under constant ion density.
 
 At constant ion density, quasineutrality transports the Cauchy transform
 of the electron distribution along the same characteristics as f. This
@@ -20,61 +20,73 @@ from .branch import BinnedEmission, FixedReservoir, MaxwellianEmission, _check_c
 
 @dataclass(frozen=True)
 class InnerLayer:
-    """Floating Debye layer with its minimum at the wall or in the interior.
+    """Floating Debye layer of the steady connected model, voltages relative to the unperturbed wind.
 
-    Voltages are relative to the unperturbed wind. The speed quadrature
-    integrates the incident reduced distribution at the sheath edge,
-    positive inward. A zero minimum_height_m means that the potential
-    rises from the wall and the full emitted flux escapes the layer.
-    The profile from the surface stops within 1e-4
-    of the edge-to-minimum voltage span. The outer tail of this profile
-    is asymptotic, not a distinct plane of specified height.
+    exterior is the edge condition the layer was solved with, "nonlinear" or
+    "linear" (solve_steady_layer).
+    branch is "A" (the lowest potential is a minimum inside the layer, at
+    minimum_height_m), "C" (the potential rises from the wall:
+    minimum_height_m is zero, minimum_potential_v equals wall_potential_v
+    and the full emitted flux escapes) or "B" (the potential falls from the
+    wall to the edge: minimum_potential_v equals edge_potential_v and
+    minimum_height_m is the last z_m). The minimum is local to this layer
+    and can lie above the voltage of the undisturbed wind. escaping_flux_m2_s
+    is the emitted flux that crosses it.
+
+    In branch B the exterior returns the slowest of the escaping emitted
+    electrons to the edge. returned_flux_m2_s is their flux and
+    returned_speed_mps the inward speed at the edge below which the incident
+    electrons are these; both are zero in the other branches. The wall
+    current vanishes with the wind flux plus returned_flux_m2_s entering and
+    escaping_flux_m2_s leaving.
+
+    The three speed arrays are quadrature nodes at the sheath edge, their
+    weights (in m/s) and the speed in the unperturbed wind of the orbit that
+    enters at each node, all positive inward. inward_vdf_s_m4 is the reduced
+    incident distribution per m/s at the nodes. With the linear exterior the
+    wind speed holds to first order in the edge perturbation. The wind speed
+    is NaN at the nodes of returned emitted electrons, and negative where the
+    orbit left the wind moving outward and was overtaken by the disturbance.
+
+    z_m runs from the wall and stops within 1e-4 of the edge-to-minimum
+    voltage span (within 1e-3 of the wall-to-edge span in branch B, where
+    the approach to the edge is algebraic): the outer tail of the profile is
+    asymptotic, so the last point is not a fitted edge location. E is
+    positive outward. Densities
+    include both signs of the velocity; emitted electrons are a subset of
+    all electrons. ion_density_change is the largest |n_i/n_0 - 1| the
+    steady ion law would give at the three voltages. The calculation itself
+    holds n_i fixed, and a large change invalidates this approximation.
+
+    similarity_minimum_excluded tests a further hypothesis for branch A with
+    the nonlinear exterior. True means neither an emitted nor a reflected
+    orbit could match the wind at an interior global minimum of a smooth,
+    strictly quasineutral exterior depending only on z/t. False is
+    inconclusive, and is also returned where the test is not made. This
+    numerical test does not apply to finite Debye length, other time
+    dependences, or oblique fields.
     """
 
+    exterior: str
+    branch: str
     edge_potential_v: float
     minimum_potential_v: float
     wall_potential_v: float
     minimum_height_m: float
     escaping_flux_m2_s: float
+    returned_flux_m2_s: float
+    returned_speed_mps: float
     ion_density_change: float
     inward_speed_mps: np.ndarray
     speed_weights_mps: np.ndarray
     inward_vdf_s_m4: np.ndarray
+    wind_inward_speed_mps: np.ndarray
+    similarity_minimum_excluded: bool
     z_m: np.ndarray
     potential_v: np.ndarray
     electric_field_v_m: np.ndarray
     electron_density_m3: np.ndarray
     emitted_electron_density_m3: np.ndarray
-
-
-@dataclass(frozen=True)
-class HighMachValley(InnerLayer):
-    """Candidate for a separated inner sheath, voltages relative to the wind.
-
-    The three speed arrays give quadrature nodes at the edge, weights
-    (in m/s), and the incident speed in the initial wind on each orbit.
-    Both speeds are positive inward. inward_vdf_s_m4 is the reduced edge
-    distribution per m/s. ion_density_change is the largest |n_i/n_0 - 1|
-    the steady ion law would give at the three voltages. The calculation
-    itself holds n_i fixed. A large change invalidates this approximation.
-
-    The minimum is local to this layer. It can lie above the voltage
-    of the undisturbed wind. The escaping flux crosses this minimum.
-    z_m runs from the wall through the minimum, stopping within 1e-4
-    of the edge-to-minimum voltage span. The last point is not a fitted
-    edge location. E is positive outward. Densities include both signs
-    of the velocity. Emitted electrons are a subset of all electrons.
-
-    similarity_minimum_excluded tests a further hypothesis. True means
-    neither an emitted nor a reflected orbit could match the wind at an
-    interior global minimum of a smooth, strictly quasineutral exterior
-    depending only on z/t. False is inconclusive. This numerical test
-    does not apply to finite Debye length, other time dependences, or
-    trajectories returning from the exterior.
-    """
-
-    wind_inward_speed_mps: np.ndarray
-    similarity_minimum_excluded: bool
 
 
 def similarity_drop_lower_bound(inward_speed_mps, wind_inward_speed_mps, wind_speed_error_mps: float,
@@ -168,6 +180,30 @@ def _principal_value(u, w, b, order):
     end = u[-1] + (1 - x[-1]) * w[-1] / wt[-1]
     h[np.diag_indices(len(u))] += np.log((end - u) / (u + b)) - h.sum(axis=1)
     return h
+
+
+# Starts (scale of the incident speed shift, a, b) of the two branches: an inner valley, then a wall minimum (a = 0).
+_STARTS = ((.3, .25, .4), (.1, .4, .5), (.15, 0., 1.35), (.05, 0., .55))
+# Last starts of the inner valley, for a valley that nearly merges into the edge (cold wind, small b).
+_SHALLOW_STARTS = ((.1, 1.5, .03), (.1, 1.5, .003))
+def _ion_change(wind, potentials, density):
+    """Largest |n_i/n_0 - 1| of the steady ion fluid at the potentials [V]; NaN where they stop the beam."""
+    try:
+        return np.max(abs(wind.ion_density(potentials) / density - 1.))
+    except ValueError:
+        return math.nan
+
+
+# Edge-to-valley speeds b tried from the marginal layer, and the limit c of the returned electrons that stands for
+# none in it.
+_MARGINAL_DROPS = (.05, .02, .008, .003)
+_MARGINAL_LIMIT = 1.e-6
+# The marginal layer stands for an unresolved shallow valley up to this excess of the phase-space density ratio.
+# Its wind map then folds below a speed of the order of the valley speed b, which stays under _MARGINAL_FOLD.
+_MARGINAL_RATIO = 2.5e-3
+_MARGINAL_FOLD = 2.e-2
+# Below this excess the starts from the marginal layer are the only further ones tried.
+_MARGINAL_SEEDED = .05
 
 
 class _Valley:
@@ -282,26 +318,133 @@ class _Valley:
         return residual, (u, w, initial, f, q, flux, a, b, edge)
 
     def solve(self):
-        # A narrow drifting component can make the first Newton step
-        # ill-conditioned. Retry a smaller incident speed shift only
-        # when the iteration failed, before testing physical admissibility.
-        for shift, a, b in ((.3, .25, .4), (.1, .4, .5)):
-            state = self._iterate(shift, a, b)
-            if state is not None:
+        # An inner valley (A), a layer rising from the wall (C), or a layer
+        # falling to the edge with emitted electrons returned by the exterior
+        # (B). With the nonlinear exterior the marginal layer decides which
+        # of A and B to try first: its valley lies on the edge and nothing
+        # returns, and the phase-space density of the slowest emitted
+        # electrons over that of the slowest wind electrons there is above
+        # one on the side of A and below one on the side of B. There is no
+        # marginal layer in a warm wind (A) or under weak emission (C). The
+        # first root that passes the physical tests is returned; the first
+        # failure is reported when none does.
+        error = None
+        returned = marginal = None
+        if not self.linear_exterior:
+            returned = _Returned(self)
+            marginal = returned.marginal()
+            if marginal is not None and marginal[0] < 1.:
+                try:
+                    return returned.solve(marginal[1])
+                except ArithmeticError as exc:
+                    error = exc
+        for state in self._roots(marginal):
+            try:
                 return self._candidate(*state)
+            except ArithmeticError as exc:
+                error = error or exc
+        if returned is not None and marginal is None:
+            # No marginal layer was found: a falling layer is unlikely, and is the last attempt.
+            try:
+                return returned.solve()
+            except ArithmeticError as exc:
+                error = error or exc
+        if error is not None:
+            raise error
+        raise ArithmeticError("no resolved layer from the edge conditions")
+
+    def marginal_layer(self):
+        """The marginal layer as the result where neither a valley nor returned electrons are resolved.
+
+        Next to the transition between A and B the valley lies within a
+        fraction of a millivolt of the edge, or the returned electrons are
+        slower than 1e-5 of the thermal speed, and either enters the
+        equations below their tolerance. The marginal layer then stands for
+        the root, as a falling layer without returned electrons: below a
+        ratio of one when it passes the tests of a falling layer, and above
+        it up to 1 + _MARGINAL_RATIO, where its wind map folds below the
+        speed of the unresolved valley. Against resolved A roots its wall
+        potential is within 2e-5 V and its edge within 1.5 times the
+        edge-to-valley drop, 0.6 mV at the upper end of the range.
+        """
+        returned = _Returned(self)
+        marginal = returned.marginal()
+        if marginal is None or marginal[0] >= 1. + _MARGINAL_RATIO:
+            raise ArithmeticError("no marginal layer at the transition between an inner valley and a falling layer")
+        return returned.solve(marginal=marginal)
+
+    def _roots(self, marginal=None):
+        """Converged roots from the fixed starts, the marginal layer and, for the nonlinear exterior, the linear roots.
+
+        A narrow drifting component can make the first Newton step
+        ill-conditioned, so each branch has two fixed starts. The nonlinear
+        equations can also converge to a root with returning incident orbits
+        or not at all from these. Where a marginal layer exists, a cold wind
+        has brought the valley close to the edge: its incident speeds and
+        barrier with a small edge-to-valley drop start the next attempts.
+        The root of the linear exterior on the same grid is also close to
+        the physical one and starts a further attempt. The last starts have
+        a small edge-to-valley drop and the default profile.
+        """
+        found = []
+
+        def new(state, known):
+            key = np.array([state[6], state[7]])
+            if any(np.allclose(key, other, rtol=1.e-7, atol=1.e-9) for other in known):
+                return False
+            known.append(key)
+            return True
+
+        def seeded():
+            ratio, _, e = marginal
+            # The valley deepens with the ratio: begin with the nearer drops.
+            for b in _MARGINAL_DROPS if ratio > 1.01 else _MARGINAL_DROPS[::-1]:
+                state = self._iterate(lambda v, u=e["u"], shift=e["shift"]: np.interp(v, u, shift), e["a"] + .5*b*b, b)
+                if state is not None and new(state, found):
+                    yield state
+
+        # So close to the transition the valley is reached from the marginal layer first.
+        near = marginal is not None and marginal[0] < 1. + _MARGINAL_SEEDED
+        if near:
+            yield from seeded()
+            if marginal[0] < 1. + _MARGINAL_RATIO:
+                # The marginal layer stands for a valley these starts do not resolve.
+                return
+        for guess in _STARTS:
+            state = self._iterate(*guess)
+            if state is not None and new(state, found):
+                yield state
         if self.linear_exterior:
-            state = self._iterate(.15, 0., 1.35)
-            if state is None:
-                state = self._iterate(.05, 0., .55)
-            if state is not None:
-                return self._candidate(*state)
-            raise ArithmeticError("no resolved rising layer or inner valley in the linear exterior model")
-        raise ArithmeticError("no resolved high Mach inner valley from the incident characteristic equations")
+            yield from self._shallow(found, new)
+            return
+        if near:
+            return
+        if marginal is not None:
+            yield from seeded()
+        linear = _Valley(self.wind, self.source, self.order, linear_exterior=True)
+        seeds = []
+        for guess in _STARTS:
+            seed = linear._iterate(*guess)
+            if seed is None or not new(seed, seeds):
+                continue
+            u, _, initial, _, _, _, a, b, _ = seed
+            state = self._iterate(lambda v, u=u, shift=initial-u: np.interp(v, u, shift), a, b)
+            if state is not None and new(state, found):
+                yield state
+        yield from self._shallow(found, new)
+
+    def _shallow(self, found, new):
+        for guess in _SHALLOW_STARTS:
+            state = self._iterate(*guess)
+            if state is not None and new(state, found):
+                yield state
 
     def _iterate(self, shift, a, b):
+        # shift is the scale of the default profile of the incident speed
+        # shift, or a function of the node speeds returning it.
         u, _ = _panels(np.r_[b * self.inner, b + self.tail], self.order)
         wall_minimum = a == 0.
-        x = np.r_[shift / (u + .85), np.log([b] if wall_minimum else [a, b])]
+        x = np.r_[shift(u) if callable(shift) else shift / (u + .85), np.log([b] if wall_minimum else [a, b])]
         for _ in range(24):
             r, state = self._evaluate(x, wall_minimum)
             if np.max(abs(r)) < 1.e-8:
@@ -341,18 +484,15 @@ class _Valley:
             raise ArithmeticError("unresolved escape flux")
         low = edge - .5*b*b
         potentials = np.array([edge, low, low + a]) * self.temp
-        try:
-            ion_change = np.max(abs(self.wind.ion_density(potentials) / self.n0 - 1.))
-        except ValueError as exc:
-            raise ArithmeticError("inner voltages block the assumed ion beam") from exc
         z, phi, field, ne, photo = self._profile(u, w, f, q, flux, a, b, low)
         length = math.sqrt(EPS0 * self.temp / (QE * self.n0))
-        layer = (*potentials, z[_INTERVALS if a else 0]*length, escaping, float(ion_change),
-                 u*self.v0, w*self.v0, f*(self.n0/self.v0),
-                 z*length, phi*self.temp, field*(self.temp/length), ne*self.n0, photo*self.n0)
-        if self.linear_exterior:
-            return InnerLayer(*layer)
-        return HighMachValley(*layer, initial*self.v0, excludes_minimum(self, u, w, initial, f, q, flux, a, b))
+        excluded = (not self.linear_exterior and a > 0.
+                    and excludes_minimum(self, u, w, initial, f, q, flux, a, b))
+        ion_change = _ion_change(self.wind, potentials, self.n0)
+        return InnerLayer("linear" if self.linear_exterior else "nonlinear", "A" if a else "C", *potentials,
+                          z[_INTERVALS if a else 0]*length, escaping, 0., 0., float(ion_change), u*self.v0,
+                          w*self.v0, f*(self.n0/self.v0), initial*self.v0, bool(excluded),
+                          z*length, phi*self.temp, field*(self.temp/length), ne*self.n0, photo*self.n0)
 
     def _profile(self, u, w, f, q, flux, a, b, low):
         """Integrate the two branches of Poisson's first integral.
@@ -524,37 +664,375 @@ def _edge_action(c, reflected, u, w, f, mirror, b, q, flux):
     return value
 
 
-def estimate_high_mach_valley(reservoir: FixedReservoir,
-                              emission: MaxwellianEmission | BinnedEmission) -> HighMachValley:
-    """Estimate a separated valley under the constant-density ion approximation.
+class _Returned:
+    """Layer falling from the wall to the edge (Type B), with emitted electrons returned by the exterior.
 
-    Assumes the field is normal or negligible, a quasineutral exterior,
-    no returning exterior characteristics on the incident side, and a
-    locally stationary Debye layer. Integrates the Poisson first integral
-    on both sides of the minimum. This does not establish existence of
-    the exterior profile or its stability.
+    Write the edge distribution over the inward speed x as F(x). Emitted
+    electrons that pass the edge leave with speed q, F(-q) = g(q). The
+    exterior returns those slower than a limit: for 0 < x < c the incident
+    electrons are emitted electrons, F(x) = g(q(x)), where q(x) is the speed
+    with which they left. For x > c they come from the wind, F(x) = M(w(x)).
+    T(x) = PV int F(x')/(x' - x) dx' is carried along exterior orbits like F:
+
+        wind       T(u) = T_wind(w(u))
+        returned   T(u) = T(-q(u))
+
+    With a neutral edge and zero wall current these determine w(u), q(u),
+    a = wall - edge and c. The returned-electron equation as u -> 0 is the
+    marginal Bohm condition at the edge, which fixes c.
+
+    w(u) and a are solved on the nodes (Newton) for a given c and return
+    map. The map is q/u = exp(x(p1 + p2 x + p3 x^2 + p4 L + p5 L^2)) with
+    x = u/c and L = 1/(1 + ln(1/(1 - x))): both maps approach the limit c
+    like 1/ln, which powers of x alone cannot follow. c and p minimize the
+    weighted square of the returned-electron equation over the band. This
+    is a fit, not a root: its residual is the measure of the closure, and a
+    candidate is refused when it is not small.
+    """
+
+    _TOLERANCE = 2.e-3
+
+    def __init__(self, valley):
+        self.valley = v = valley
+        if isinstance(v.source, MaxwellianEmission):
+            ratio = math.sqrt(v.source.temperature_ev / v.temp)
+        else:
+            # The flux-weighted mean energy of the bins takes the place of the temperature.
+            energy, flux = np.asarray(v.source.energy_edges_ev), np.asarray(v.source.bin_flux_m2_s)
+            ratio = math.sqrt(.5*(energy[:-1] + energy[1:]) @ flux / flux.sum() / v.temp)
+        decades = np.array([1.e-8, 1.e-7, 1.e-6, 1.e-5, 1.e-4])
+        # The wind map varies like 1/ln(u - c): grade the panels up to the first ones of the wind grid.
+        self.s_edges = np.union1d(np.r_[0., decades, 1.e-3, 3.e-3], v.tail)
+        self.s, self.ws = _panels(self.s_edges, v.order)
+        self.hw = _principal_value(self.s, self.ws, 0., v.order)
+        self.x_edges = np.r_[0., .4, .8, .95, 1. - np.array([1.e-2, 1.e-3, 1.e-4, 1.e-5, 1.e-6, 1.e-7, 1.e-8]), 1.]
+        self.x, self.wx = _panels(self.x_edges, v.order)
+        self.hx = _principal_value(self.x, self.wx, 0., v.order)
+        self.q_edges = np.r_[0., decades, 1.e-3, np.array([.1, .5, 1.5, 3., 6., 10.]) * ratio]
+        self.q, self.wq = _panels(self.q_edges, v.order)
+
+    @staticmethod
+    def _ratio(p, x):
+        with np.errstate(divide="ignore"):
+            inverse = 1. / (1. - np.log(1. - x))
+        return np.exp(x * (p[0] + x*(p[1] + x*p[2]) + inverse*(p[3] + inverse*p[4])))
+
+    def _evaluate(self, z, y):
+        """Residuals for the band z = (ln c, p) and the wind unknowns y = (shifts of the wind speed, ln a)."""
+        v = self.valley
+        c, a, shift = math.exp(z[0]), math.exp(y[-1]), y[:-1]
+        s, w, q, wq = self.s, self.ws, self.q, self.wq
+        u = c + s
+        fw, df, real, dr = v._incident(u + shift)
+        t, wt = c*self.x, c*self.wx
+        left = t*self._ratio(z[1:], self.x)
+        fb = v._differential(a + .5*left*left)
+        g = v._differential(a + .5*q*q)
+        g0 = float(v._differential(a))
+        limit = c*math.exp(z[1] + z[2] + z[3])
+        gc = float(v._differential(a + .5*limit*limit))
+        q_end, u_end = self.q_edges[-1], c + self.s_edges[-1]
+
+        def outgoing(x):
+            return (wq*(g - g0)) @ (1. / (q[:, None] + x)) + g0*np.log((q_end + x) / x)
+
+        with np.errstate(invalid="ignore", divide="ignore"):
+            wind = (self.hw @ fw + (wt*(fb - gc)) @ (1. / (t[:, None] - u)) + gc*np.log(s / u) - outgoing(u) + real)
+            at_t = (self.hx @ fb + (w*(fw - fw[0])) @ (1. / (u[:, None] - t))
+                    + fw[0]*np.log((u_end - t) / (c*(1. - self.x))) - outgoing(t))
+            incoming = ((wt*(fb - g0)) @ (1. / (t[:, None] + left)) + g0*np.log((c + left) / left)
+                        + (w*fw) @ (1. / (u[:, None] + left)))
+            difference = q[:, None] - left
+            close = np.abs(difference) < 1.e-13
+            quotient = np.where(close, 0., (g[:, None] - fb) / np.where(close, 1., difference))
+            at_left = incoming - (wq @ quotient + fb*np.log((q_end - left) / left))
+            band = (at_t - at_left) / (t + left)
+        return dict(c=c, a=a, p=z[1:], u=u, w=w, shift=shift, fw=fw, df=df, dr=dr, t=t, wt=wt, left=left, fb=fb, g=g,
+                    wind=wind, band=band, neutrality=w @ fw + wt @ fb + wq @ g - 1.,
+                    current=(w*u) @ fw + (wt*t) @ fb - v.drift - (wq*q) @ g,
+                    edge=(w*u*u) @ fw + (wt*t*t) @ fb + (wq*q*q) @ g - v.far_stress)
+
+    def marginal(self):
+        """Layer without returned electrons, the common limit of A and B; None when there is none.
+
+        Returns the phase-space density of the slowest emitted electrons at
+        the edge over that of the slowest wind electrons, and the wind
+        unknowns and state. It converges within eight Newton steps where it
+        exists.
+        """
+        z = np.r_[math.log(_MARGINAL_LIMIT), np.zeros(5)]
+        solved = self._wind(z, np.r_[.03 / (self.s + .85), math.log(2.3)], stalls=True)
+        if solved is None:
+            return None
+        y, e = solved
+        return float(self.valley._differential(e["a"])) / e["fw"][0], y, e
+
+    def _wind(self, z, y, stalls=False):
+        """Newton iteration in the wind shifts and ln a for a given band; None when it does not converge.
+
+        With stalls, a step that lowers the residual by less than 2 % ends
+        the iteration: where there is no marginal layer the residual stays
+        of order one.
+        """
+        n = len(self.s)
+
+        def residual(y):
+            e = self._evaluate(z, y)
+            r = np.r_[e["wind"], e["neutrality"], e["current"]]
+            return (r if np.all(np.isfinite(r)) else None), e
+
+        r, e = residual(y)
+        for _ in range(40):
+            if r is None:
+                return None
+            if np.max(abs(r)) < 2.e-9:
+                return y, e
+            jac = np.empty((n + 2, n + 1))
+            jac[:n, :n] = self.hw*e["df"]
+            jac[np.arange(n), np.arange(n)] += e["dr"]
+            jac[n, :n] = e["w"]*e["df"]
+            jac[n + 1, :n] = e["w"]*e["u"]*e["df"]
+            h = np.zeros_like(y)
+            h[-1] = 1.e-6
+            high, low = residual(y + h)[0], residual(y - h)[0]
+            if high is None or low is None:
+                return None
+            jac[:, n] = (high - low) / 2.e-6
+            scale = np.linalg.norm(jac, axis=0)
+            if not np.all(scale > 0):
+                return None
+            jac /= scale
+            try:
+                step = np.linalg.solve(jac.T @ jac, -jac.T @ r) / scale
+            except np.linalg.LinAlgError:
+                return None
+            for _ in range(30):
+                trial = y + step
+                if -3 < trial[-1] < 4:
+                    new, e_new = residual(trial)
+                    if new is not None and np.linalg.norm(new) < np.linalg.norm(r):
+                        stalled = stalls and np.linalg.norm(new) > .98*np.linalg.norm(r)
+                        y, r, e = trial, new, e_new
+                        break
+                step *= .5
+            else:
+                return None
+            if stalled:
+                return None
+        return None
+
+    def _band(self, z, y):
+        """Weighted residual of the returned-electron equation, with the wind solved from the start y."""
+        if not (-15 < z[0] < 0 and np.all(np.abs(z[1:]) < 12)):
+            return None
+        solved = self._wind(z, y)
+        if solved is None:
+            return None
+        y, e = solved
+        rho = np.sqrt(self.wx)*e["band"]
+        return (rho, y, e) if np.all(np.isfinite(rho)) else None
+
+    def _fit(self, y=None):
+        """Levenberg-Marquardt fit of the band from the best mirror band (q = u); y starts the wind unknowns."""
+        best = None
+        for c in (1.e-5, 3.e-5, 1.e-4, 3.e-4, 1.e-3, 3.e-3, 1.e-2, 3.e-2, 1.e-1, 3.e-1):
+            z = np.r_[math.log(c), np.zeros(5)]
+            trial = None
+            for a in ([] if y is None else [None]) + [2.3, 1., 5., .4]:
+                start = y if a is None else np.r_[.03 / (self.s + .85), math.log(a)]
+                trial = self._band(z, start)
+                if trial is not None:
+                    break
+            if trial is None:
+                continue
+            y = trial[1]
+            if best is None or trial[0] @ trial[0] < best[1][0] @ best[1][0]:
+                best = (z, trial)
+        if best is None:
+            raise ArithmeticError("no layer with returned emitted electrons from the edge conditions")
+        z, (rho, y, e) = best
+        damping = 1.e-2
+        previous = None
+        for _ in range(60):
+            jac = np.empty((len(rho), len(z)))
+            for j in range(len(z)):
+                h = np.zeros_like(z)
+                h[j] = 1.e-4
+                trial = self._band(z + h, y)
+                if trial is None:
+                    h[j] = -1.e-4
+                    trial = self._band(z + h, y)
+                if trial is None:
+                    return e, rho
+                jac[:, j] = (trial[0] - rho) / h[j]
+            scale = np.linalg.norm(jac, axis=0)
+            if not np.all(scale > 0):
+                return e, rho
+            jac /= scale
+            normal, gradient = jac.T @ jac, -jac.T @ rho
+            cost = rho @ rho
+            while True:
+                step = np.linalg.solve(normal + damping*np.eye(len(z)), gradient) / scale
+                trial = self._band(z + step, y)
+                if trial is not None and trial[0] @ trial[0] < cost:
+                    break
+                damping *= 10.
+                if damping > 1.e8:
+                    return e, rho
+            z = z + step
+            rho, y, e = trial
+            damping = max(.1*damping, 1.e-6)
+            if np.max(abs(step)) < 1.e-7 or cost - rho @ rho < 1.e-10*cost:
+                break
+            # The residual does not vanish at the minimum, so these steps
+            # converge linearly. When two successive steps are nearly
+            # parallel, sum the geometric series they begin.
+            if previous is not None:
+                rate = (step @ previous) / (previous @ previous)
+                if .2 < rate < .95 and step @ previous > .9*math.sqrt((step @ step)*(previous @ previous)):
+                    trial = self._band(z + step*rate/(1. - rate), y)
+                    if trial is not None and trial[0] @ trial[0] < rho @ rho:
+                        z = z + step*rate/(1. - rate)
+                        rho, y, e = trial
+                        step = None
+            previous = step
+        return e, rho
+
+    def solve(self, y=None, marginal=None):
+        """Fitted layer, or with marginal (the result of marginal()) the layer without returned electrons."""
+        v = self.valley
+        if marginal is None:
+            e, rho = self._fit(y)
+            if math.sqrt(rho @ rho) > self._TOLERANCE:
+                raise ArithmeticError("no layer with returned emitted electrons from the edge conditions")
+        else:
+            e = marginal[2]
+        a, c, u, fw, fb = e["a"], e["c"], e["u"], e["fw"], e["fb"]
+        initial = u + e["shift"]
+        if np.any(fw < 0) or np.any(fb < 0):
+            raise ArithmeticError("negative incident electron distribution at the sheath edge")
+        resolved = self.s > (_MARGINAL_FOLD if marginal is not None and marginal[0] >= 1. else 1.e-5)
+        if not np.all(np.diff(initial[resolved]) > 0):
+            raise ArithmeticError("the incident branch folds")
+        escaping = v.source.flux_above(a * v.temp)
+        if abs(escaping / (v.n0 * v.v0) - (self.wq*self.q) @ e["g"]) > 1.e-7:
+            raise ArithmeticError("unresolved escape flux")
+        potentials = np.array([e["edge"], e["edge"], e["edge"] + a]) * v.temp
+        z, phi, field, ne, photo = self._profile(e)
+        length = math.sqrt(EPS0 * v.temp / (QE * v.n0))
+        ion_change = _ion_change(v.wind, potentials, v.n0)
+        if marginal is not None:
+            # Nothing returns within the resolution: the nodes below the nominal limit carry no flux. The wind
+            # nodes start at that limit: the first one takes the speeds below it, so that the weights cover
+            # the incident speeds from zero.
+            weights = np.array(e["w"], dtype=float)
+            weights[0] += c
+            return InnerLayer("nonlinear", "B", *potentials, z[-1]*length, escaping, 0., 0., float(ion_change),
+                              u*v.v0, weights*v.v0, fw*(v.n0/v.v0), initial*v.v0, False,
+                              z*length, phi*v.temp, field*(v.temp/length), ne*v.n0, photo*v.n0)
+        returned = (e["wt"]*e["t"]) @ fb
+        return InnerLayer("nonlinear", "B", *potentials, z[-1]*length, escaping, returned*v.n0*v.v0, c*v.v0,
+                          float(ion_change), np.r_[e["t"], u]*v.v0, np.r_[e["wt"], e["w"]]*v.v0,
+                          np.r_[fb, fw]*(v.n0/v.v0), np.r_[np.full(len(fb), np.nan), initial]*v.v0, False,
+                          z*length, phi*v.temp, field*(v.temp/length), ne*v.n0, photo*v.n0)
+
+    def _profile(self, e):
+        """Integrate Poisson's first integral from the wall towards the edge.
+
+        h is the speed gained since the edge, y = h^2/2. The edge is neutral
+        and its charge has no slope in the potential, so the field vanishes there faster than y and
+        the approach is algebraic: stop at 1e-3 of the wall-to-edge span, on
+        a grid uniform in ln h. Nearer the edge the first integral is below
+        the residual of the fit; there it is only required not to be
+        significantly negative. The returned electrons are integrated on
+        their own panels, graded towards zero speed as well as towards c.
+        """
+        v = self.valley
+        a, c = e["a"], e["c"]
+        x, wx = _panels(np.r_[0., 2.**-np.arange(10., 1., -1.), self.x_edges[1:]], v.order)
+        t = c*x
+        left = t*self._ratio(e["p"], x)
+        returned = c*wx*t*v._differential(a + .5*left*left)
+
+        def moments(h):
+            nb, pb = _passing(h, t, returned)
+            nw, pw = _passing(h, e["u"], e["w"]*e["u"]*e["fw"])
+            no, po = _passing(h, self.q, self.wq*self.q*e["g"])
+            # Emitted electrons that turn inside the layer have no pressure at the edge.
+            nr, pr = v._returning(h, a)
+            return nw, nb + no + nr, pb + pw + po + pr/(.5*h*h) - 1.
+
+        end = math.sqrt(1.e-3)
+        h = math.sqrt(2*a)*end**np.linspace(0., 1., 2*_INTERVALS+1)
+        nw, photo, action = moments(h)
+        near = h[-1]*10.**(-.125*np.arange(1., 25.))
+        if not np.all(action > 0) or np.any(.5*near*near*moments(near)[2] < -1.e-9):
+            raise ArithmeticError("a falling profile requires a positive Poisson first integral")
+        root = np.sqrt(action)
+        z = _distance(-math.log(end)*h/root)
+        if not np.all(np.diff(z) > 0):
+            raise ArithmeticError("unresolved falling profile")
+        return z, e["edge"] + .5*(h*h)[::2], (h*root)[::2], (nw + photo)[::2], photo[::2]
+
+
+def solve_steady_layer(reservoir: FixedReservoir, emission: MaxwellianEmission | BinnedEmission, *,
+                       exterior: str = "nonlinear") -> InnerLayer:
+    """Zero-current inner layer of the steady connected model: wall, minimum and edge potentials.
+
+    Assumes the field is normal or negligible, constant ion density, a
+    quasineutral exterior and a locally stationary Debye layer. The Poisson
+    first integral is integrated through the layer, from both sides of the
+    minimum in branch A. exterior selects the condition on the electrons
+    that enter at the sheath edge:
+
+    "nonlinear" (default): each incident orbit leads back to the unperturbed
+    wind, and both the distribution and its Cauchy transform are carried
+    along it. No geometry, elapsed time or outer potential enters. In a cold
+    wind the layer falls from the wall to the edge (branch B) and the
+    slowest incident electrons are emitted electrons that the exterior has
+    returned, related to their outgoing speed by the same two invariants.
+
+    "linear": the steady linear response of the exterior to the edge
+    perturbation, without incoming modes. solve_steady_sphere and
+    solve_steady_disk build their exterior on this layer.
+
+    Raises ValueError for inputs outside the model and ArithmeticError when
+    no layer is found or the root fails a physical test. A root does not
+    establish that an exterior profile exists or that the layer is stable.
     Use solve_connection when these assumptions are in question.
     """
-    return _fit_layer(reservoir, emission, linear_exterior=False)
-
-
-def _fit_layer(reservoir, emission, *, linear_exterior):
+    if exterior not in ("nonlinear", "linear"):
+        raise ValueError("exterior must be 'nonlinear' or 'linear'")
+    linear = exterior == "linear"
     _check_connection_wind(reservoir)
     if not isinstance(emission, (MaxwellianEmission, BinnedEmission)) or emission.flux_above(0.) <= 0:
-        raise ValueError("a high Mach valley requires positive Maxwellian or binned emission")
-    coarse = _Valley(reservoir, emission, 12, linear_exterior=linear_exterior).solve()
-    fine = _Valley(reservoir, emission, 16, linear_exterior=linear_exterior).solve()
+        raise ValueError("a steady layer requires positive Maxwellian or binned emission")
     n0 = reservoir.ion_density_m3
     t0 = max(reservoir.electrons, key=lambda c: c.density_m3).temperature_ev
-    if coarse.z_m.shape != fine.z_m.shape:
-        raise ArithmeticError("inner branch is sensitive to velocity quadrature")
     field_unit = math.sqrt(t0*QE*n0/EPS0)
-    for key, atol in (("edge_potential_v", 1.e-5), ("potential_v", 1.e-5), ("z_m", 1.e-5),
-                      ("electric_field_v_m", 5.e-4*field_unit), ("electron_density_m3", 5.e-4*n0),
-                      ("emitted_electron_density_m3", 5.e-4*n0)):
-        if not np.allclose(getattr(coarse, key), getattr(fine, key), rtol=5.e-4, atol=atol):
-            raise ArithmeticError(f"high Mach valley {key} is sensitive to velocity quadrature")
-    if linear_exterior:
-        return fine
-    return replace(fine, similarity_minimum_excluded=(coarse.similarity_minimum_excluded
-                                                      and fine.similarity_minimum_excluded))
+
+    def agreed(coarse, fine):
+        if coarse.branch != fine.branch or coarse.z_m.shape != fine.z_m.shape:
+            raise ArithmeticError("inner branch is sensitive to velocity quadrature")
+        for key, atol in (("edge_potential_v", 1.e-5), ("potential_v", 1.e-5), ("z_m", 1.e-5),
+                          ("electric_field_v_m", 5.e-4*field_unit), ("electron_density_m3", 5.e-4*n0),
+                          ("emitted_electron_density_m3", 5.e-4*n0)):
+            if not np.allclose(getattr(coarse, key), getattr(fine, key), rtol=5.e-4, atol=atol):
+                raise ArithmeticError(f"steady layer {key} is sensitive to velocity quadrature")
+        return replace(fine, similarity_minimum_excluded=(coarse.similarity_minimum_excluded
+                                                          and fine.similarity_minimum_excluded))
+
+    models = [_Valley(reservoir, emission, order, linear_exterior=linear) for order in (12, 16)]
+    try:
+        layer = agreed(*(model.solve() for model in models))
+    except ArithmeticError as error:
+        if linear:
+            raise
+        try:
+            layer = agreed(*(model.marginal_layer() for model in models))
+        except ArithmeticError:
+            raise error from None
+    # The ion fluid is tested on the accepted layer: no other root is tried in its place.
+    if not math.isfinite(layer.ion_density_change):
+        raise ArithmeticError("inner voltages block the assumed ion beam")
+    return layer

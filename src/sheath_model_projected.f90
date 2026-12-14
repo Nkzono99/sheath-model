@@ -1,15 +1,17 @@
 ! SPDX-License-Identifier: MIT
-!> A nonlinear Debye layer matched to a steady, linear, magnetized exterior.
+!> A nonlinear Debye layer matched to a steady, magnetized exterior: its linear
+!! response, or the planar solution that depends on height over elapsed time.
 !! Transverse advection is reduced to a flux weighting for each outgoing
 !! mode over a finite illuminated disk or a curved dayside cap.
 module sheath_model_projected
-  use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+  use, intrinsic :: ieee_arithmetic, only: ieee_is_finite, ieee_value, ieee_quiet_nan
   use sheath_model_constants, only: dp, i32, pi, qe, eps0
   use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT, SHEATH_NUMERICAL_FAILURE, &
       SHEATH_NO_PHYSICAL_SOLUTION
   use sheath_model_reservoir, only: fixed_reservoir_input
   use sheath_model_valley, only: inner_layer, valley_model, fit_valley, incident, panels
   use sheath_model_quadrature, only: gauss_legendre_unit
+  use sheath_model_steady_exterior, only: steady_exterior, exterior_of_layer, similarity_modes
   implicit none
   private
   public :: steady_sheath, steady_profile, exterior_plane, solve_steady_disk, solve_steady_sphere
@@ -52,6 +54,10 @@ module sheath_model_projected
   !! exclude the background convection field and use the wind reference.
   !! Each outward phase speed has a signed mode voltage (including the
   !! quadrature weight) and a height up to which the mode can contribute.
+  !! With the nonlinear exterior the modes are the fronts of the profile in
+  !! similarity (height over elapsed time). The outward arrays are then
+  !! empty, distribution_fraction_lower_bound is NaN and exterior_at is
+  !! not available.
   type :: steady_sheath
     ! Geometry of the solve; solar_cosine is 0 for a disk.
     real(dp) :: radius_m = 0, transverse_speed_mps = 0, solar_cosine = 0
@@ -62,6 +68,8 @@ module sheath_model_projected
     ! M is the wind and P is zero on the incoming side.
     real(dp) :: field_bounds_v_m(2) = 0, distribution_fraction_lower_bound = 0
     type(inner_layer) :: layer
+    ! The planar profile behind the modes of the nonlinear exterior; not set for the linear one.
+    type(steady_exterior) :: similarity
     real(dp), allocatable :: outward_speed_mps(:), outward_weights_mps(:), outward_vdf_s_m4(:)
     real(dp), allocatable :: mode_voltage_v(:), mode_reach_m(:)
     real(dp), allocatable, private :: wind(:), gradient(:), reach_derivative(:)
@@ -78,18 +86,24 @@ contains
   !! parallel electron distribution and the common transverse speed
   !! from the E cross B drift. The exterior is a disk-area average.
   !! radius_m and transverse_speed_mps default to the STEADY_DEFAULT_* values.
-  subroutine solve_steady_disk(input, result, status, message, radius_m, transverse_speed_mps)
+  !! exterior is 'linear' (default) or 'nonlinear': the edge condition of the
+  !! layer and the exterior that goes with it.
+  subroutine solve_steady_disk(input, result, status, message, radius_m, transverse_speed_mps, exterior)
     type(fixed_reservoir_input), intent(in) :: input
     type(steady_sheath), intent(out) :: result
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
     real(dp), intent(in), optional :: radius_m, transverse_speed_mps
+    character(len=*), intent(in), optional :: exterior
+    type(steady_sheath) :: blank
     real(dp) :: radius, flow
     radius = STEADY_DEFAULT_RADIUS_M
     flow = STEADY_DEFAULT_TRANSVERSE_SPEED_MPS
     if (present(radius_m)) radius = radius_m
     if (present(transverse_speed_mps)) flow = transverse_speed_mps
-    call solve(input, radius, flow, result, status, message)
+    call solve(input, radius, flow, result, status, message, exterior=exterior)
+    ! A failed solve leaves no arrays behind.
+    if (status /= SHEATH_OK) result = blank
   end subroutine
 
   !> Keep curvature and the terminator for a spherical dayside. The
@@ -97,13 +111,16 @@ contains
   !! projected sunlight comes from upwind. Supply the local emission
   !! with incidence already included. Freeze the outgoing spectrum over
   !! the cap and reduce each mode by its flux across the translated cap.
-  !! The geometry defaults to the STEADY_DEFAULT_* values.
-  subroutine solve_steady_sphere(input, result, status, message, radius_m, transverse_speed_mps, solar_cosine)
+  !! The geometry defaults to the STEADY_DEFAULT_* values; exterior is as
+  !! for solve_steady_disk.
+  subroutine solve_steady_sphere(input, result, status, message, radius_m, transverse_speed_mps, solar_cosine, exterior)
     type(fixed_reservoir_input), intent(in) :: input
     type(steady_sheath), intent(out) :: result
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
     real(dp), intent(in), optional :: radius_m, transverse_speed_mps, solar_cosine
+    character(len=*), intent(in), optional :: exterior
+    type(steady_sheath) :: blank
     real(dp) :: radius, flow, mu
     radius = STEADY_DEFAULT_RADIUS_M
     flow = STEADY_DEFAULT_TRANSVERSE_SPEED_MPS
@@ -111,16 +128,18 @@ contains
     if (present(radius_m)) radius = radius_m
     if (present(transverse_speed_mps)) flow = transverse_speed_mps
     if (present(solar_cosine)) mu = solar_cosine
-    call solve(input, radius, flow, result, status, message, mu)
+    call solve(input, radius, flow, result, status, message, mu, exterior)
+    if (status /= SHEATH_OK) result = blank
   end subroutine
 
-  subroutine solve(input, radius_m, transverse_speed_mps, result, status, message, mu)
+  subroutine solve(input, radius_m, transverse_speed_mps, result, status, message, mu, exterior)
     type(fixed_reservoir_input), intent(in) :: input
     real(dp), intent(in) :: radius_m, transverse_speed_mps
     type(steady_sheath), intent(out) :: result
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
     real(dp), optional, intent(in) :: mu
+    character(len=*), optional, intent(in) :: exterior
     real(dp) :: unit
     type(valley_model) :: m
     real(dp), allocatable :: u(:), w(:), f(:), v(:), wt(:), g(:), coeff(:), far(:), df(:), h(:), dr(:)
@@ -130,7 +149,16 @@ contains
 
     call check_geometry(radius_m, transverse_speed_mps, status, message, mu)
     if (status /= SHEATH_OK) return
-    call fit_valley(input, m, result%layer, status, message)
+    if (present(exterior)) then
+      status = SHEATH_INVALID_ARGUMENT
+      message = 'exterior must be nonlinear or linear.'
+      if (trim(exterior) /= 'nonlinear' .and. trim(exterior) /= 'linear') return
+      if (trim(exterior) == 'nonlinear') then
+        call solve_similar(input, radius_m, transverse_speed_mps, result, status, message, mu)
+        return
+      end if
+    end if
+    call fit_valley(input, .true., m, result%layer, status, message)
     if (status /= SHEATH_OK) return
     associate (l => result%layer)
       u = l%inward_speed_mps/m%v0
@@ -191,6 +219,60 @@ contains
     result%potential_integral_vm = (4/(3*pi))*m%temp*dot_product(result%mode_reach_m, coeff)
     call bounds(u, v, coeff, far, df, f, g, result%mode_reach_m/unit, (4/pi)*m%temp/unit, &
         result%field_bounds_v_m, result%distribution_fraction_lower_bound)
+    message = ''
+    status = SHEATH_OK
+  end subroutine
+
+  !> The layer of the nonlinear edge condition under the area average of its planar exterior. At a point of
+  !! the surface the plasma has been over the lit area for the time the transverse flow took to bring it there,
+  !! so a front of the planar profile with speed v has passed the height v times that time. Averaged over the
+  !! area, the fraction it has passed is the same remaining fraction P as for a linear mode of phase speed v.
+  subroutine solve_similar(input, radius_m, transverse_speed_mps, result, status, message, mu)
+    type(fixed_reservoir_input), intent(in) :: input
+    real(dp), intent(in) :: radius_m, transverse_speed_mps
+    type(steady_sheath), intent(inout) :: result
+    integer(i32), intent(out) :: status
+    character(len=*), intent(out) :: message
+    real(dp), optional, intent(in) :: mu
+    integer, parameter :: order = 4
+    type(valley_model) :: m
+    real(dp), allocatable :: speed(:), ratio(:)
+    real(dp) :: tail, lo, hi
+    integer :: i
+
+    status = SHEATH_INVALID_ARGUMENT
+    message = 'The exterior profile requires a Maxwellian emission.'
+    if (input%emission%is_binned()) return
+    call fit_valley(input, .false., m, result%similarity%layer, status, message)
+    if (status /= SHEATH_OK) return
+    result%layer = result%similarity%layer
+    call exterior_of_layer(m, result%similarity, status, message)
+    if (status /= SHEATH_OK) return
+    call similarity_modes(result%similarity, order, speed, result%mode_voltage_v)
+    call characteristic_reach(speed, radius_m, transverse_speed_mps, result%mode_reach_m, mu)
+    status = SHEATH_NUMERICAL_FAILURE
+    message = 'Unresolved characteristic heights.'
+    if (.not. all(ieee_is_finite(result%mode_reach_m))) return
+    if (result%mode_reach_m(1) <= 0) return
+    result%radius_m = radius_m
+    result%transverse_speed_mps = transverse_speed_mps
+    if (present(mu)) result%solar_cosine = mu
+    allocate (result%outward_speed_mps(0), result%outward_weights_mps(0), result%outward_vdf_s_m4(0))
+    result%density = m%n0
+    result%speed = m%v0
+    result%potential_integral_vm = (4/(3*pi))*dot_product(result%mode_reach_m, result%mode_voltage_v)
+    ! The field is (4/pi) sum_j V_j y_j/L_j with 0 <= y_j <= 1 nondecreasing in j: bounded by the tail sums.
+    ratio = result%mode_voltage_v/result%mode_reach_m
+    lo = 0
+    hi = 0
+    tail = 0
+    do i = size(ratio), 1, -1
+      tail = tail + ratio(i)
+      lo = min(lo, tail)
+      hi = max(hi, tail)
+    end do
+    result%field_bounds_v_m = (4/pi)*[lo, hi]
+    result%distribution_fraction_lower_bound = ieee_value(1.0_dp, ieee_quiet_nan)
     message = ''
     status = SHEATH_OK
   end subroutine
@@ -588,6 +670,11 @@ contains
     integer :: i, j, n
     call geometry(self, height_m, p, slope, status, message)
     if (status /= SHEATH_OK) return
+    if (.not. allocated(self%wind)) then
+      status = SHEATH_INVALID_ARGUMENT
+      message = 'The exterior distribution is available for the linear exterior only.'
+      return
+    end if
     result%potential_v = dot_product(p, self%mode_voltage_v)
     result%field_v_m = dot_product(slope, self%mode_voltage_v)
     n = size(self%layer%inward_speed_mps)

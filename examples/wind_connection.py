@@ -24,7 +24,7 @@ import numpy as np
 from sheath_model import (
     ConnectionOptions, FixedReservoir, GyrotropicElectrons, GyrotropicWind, KineticWind,
     LambertianSpectrum, MagnetizedOptions, MaxwellianEmission, solve_magnetized_connection,
-    estimate_high_mach_valley, lambertian_emission, similarity_drop_lower_bound,
+    solve_steady_layer, lambertian_emission, similarity_drop_lower_bound,
     solve_connection, solve_steady_disk, solve_steady_sphere, steady_density_lower_bound, steady_ion_reflection_bound,
     trace_electron_orbit, trace_magnetic_connection,
 )
@@ -242,15 +242,15 @@ def main():
     # An asymptotic estimate assuming a separated minimum and uniform
     # ion density. The time evolution below makes neither assumption.
     try:
-        valley = estimate_high_mach_valley(wind, emission)
+        valley = solve_steady_layer(wind, emission)
     except ArithmeticError:
-        print("High Mach inner valley unresolved")
+        print("Steady inner layer unresolved")
     else:
-        print(f"High Mach edge vs wind [V]      {valley.edge_potential_v:12.6f}")
-        print(f"High Mach wall vs wind [V]      {valley.wall_potential_v:12.6f}")
-        print(f"High Mach wall vs edge [V]      {valley.wall_potential_v - valley.edge_potential_v:12.6f}")
-        print(f"High Mach minimum height [m]    {valley.minimum_height_m:12.6f}")
-        print(f"High Mach wall field [V/m]      {valley.electric_field_v_m[0]:12.6f}")
+        print(f"Steady layer edge vs wind [V]   {valley.edge_potential_v:12.6f}")
+        print(f"Steady layer wall vs wind [V]   {valley.wall_potential_v:12.6f}")
+        print(f"Steady layer wall vs edge [V]   {valley.wall_potential_v - valley.edge_potential_v:12.6f}")
+        print(f"Steady layer minimum height [m] {valley.minimum_height_m:12.6f}")
+        print(f"Steady layer wall field [V/m]   {valley.electric_field_v_m[0]:12.6f}")
         print(f"Ion density change estimate [%] {100 * valley.ion_density_change:12.6f}")
         # Conditional test for a planar exterior depending on z/t. Sample
         # separated incident velocities, allowing 1e-5 thermal speeds of

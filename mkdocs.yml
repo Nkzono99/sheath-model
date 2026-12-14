@@ -76,6 +76,7 @@ nav:
           - model/steady/index.md
           - 内層: model/steady/inner-layer.md
           - 外側: model/steady/exterior.md
+          - 壁電位を指定した解: model/steady/at-wall.md
           - 存在の検査と時間発展: model/steady/checks.md
           - 斜め磁場と三次元の幾何: model/steady/geometry.md
       - Zhao モデル:

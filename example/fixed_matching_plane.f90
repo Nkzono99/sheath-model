@@ -1,7 +1,7 @@
 ! SPDX-License-Identifier: MIT
 !> Couple a simulator's top plane to a fixed-reservoir outer sheath: plane conditions, an outflow source,
-!! an outer update, and a checkpoint round trip. Pass the closure as the argument: steady_sphere (default, with the
-!! default lunar geometry), steady_disk, presheath or finite_column.
+!! an outer update, and a checkpoint round trip. Pass the closure as the argument: steady (default),
+!! steady_linear, presheath or finite_column.
 !! The outflow histogram is synthetic here; a simulator accumulates it from the electrons that cross its
 !! matching plane outward during a window.
 program fixed_matching_plane
@@ -22,7 +22,7 @@ program fixed_matching_plane
   character(len=1024) :: message
   character(len=16) :: closure
 
-  closure = 'steady_sphere'
+  closure = 'steady'
   if (command_argument_count() > 0) call get_command_argument(1, closure)
 
   ! Far reservoir at 0 V: a drifting Maxwellian (12 eV, 400 km/s toward the plane) and supersonic warm ions.

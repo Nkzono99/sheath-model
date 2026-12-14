@@ -1,6 +1,7 @@
 ! SPDX-License-Identifier: MIT
-! Steady sphere and disk closures on a matching plane: conditions against a direct solve, zero current from the plane
-! fluxes and the edge table, the default geometry, updates, checkpoints, the plane above the surface, and rejections.
+! Steady closures on a matching plane: conditions against a direct solve of the inner layer, zero current from the
+! plane fluxes and the edge table, updates, checkpoints, the linear exterior, the falling layer of a cold wind with
+! returned emitted electrons, the plane above the surface, and rejections.
 program test_steady_matching
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   use sheath_model
@@ -11,12 +12,12 @@ program test_steady_matching
   type(fixed_reservoir_matching_iteration) :: iteration, restored, other
   type(fixed_reservoir_matching_conditions) :: before, after, plane
   type(fixed_reservoir_matching_conditions), allocatable :: candidates(:)
-  type(steady_sheath) :: direct
+  type(inner_layer) :: direct
   type(emission_source) :: observed
   real(dp), allocatable :: edges(:), flux(:)
-  real(dp) :: barrier, phi_at, field_at, lowest
+  real(dp) :: barrier, phi_at, field_at
   integer(i32) :: status
-  integer :: unit, i
+  integer :: unit, i, node
   character(len=1024) :: message
   character(len=10), parameter :: accesses(2) = ['stream    ', 'sequential']
 
@@ -26,36 +27,28 @@ program test_steady_matching
   reservoir%ion_temperature_ev = 10.0_dp
   reservoir%emission = maxwellian_flux(36e-6_dp/qe, 2.2_dp)
 
-  ! The default closure is the steady sphere with the lunar radius, a 330.9 km/s drift and the Sun at the zenith.
-  call check(trim(solver%closure) == 'steady_sphere', 'default closure')
-  call near(solver%radius_m, 1737.4e3_dp, 1e-15_dp, 'default radius')
-  call near(solver%transverse_speed_mps, 468e3_dp*sqrt(0.5_dp), 1e-15_dp, 'default transverse speed')
-  call check(solver%solar_cosine == 1.0_dp, 'default solar cosine')
-  call check(solver%radius_m == STEADY_DEFAULT_RADIUS_M .and. &
-      solver%transverse_speed_mps == STEADY_DEFAULT_TRANSVERSE_SPEED_MPS .and. &
-      solver%solar_cosine == STEADY_DEFAULT_SOLAR_COSINE, 'solver defaults are the public constants')
+  ! The default closure is the inner layer of the steady connected model with the nonlinear edge condition.
+  call check(trim(solver%closure) == 'steady', 'default closure')
   call iteration%update(reservoir%emission, status, message)
   call check(status == SHEATH_INVALID_ARGUMENT, 'update needs initialization')
   call iteration%initialize(reservoir, solver, status, message)
   call ok('default initialize')
   before = iteration%conditions()
-  call solve_steady_sphere(reservoir, direct, status, message)
-  call ok('direct default sphere')
-  call check(direct%radius_m == STEADY_DEFAULT_RADIUS_M .and. &
-      direct%transverse_speed_mps == STEADY_DEFAULT_TRANSVERSE_SPEED_MPS .and. &
-      direct%solar_cosine == STEADY_DEFAULT_SOLAR_COSINE, 'direct solve keeps the default geometry')
-  call check(trim(before%closure) == 'steady_sphere' .and. trim(before%branch) == 'A', 'sphere A')
-  call near(before%plane_potential_v, direct%layer%wall_potential_v, 1e-14_dp, 'wall of the direct solve')
-  call near(before%plane_field_v_m, direct%layer%electric_field_v_m(1), 1e-14_dp, 'wall field of the direct solve')
-  call near(before%electron_path_minimum_v, direct%layer%minimum_potential_v, 1e-14_dp, 'valley on the path')
-  call near(before%emitted_escape_flux_m2_s, direct%layer%escaping_flux_m2_s, 1e-9_dp, 'escape over the valley')
+  call solve_steady_layer(reservoir, direct, status, message)
+  call ok('direct default layer')
+  call check(direct%exterior == 'nonlinear', 'direct solve has the nonlinear edge condition')
+  call check(trim(before%closure) == 'steady' .and. trim(before%branch) == 'A', 'steady A')
+  call near(before%plane_potential_v, direct%wall_potential_v, 1e-14_dp, 'wall of the direct solve')
+  call near(before%plane_field_v_m, direct%electric_field_v_m(1), 1e-14_dp, 'wall field of the direct solve')
+  call near(before%electron_path_minimum_v, direct%minimum_potential_v, 1e-14_dp, 'valley on the path')
+  call near(before%emitted_escape_flux_m2_s, direct%escaping_flux_m2_s, 1e-9_dp, 'escape over the valley')
   call check(before%plane_field_v_m > 0.0_dp, 'A field points away from the wall')
-  call plane_checks(before, 'default sphere')
+  call plane_checks(before, 'default')
 
   ! The edge table carries the whole incoming distribution; the barrier over the valley is one of its edges.
   edges = before%exterior_inward_energy_edges_ev
   flux = before%exterior_inward_flux_m2_s
-  call near(edges(1), -direct%layer%edge_potential_v, 1e-14_dp, 'table starts at the edge')
+  call near(edges(1), -direct%edge_potential_v, 1e-14_dp, 'table starts at the edge')
   call check(all(edges(2:) > edges(:size(edges) - 1)) .and. all(flux >= 0.0_dp), 'ascending, nonnegative table')
   call near(sum(flux*merge(1.0_dp, 0.0_dp, edges(:size(flux)) >= -before%electron_path_minimum_v - 1e-9_dp)), &
       before%electron_inward_flux_m2_s, 1e-9_dp, 'bins over the barrier reach the plane')
@@ -74,25 +67,27 @@ program test_steady_matching
   call iteration%update(observed, status, message)
   call ok('update')
   after = iteration%conditions()
-  call plane_checks(after, 'updated sphere')
+  call plane_checks(after, 'updated')
   call check(after%plane_potential_v < before%plane_potential_v, 'cooler, weaker source lowers the wall')
   call check(iteration%accepted_solves() == 2, 'accepted update counted')
   call near(iteration%relative_change(), 0.1_dp, 1e-6_dp, 'relative flux change')
-  call round_trip(iteration, 'sphere')
+  call round_trip(iteration, 'default')
 
-  ! An explicit branch accepts only that root; B belongs to no steady closure.
+  ! An explicit branch accepts only that root.
   call other%initialize(reservoir, solver, status, message, branch='C')
   call check(status == SHEATH_NO_PHYSICAL_SOLUTION, 'strong emission has no steady C')
   plane = other%conditions()
   call check(.not. plane%valid, 'failed start leaves the iteration uninitialized')
   call other%initialize(reservoir, solver, status, message, branch='B')
-  call check(status == SHEATH_INVALID_ARGUMENT, 'B is not a steady branch')
+  call check(status == SHEATH_NO_PHYSICAL_SOLUTION, 'a warm wind has no steady B')
+  ! A prescribed plane potential freezes the exterior of the root (test_frozen): below the root the plane collects
+  ! fewer electrons and lets more emission out.
   call matching_states_at(reservoir, solver, 1.0_dp, candidates, status, message)
-  call check(status == SHEATH_INVALID_ARGUMENT .and. size(candidates) == 0, 'no prescribed plane potential')
+  call ok('prescribed plane potential')
+  call check(size(candidates) == 1, 'one frozen candidate')
+  call check(trim(candidates(1)%branch) == 'A' .and. candidates(1)%net_current_a_m2 < 0.0_dp, 'frozen A below the root')
 
   ! Weak emission: the wall is the lowest potential, every emitted electron escapes, explicit C.
-  solver%transverse_speed_mps = 400e3_dp
-  solver%solar_cosine = sqrt(0.5_dp)
   reservoir%emission = maxwellian_flux(0.4e-6_dp/qe, 2.2_dp)
   call other%initialize(reservoir, solver, status, message, branch='C')
   call ok('C initialize')
@@ -104,46 +99,109 @@ program test_steady_matching
   call near(plane%emitted_escape_flux_m2_s, plane%emitted_outward_flux_m2_s, 1e-14_dp, 'C emission escapes')
   call round_trip(other, 'C')
 
-  ! Disk closure, and a geometry without transverse flow is rejected.
-  solver%closure = 'steady_disk'
+  ! The linear exterior is its own closure, with a root below that of the nonlinear edge condition.
+  solver%closure = 'steady_linear'
   reservoir%emission = maxwellian_flux(36e-6_dp/qe, 2.2_dp)
   call other%initialize(reservoir, solver, status, message)
-  call ok('disk initialize')
+  call ok('linear initialize')
   plane = other%conditions()
-  call check(trim(plane%closure) == 'steady_disk', 'disk closure name')
-  call plane_checks(plane, 'disk')
-  call solve_steady_disk(reservoir, direct, status, message, solver%radius_m, solver%transverse_speed_mps)
-  call ok('direct disk')
-  call near(plane%plane_potential_v, direct%layer%wall_potential_v, 1e-14_dp, 'disk wall of the direct solve')
-  solver%transverse_speed_mps = 0.0_dp
+  call check(trim(plane%closure) == 'steady_linear', 'linear closure name')
+  call plane_checks(plane, 'linear')
+  call solve_steady_layer(reservoir, direct, status, message, exterior='linear')
+  call ok('direct linear layer')
+  call near(plane%plane_potential_v, direct%wall_potential_v, 1e-14_dp, 'linear wall of the direct solve')
+  call check(before%plane_potential_v - plane%plane_potential_v > 0.1_dp, 'linear root lies lower')
+  call round_trip(other, 'linear')
+  call other%initialize(reservoir, solver, status, message, branch='B')
+  call check(status == SHEATH_INVALID_ARGUMENT, 'B is not a branch of the linear exterior')
+
+  ! A cold wind: the wall is the highest potential and the exterior returns the slowest emitted electrons (B). They
+  ! are the lowest bins of the edge table, so the plane fluxes close the current as in A and C. Values of
+  ! sheath_model.solve_steady_layer.
+  solver%closure = 'steady'
+  reservoir%electrons = [maxwellian_electrons(20e6_dp, 3.0_dp, 400e3_dp)]
+  call other%initialize(reservoir, solver, status, message, branch='B')
+  call ok('B initialize')
+  plane = other%conditions()
+  call plane_checks(plane, 'B')
+  call check(trim(plane%closure) == 'steady' .and. trim(plane%branch) == 'B', 'steady B')
+  call check(abs(plane%plane_potential_v - 9.743734486_dp) < 1e-6_dp, 'B wall')
+  call check(abs(plane%electron_path_minimum_v - 0.193602740_dp) < 1e-6_dp, 'B edge is the lowest potential')
+  call check(plane%plane_field_v_m > 0.0_dp, 'B field points away from the wall')
+  call near(plane%emitted_escape_flux_m2_s, 36e-6_dp/qe*exp(-(plane%plane_potential_v - &
+      plane%electron_path_minimum_v)/2.2_dp), 1e-9_dp, 'emission over the wall-to-edge barrier leaves the layer')
+  edges = plane%exterior_inward_energy_edges_ev
+  flux = plane%exterior_inward_flux_m2_s
+  call near(edges(1), -plane%electron_path_minimum_v, 1e-12_dp, 'B table starts at the edge')
+  ! Kinetic energy at the edge of the fastest returned electron, 0.5 m c^2 with c = 8.4237362e4 m/s.
+  barrier = -plane%electron_path_minimum_v + 0.5_dp*me*8.4237362e4_dp**2/qe
+  call check(minval(abs(edges - barrier)) <= 1e-5_dp*abs(barrier), 'the returned limit is a bin edge')
+  call near(sum(flux, mask=edges(2:) <= barrier + 2e-8_dp), 2.628023e10_dp, 1e-5_dp, 'returned electrons in the table')
+  call matching_states_at(reservoir, solver, 9.0_dp, candidates, status, message, frozen=plane)
+  call check(status == SHEATH_INVALID_ARGUMENT .and. size(candidates) == 0, 'a B root is not frozen')
+  before = plane
+  call other%update(observed, status, message)
+  call ok('B update with an observed source')
+  plane = other%conditions()
+  call plane_checks(plane, 'B updated')
+  call check(trim(plane%branch) == 'B' .and. plane%plane_potential_v < before%plane_potential_v, &
+      'cooler, weaker source lowers the B wall')
+  call round_trip(other, 'B')
+  ! A plane inside the falling layer sees the same B, with the edge as the lowest potential on the path.
+  call solve_steady_layer(reservoir, direct, status, message)
+  call ok('direct falling layer')
+  node = minloc(abs(direct%z_m - 2.0_dp), dim=1)
+  call iteration%initialize_from_wall(reservoir, solver, direct%z_m(node), status, message)
+  call ok('initialize_from_wall in a falling layer')
+  plane = iteration%conditions()
+  call plane_checks(plane, 'plane above a B surface')
+  call check(trim(plane%branch) == 'B', 'B seen by the plane')
+  call check(abs(plane%plane_potential_v - direct%potential_v(node)) <= 1e-4_dp, 'B plane reproduces the surface potential')
+  call check(abs(plane%plane_field_v_m - direct%electric_field_v_m(node)) <= 1e-3_dp*direct%electric_field_v_m(1), &
+      'B plane reproduces the surface field')
+  call near(plane%electron_path_minimum_v, direct%edge_potential_v, 1e-5_dp, 'B plane keeps the edge')
+
+  ! At the transition between A and B neither a valley nor returned electrons are resolved: the root is the layer
+  ! without returned electrons, a B whose edge table holds wind electrons only.
+  reservoir%electrons = [maxwellian_electrons(20e6_dp, 4.4_dp, 400e3_dp)]
   call other%initialize(reservoir, solver, status, message)
-  call check(status == SHEATH_INVALID_ARGUMENT, 'no transverse flow')
+  call ok('initialize at the transition')
+  plane = other%conditions()
+  call plane_checks(plane, 'B without returned electrons')
+  call check(trim(plane%branch) == 'B', 'the layer at the transition is a B')
+  call check(abs(plane%plane_potential_v - 8.817105863_dp) < 1e-6_dp, 'wall at the transition')
+  call check(abs(plane%electron_path_minimum_v + 0.442532669_dp) < 1e-6_dp, 'edge at the transition')
+  reservoir%electrons = [maxwellian_electrons(20e6_dp, 12.0_dp, 400e3_dp)]
+  solver%closure = 'steady_sphere'
+  call other%initialize(reservoir, solver, status, message)
+  call check(status == SHEATH_INVALID_ARGUMENT, 'unknown closure')
 
   ! A plane above the surface: below the valley it sees the same A, above it a plane that is the lowest point (C).
-  solver%closure = 'steady_sphere'
-  solver%transverse_speed_mps = 400e3_dp
-  call solve_steady_sphere(reservoir, direct, status, message, solver%radius_m, solver%transverse_speed_mps, &
-      solver%solar_cosine)
-  call ok('direct surface sphere')
+  ! The planes sit on nodes of the layer profile.
+  solver%closure = 'steady'
+  call solve_steady_layer(reservoir, direct, status, message)
+  call ok('direct surface layer')
   do i = 1, 2
-    associate (height => merge(0.4_dp, 2.0_dp, i == 1)*direct%layer%minimum_height_m)
+    node = minloc(abs(direct%z_m - merge(0.4_dp, 2.0_dp, i == 1)*direct%minimum_height_m), dim=1)
+    associate (height => direct%z_m(node))
       call iteration%initialize_from_wall(reservoir, solver, height, status, message)
       call ok('initialize_from_wall')
       plane = iteration%conditions()
       call plane_checks(plane, 'plane above the surface')
       call check(trim(plane%branch) == merge('A', 'C', i == 1), 'branch seen by the plane')
-      call layer_at(direct, height, phi_at, field_at, lowest)
+      phi_at = direct%potential_v(node)
+      field_at = direct%electric_field_v_m(node)
       call check(abs(plane%plane_potential_v - phi_at) <= 1e-4_dp, 'plane root reproduces the surface potential')
       ! Above the valley the field is small and the binned turning electrons set it to a few 1e-4 of the wall field.
-      call check(abs(plane%plane_field_v_m - field_at) <= 1e-3_dp*abs(direct%layer%electric_field_v_m(1)), &
+      call check(abs(plane%plane_field_v_m - field_at) <= 1e-3_dp*abs(direct%electric_field_v_m(1)), &
           'plane root reproduces the surface field')
-      if (i == 1) call near(plane%electron_path_minimum_v, direct%layer%minimum_potential_v, 1e-6_dp, &
+      if (i == 1) call near(plane%electron_path_minimum_v, direct%minimum_potential_v, 1e-6_dp, &
           'plane below the valley keeps it')
     end associate
   end do
   call iteration%initialize_from_wall(reservoir, solver, 1e5_dp, status, message)
   call check(status == SHEATH_INVALID_ARGUMENT, 'plane outside the inner layer')
-  print *, 'Steady sphere and disk matching conditions and iteration checks passed.'
+  print *, 'Steady matching conditions and iteration checks passed.'
 
 contains
 
@@ -193,25 +251,12 @@ contains
       call check(restored%accepted_solves() == source_iteration%accepted_solves(), label//' restored counter')
       rewind (unit)
       changed = solver
-      changed%closure = 'steady_disk'
+      changed%closure = merge('steady_linear', 'steady       ', trim(solver%closure) == 'steady')
       call restored%read_state(unit, reservoir, changed, status, message)
       call check(status == SHEATH_INVALID_ARGUMENT, label//' other closure rejected')
       close (unit)
     end do
   end subroutine round_trip
-
-  !> Potential, field and lowest potential below height on the inner layer of a steady root.
-  subroutine layer_at(root, height, phi_at, field_at, lowest)
-    type(steady_sheath), intent(in) :: root
-    real(dp), intent(in) :: height
-    real(dp), intent(out) :: phi_at, field_at, lowest
-    type(steady_profile) :: profile
-    call root%profile_at([height], profile, status, message)
-    call ok('profile at the plane')
-    phi_at = profile%potential_v(1)
-    field_at = profile%electric_field_v_m(1)
-    lowest = min(root%layer%minimum_potential_v, phi_at)
-  end subroutine layer_at
 
   type(emission_source) function maxwellian_flux(outward, temperature) result(source)
     real(dp), intent(in) :: outward, temperature

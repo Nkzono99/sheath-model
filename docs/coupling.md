@@ -17,6 +17,7 @@
 7. [定常接続モデル・固定入射モデルを外部解にする](#fixed-reservoir-coupling)
    - [定常接続モデルの面の条件](#steady-coupling)
    - [表面の解から始める](#fixed-init-from-wall)
+   - [方式 B（壁電位を指定した候補）](#fixed-combined)
 8. [MPI での運用と利用側の責務](#mpi-での使い方)
 
 ---
@@ -31,7 +32,7 @@
 
 ### 押さえるべき物理的な前提
 
-- **matching plane**（外部モデルの $`z = 0`$）：シミュレータ計算領域の上端面です。外部モデルはこの面を平面境界とみなし、上方を 1 次元シースとして解きます（定常接続モデルでは、シースより上の回復にだけ日照面の幾何が入ります）。面より下の横方向構造が外部から見て一様とみなせる高さに配置してください。
+- **matching plane**（外部モデルの $`z = 0`$）：シミュレータ計算領域の上端面です。外部モデルはこの面を平面境界とみなし、上方を 1 次元シースとして解きます（定常接続モデルの面の条件は内層だけで決まり、シースより上の回復を決める日照面の幾何は入りません）。面より下の横方向構造が外部から見て一様とみなせる高さに配置してください。
 - **電位基準**：上流（$`z \to \infty`$）が 0 V、面の電位 $`\phi_H`$ が外部根の境界電位です。シミュレータの電位基準が異なる場合は利用側でオフセット換算します。
 - **放出電子の定義（重要）**：外部モデルにとって、**面を外向き（$`+z`$ 向き）に通過する電子は由来を問わずすべて放出電子** です。表面由来の光電子・二次電子だけでなく、**計算領域内で反射して面を外へ抜けた上流電子も含めます**。面より内側で表面へ戻った電子は足し戻しません（[検証記録](../outputs/boundary_validation_20260923/REPORT.md)）。
 - **零電流と粒子種への配分**：$`J_z = 0`$ の外部根では、面へ入る上流電子を外部モデル側で吸収として数え、反射して面を出る電子を放出源に含めます（障壁を越える分が `escape`）。両者を合わせると面の正味電流収支と整合します。外部モデルは電子の由来を区別しないため、`emitted_escape_flux_m2_s` / `emitted_return_flux_m2_s` を各粒子種へどう配分するかは利用側で決めます（追跡で決まる二次電子・反射電子に観測値を充て、残りを光電子に割り当てると窓内でも電荷収支が閉じます）。
@@ -41,7 +42,7 @@
 
 | 外部モデル | 上流の扱い | 使う型 |
 | --- | --- | --- |
-| **定常接続モデル**（既定） | 遠方の風の分布を固定し、シースの外側を磁化された準中性の領域として、日照面の上を横切る流れで遠方の風へつなぐ | 固定入射モデルと同じ型で、`fixed_reservoir_solver%closure` が既定の `'steady_sphere'` か `'steady_disk'`（[第 7 節](#steady-coupling)） |
+| **定常接続モデル**（既定） | 遠方の風の分布を固定し、シースの端に入ってくる電子を、磁化された準中性の外側を通して遠方の風へつなぐ | 固定入射モデルと同じ型で、`fixed_reservoir_solver%closure` が既定の `'steady'` か `'steady_linear'`（[第 7 節](#steady-coupling)） |
 | **Zhao モデル** | 半無限の準中性上流。背景電子の規格化 $`N_e`$ を未知数として解く | `plasma_input`、`sheath_solver`、`sheath_matching_conditions`、`sheath_matching_iteration` |
 | **固定入射モデル** | 遠方の電子分布と密度を固定し、面の上に 0 V の上端を置く有限箱、または電子置換のある準中性の外側領域で閉じる | `fixed_reservoir_input`、`fixed_reservoir_solver`、`fixed_reservoir_matching_conditions`、`fixed_reservoir_matching_iteration`（[第 7 節](#fixed-reservoir-coupling)） |
 
@@ -52,7 +53,7 @@
 | 方式 | 使う API | 特徴・使いどころ |
 | --- | --- | --- |
 | **方式 A：零電流（J=0）での反復** | `sheath_matching_iteration` | 観測した流出スペクトルから $`J_z = 0`$ の外部根を更新する標準方式。状態管理と checkpoint 機能付き（[第 5 節](#外部解を更新する)） |
-| **方式 B：電場と電流を合わせる候補選択** | `matching_states_at` + `select_combined_matching_conditions` | 面の直下で測定した内側電場 $`E(H^-)`$ も合わせ、電場残差と電流残差の重み付き距離が最小の外部候補へ緩和更新する方式（[第 6 節](#combined-matching)）。定常接続モデルでは使えない |
+| **方式 B：電場と電流を合わせる候補選択** | `matching_states_at` + `select_combined_matching_conditions` | 面の直下で測定した内側電場 $`E(H^-)`$ も合わせ、電場残差と電流残差の重み付き距離が最小の外部候補へ緩和更新する方式（[第 6 節](#combined-matching)）。定常接続モデルでは、零電流解の外側を固定した候補から選ぶ（[第 7 節](#fixed-combined)） |
 
 なお、利用側から $`E_H`$ を厳密に指定したい場合は、窓ごとに `solver%solve_prescribed_field` を呼んで `evaluate_matching_conditions` で条件を作ることもできます。
 
@@ -333,17 +334,19 @@ end program combined_matching_example
 
 | `closure` | 外部モデル | 枝 |
 | --- | --- | --- |
-| `'steady_sphere'`（既定） | 定常接続モデルの球の昼側。幾何は `radius_m`、`transverse_speed_mps`、`solar_cosine`（既定は [既定の幾何](model/steady/index.md#steady-defaults)） | `A` / `C` |
-| `'steady_disk'` | 定常接続モデルの円板。幾何は `radius_m`、`transverse_speed_mps` | `A` / `C` |
+| `'steady'`（既定） | 定常接続モデルの内層。端に入ってくる電子の軌道を未擾乱の風までたどる（`solve_steady_layer` の `exterior = 'nonlinear'`。[端の条件](model/steady/inner-layer.md#steady-edge-condition)） | `A` / `B` / `C` |
+| `'steady_linear'` | 同じ内層で、端の条件を外側の定常な線形応答にしたもの（`exterior = 'linear'`。`solve_steady_sphere` / `solve_steady_disk` の内層と同じ） | `A` / `C` |
 | `'presheath'` | 無衝突シースの外に電子置換のある準中性の外側領域。置換則は `presheath_replacement`（[置換則](model/fixed/replacement.md#置換則)）。数を保存する置換（`'conserving'`）は零電流の面の解だけを持ち、方式 B の候補の列挙（`matching_states_at`）では `SHEATH_INVALID_ARGUMENT` | `A` / `B_out` / `B_nw` / `C` |
 | `'finite_column'` | 面から高さ `height_m` に 0 V の上端を置く有限箱 | `A` / `B` / `C` |
 
-基本ワークフロー（[第 2 節](#結合の流れ)）と放出源の作り方（[第 4 節](#流出スペクトルから放出源を作る)）は同じです。初期化から更新・checkpoint 往復までのサンプルが [example/fixed_matching_plane.f90](../example/fixed_matching_plane.f90) にあります（引数で閉じ方を選びます。既定は `steady_sphere`）。
+基本ワークフロー（[第 2 節](#結合の流れ)）と放出源の作り方（[第 4 節](#流出スペクトルから放出源を作る)）は同じです。初期化から更新・checkpoint 往復までのサンプルが [example/fixed_matching_plane.f90](../example/fixed_matching_plane.f90) にあります（引数で閉じ方を選びます。既定は `steady`）。
 
 ```bash
 fpm run --example fixed_matching_plane
 fpm run --example fixed_matching_plane -- presheath
 ```
+
+既定の閉じ方では、最初の面の解は Type A（面電位 3.912 V、$`E(H^+) = 8.07`$ V/m、経路の最低電位 −4.324 V）で、流束を 9 割・温度を 2.0 eV にした流出で更新すると面電位は 2.855 V になります。`steady_linear` を渡すと最初の面電位は 3.787 V です。
 
 ### Zhao モデルとの対応
 
@@ -352,9 +355,9 @@ fpm run --example fixed_matching_plane -- presheath
 | 上流と放出源 | `plasma_input` | `fixed_reservoir_input`（[Fortran API](fortran-api.md#fixed-reservoir-input)） |
 | 数値設定 | `sheath_solver` | `fixed_reservoir_solver`（`closure` で閉じ方を選ぶ） |
 | 面上の条件 | `sheath_matching_conditions` | `fixed_reservoir_matching_conditions` |
-| 条件の生成 | `evaluate_matching_conditions(input, root, ...)` | 同じ総称名。`root` は `steady_sheath`、`finite_column_result`、`presheath_result` のどれか |
+| 条件の生成 | `evaluate_matching_conditions(input, root, ...)` | 同じ総称名。`root` は `inner_layer`（`solve_steady_layer` の結果。閉じ方の名前は `exterior` が `'nonlinear'` なら `'steady'`、`'linear'` なら `'steady_linear'`）、`finite_column_result`、`presheath_result` のどれか |
 | 方式 A | `sheath_matching_iteration` | `fixed_reservoir_matching_iteration`（型束縛手続きは同じ） |
-| 方式 B | `matching_states_at(input, phi, ...)` | `matching_states_at(reservoir, solver, phi, ...)`。選択は同じ総称名。定常接続モデルの閉じ方では使えない |
+| 方式 B | `matching_states_at(input, phi, ...)` | `matching_states_at(reservoir, solver, phi, ...)`。選択は同じ総称名。定常接続モデルの閉じ方では、外側を固定する零電流の条件を `frozen` に渡す |
 | 到達・脱出の判定 | `plane_*` の純関数 | 同じ総称名。追加で `plane_electron_reflection_threshold_ev` |
 
 ### 条件型の違い（`fixed_reservoir_matching_conditions`）
@@ -363,12 +366,12 @@ fpm run --example fixed_matching_plane -- presheath
 
 | 成分 | 単位・意味 |
 | --- | --- |
-| `closure`, `branch` | 閉じ方（`'steady_sphere'` / `'steady_disk'` / `'presheath'` / `'finite_column'`、13 文字）と枝（5 文字） |
-| `electron_path_minimum_v` | 面と遠方の間で電子が越える最低電位 [V]。外側領域付きでは 0 V、外側領域の最低電位、`A`・`B_out` の谷のうち最も低いもの（谷が正の `A` では 0 V）。有限箱では `A` の谷、他は 0 V。定常接続モデルでは面と端の間の最低電位（`A` の谷、`C` では面）で、0 V で切らない |
+| `closure`, `branch` | 閉じ方（`'steady'` / `'steady_linear'` / `'presheath'` / `'finite_column'`、13 文字）と枝（5 文字） |
+| `electron_path_minimum_v` | 面と遠方の間で電子が越える最低電位 [V]。外側領域付きでは 0 V、外側領域の最低電位、`A`・`B_out` の谷のうち最も低いもの（谷が正の `A` では 0 V）。有限箱では `A` の谷、他は 0 V。定常接続モデルでは面と端の間の最低電位（`A` の谷、`B` では端、`C` では面）で、0 V で切らない |
 | `electrons(:)`, `electron_mass_kg` | 遠方の電子成分と電子質量（Zhao モデルの $`N_e`$・温度・ドリフトの代わり） |
 | `electron_reflection_potential_v` | 面を出た電子のうち、そのまま戻る電子の最も低い折り返し電位 [V]（外側領域付きの `A` は谷、`B_out`・`B_nw` は準中性域の端、他は経路の最低電位） |
 | `emitted_reflected_flux_m2_s` | 戻る放出電子 `emitted_return_flux_m2_s` のうち、変化せずに戻る分 [m⁻² s⁻¹] |
-| `exterior_inward_energy_edges_ev(:)`, `exterior_inward_flux_m2_s(:)` | 定常接続モデルで、端から壁へ向かう電子の全分布を、遠方の風を 0 V とする全エネルギー $`E = K - \phi`$（$`K`$ はその位置の法線運動エネルギー）の bin 境界 [eV] と bin ごとの数流束 [m⁻² s⁻¹] で表した表。先頭の境界は端の $`-\phi_d`$。ほかの閉じ方では空（[定常接続モデルの面の条件](#steady-coupling)） |
+| `exterior_inward_energy_edges_ev(:)`, `exterior_inward_flux_m2_s(:)` | 定常接続モデルで、端から壁へ向かう電子の全分布を、遠方の風を 0 V とする全エネルギー $`E = K - \phi`$（$`K`$ はその位置の法線運動エネルギー）の bin 境界 [eV] と bin ごとの数流束 [m⁻² s⁻¹] で表した表。先頭の境界は端の $`-\phi_d`$。`matching_states_at` の候補は、外側を固定した零電流解の表をそのまま持つ。ほかの閉じ方では空（[定常接続モデルの面の条件](#steady-coupling)） |
 | `replaced_return_energy_edges_ev(:)`, `replaced_return_flux_m2_s(:)` | 外側領域で置換されて面へ戻る電子の遠方エネルギー $`E`$ の bin 境界 [eV] と bin ごとの数流束 [m⁻² s⁻¹]。境界は解の `replaced_return_energy_ev`、流束は `replaced_return_bin_flux_m2_s` そのもの。面での法線エネルギーは $`K = E + \phi_{\mathrm{loc}}`$。置換がなければ空 |
 
 上流の帯の成分（`upstream_negative_band_v` など）はありません。`plane_electron_inward_flux_m2_s(conditions, phi_loc_v, electron_mass_kg)` は、固定入射モデルでは電子成分ごとの到達流束の和で、`electron_mass_kg` が 0 以下なら条件に保存した質量を使います。注入では各成分の壁向き半分を $`K_\infty \ge K_{\mathrm{acc},e}`$ に制限して標本化します。定常接続モデルでは端の分布の表を使います（次節）。
@@ -377,13 +380,14 @@ fpm run --example fixed_matching_plane -- presheath
 
 ### 定常接続モデルの面の条件
 
-定常接続モデルの閉じ方では、面の条件は内層（壁から準中性域の端まで）だけで決まります。`initialize` は面を表面（内層の壁）とみなした零電流解を解き、面電位・面電場・経路の最低電位・流束を内層の壁と谷から取ります。内層は幾何に依らないので、`'steady_sphere'` と `'steady_disk'`、半径や横流れの速さを変えても面の条件は同じです。幾何が変えるのは面よりずっと上（月半径の程度の高さ）の回復だけです。
+定常接続モデルの閉じ方では、面の条件は内層（壁から準中性域の端まで）だけで決まります。`initialize` は面を表面（内層の壁）とみなした零電流解を `solve_steady_layer` と同じ計算で解き（`'steady'` は端の条件 `'nonlinear'`、`'steady_linear'` は `'linear'`）、面電位・面電場・経路の最低電位・流束を内層の壁と谷から取ります。内層は天体の大きさにも横流れの速さにも依らないので、ソルバーに幾何の設定はありません。球や円板の幾何が決めるのは面よりずっと上（月半径の程度の高さ）の回復で、面の条件には入りません。
 
 - **入ってくる電子**：外側の電場を受けて変わった端の分布から入ります。遠方の Maxwell 分布の半分ではありません。条件の `exterior_inward_energy_edges_ev` と `exterior_inward_flux_m2_s` がその表で、障壁（谷）の速さが bin の境界になっています。位置 $`\phi_{\mathrm{loc}}`$ に届くのは $`E \ge K_{\mathrm{acc},e} = -\min(\phi_{\mathrm{loc}}, \phi_{\mathrm{path}})`$ の電子で（`plane_electron_access_energy_ev`。定常接続モデルでは 0 V で切らない）、到達流束 `plane_electron_inward_flux_m2_s` は表のうちこのエネルギー以上の和です（境界をまたぐ bin は $`E`$ について一様として按分）。注入では、この範囲の bin を流束に比例して選び、bin の中で $`E`$ を一様に取り、法線エネルギー $`K = E + \phi_{\mathrm{loc}}`$ で入れます。
 - **出ていく電子**：置換がないので、[第 3 節](#粒子の注入反射除去) と同じ 2 区分です（`plane_electron_reflection_threshold_ev` は `plane_electron_escape_threshold_ev` に等しい）。
-- **枝**：1 つの放出源に零電流の根は 1 つ（`A` か `C`）です。`branch` は `'auto'`（既定）、`'A'`、`'C'` を受け付け、`'A'` か `'C'` を明示して根が違う枝なら `SHEATH_NO_PHYSICAL_SOLUTION` です。ほかの枝名は `SHEATH_INVALID_ARGUMENT` です。
-- **解けない入力**：壁が最高になる Type B の条件（冷たい風。[理由](model/steady/inner-layer.md#steady-type-b)）では根がなく、`SHEATH_NO_PHYSICAL_SOLUTION` か `SHEATH_NUMERICAL_FAILURE` です。遠方の風は中性・電流 0 の Maxwell 成分の和である必要があります（[適用範囲](model/steady/index.md#steady-limits)）。
-- **方式 B は使えません**：外側の準中性のモードは電荷も電流も運ばないので、定常接続モデルの解は面の電流が必ず 0 で、面電位は 1 つに決まります。`matching_states_at` は `SHEATH_INVALID_ARGUMENT` を返します。面電位を指定した候補が要る場合は、シースの物理が同じ `'presheath'`（時間または距離に比例する置換）を使います。その零電流解は定常接続モデルの解と端の電位の分だけずれます（太陽風 12 eV で壁電位が約 1.6 V 高い。[数値の差](model/steady/index.md#steady-vs-presheath)）。
+- **枝**：1 つの放出源に返す零電流の根は 1 つ（受理された最初の根）です。`'steady'` では `A`、`B`、`C` のどれか、`'steady_linear'` では `A` か `C` です。`branch` は `'auto'`（既定）とこれらの枝名を受け付け、枝を明示して根が違う枝なら `SHEATH_NO_PHYSICAL_SOLUTION` です。閉じ方にない枝名は `SHEATH_INVALID_ARGUMENT` です。
+- **Type B の根**：風が冷たいと、面が最高電位で端へ単調に下がる `B` になります（[Type B](model/steady/inner-layer.md#steady-type-b)）。経路の最低電位は端の電位で、面電場は正です。面を出た放出電子のうち、面と端の電位差を越えたものは抜けた電子として除去します。その一部は外側で向きを変えて戻ってきますが、戻ってきた電子は入ってくる電子の表の最も低い bin に入っているので、注入・反射・除去の手順は `A`・`C` と同じです。零電流は、表の全流束（風の電子と戻ってきた放出電子）と、抜けた放出電子・イオンの流束でつり合います。`A` と `B` の境のすぐ近くでは、戻る電子のない `B`（表は風の電子だけ。[形の判定](model/steady/inner-layer.md#steady-branch-decision)）が根になります。根を 1 回解く時間は、どの枝でも 0.3〜2 s です（release・1 コア）。
+- **解けない入力**：`'steady'` の Type B は、風が冷たい側に解ける下限があり（[Type B の制約](model/steady/inner-layer.md#steady-type-b)）、`'steady_linear'` には Type B がありません。そこでは `SHEATH_NO_PHYSICAL_SOLUTION` か `SHEATH_NUMERICAL_FAILURE` です。遠方の風は中性・電流 0 の Maxwell 成分の和である必要があります（[適用範囲](model/steady/index.md#steady-limits)）。
+- **面電位を指定した候補**：零電流の根は面電位を 1 つに決めます。面電位を指定した候補が要る方式 B では、`matching_states_at` が、零電流解の外側を固定したまま内層だけを指定した電位で解いた状態を返します（[方式 B](#fixed-combined)）。Type B の根の外側は固定できないので、根が `B` になる条件では方式 A（零電流の根への反復）を使います。
 
 <a id="fixed-reflection"></a>
 
@@ -417,7 +421,7 @@ end if
 - **初回の試行順（`auto`）**：`initial_order` に枝名を空白区切りで渡せます（例：`'B_out B_nw A C'`）。省略時は、有限箱では `solve_finite_column` の既定の探索（0 V で全放出が脱出するなら `C`、そうでなければ `B` の単調解を試し、箱の高さに届かなければ谷のある `A`）、外側領域では `solve_presheath` の `'auto'` と同じ順（[試す順](model/fixed/branches.md#presheath-branches)）です。
 - **更新**：現在の枝を先頭に、それと連続につながる枝を次に試し、残りを続けます。負の面では `A`（谷が面の上）と `C`（面が最低点）は $`E(H^+) = 0`$ でつながる 1 つの零電流の族なので、負の面の `A` は `C` を、`C` は `A`（外側領域では次に `B_nw`）を 2 番目に試します。fold 端の `B_out` は前回の解の `seed` から解き始め、それで収束しなければ初期値なしで解き直します。
 - **零電流の反復と面の電場**：方式 A は面の電場を使いません。観測窓の放出源が数 % 変わるだけで面の解は `A` と `C` の間を移ります（例では 4 % で面電位が約 0.19 V 動く）。計算領域が緩和する前の窓で更新すると、面の電場が内側と食い違ったまま（例：`C` で $`E(H^+) \approx -0.14`$ V/m に対し $`E(H^-) \approx +0.09`$ V/m）でも、その状態の放出が同じ根を返して反復が留まることがあります。最初の更新は内側の電場が落ち着いてから行うか、電場も合わせる [方式 B](#fixed-combined) を使ってください。
-- **checkpoint**：`read_state` は保存した放出源で保存した枝だけを解き直します（fold 端の `B_out` は保存した `seed` から）。`closure` と、外側領域では `presheath_replacement` が、渡した `solver` と一致する必要があります。定常接続モデルの幾何は渡した `solver` のものを使います（面の条件は幾何に依りません）。状態ファイルの版は 4 で、ほかの版のファイルは読みません。
+- **checkpoint**：`read_state` は保存した放出源で保存した枝だけを解き直します（fold 端の `B_out` は保存した `seed` から）。`closure` と、外側領域では `presheath_replacement` が、渡した `solver` と一致する必要があります。閉じ方の名前が違う状態は、`'steady'` と `'steady_linear'` の間でも `SHEATH_INVALID_ARGUMENT` で読みません。状態ファイルの版は 4 で、ほかの版のファイルは読みません。
 
 <a id="fixed-init-from-wall"></a>
 
@@ -457,10 +461,10 @@ call outer%initialize_from_wall(reservoir, solver, plane_height_m, status, messa
 
 ### 方式 B（壁電位を指定した候補）
 
-固定入射モデル（`'finite_column'` と `'presheath'`）でも、各面電位で零電流の条件を外して解いた候補（[壁電位を指定した解](model/fixed/at-wall.md#fixed-reservoir-at-wall)）から、[第 6 節](#combined-matching) と同じ目的関数で選びます。
+固定入射モデル（`'finite_column'` と `'presheath'`）と定常接続モデル（`'steady'` と `'steady_linear'`）でも、各面電位で零電流の条件を外して解いた候補から、[第 6 節](#combined-matching) と同じ目的関数で選びます。候補は、固定入射モデルでは [壁電位を指定した解](model/fixed/at-wall.md#fixed-reservoir-at-wall)、定常接続モデルでは零電流解の外側を固定した内層（[壁電位を指定した解](model/steady/at-wall.md#steady-at-wall)）です。
 
 ```fortran
-call matching_states_at(reservoir, solver, plane_potential_v, candidates, status, message [, seed])
+call matching_states_at(reservoir, solver, plane_potential_v, candidates, status, message [, seed, frozen])
 call select_combined_matching_conditions(candidates, previous, inner_field_v_m, &
     sigma_field_v_m, sigma_current, relaxation, max_step_v, &
     selected_index, target_index, status, message)
@@ -470,8 +474,9 @@ call select_combined_matching_conditions(candidates, previous, inner_field_v_m, 
 | --- | --- |
 | `finite_column` | 面電位が正なら `B`、負なら `C` と、谷の深さの走査で見つかった `A` の全根 |
 | `presheath` | 負なら `C` と `A`、0 V 以上なら `A`・`B_out`（`A` が見つからないときだけ）・`B_nw` |
+| `steady`、`steady_linear` | 外側を固定した内層：谷の深さの走査で見つかった `A` の全根と、面電位が固定した端の電位より低いときの `C` |
 
-- `reservoir` は最新の放出源を `emission` に持つ入力、`solver%closure` が閉じ方を決めます。`seed`（`outer_well_seed`）は外側領域の fold 端の `B_out` を近い谷から継続するときに渡します（有限箱では指定不可）。
+- `reservoir` は最新の放出源を `emission` に持つ入力、`solver%closure` が閉じ方を決めます。`seed`（`outer_well_seed`）は外側領域の fold 端の `B_out` を近い谷から継続するときに渡します（ほかの閉じ方では指定不可）。
 - 候補がなければ長さ 0 の配列と、`SHEATH_NO_PHYSICAL_SOLUTION` または `SHEATH_NUMERICAL_FAILURE` を返します。有限の走査のため、格子より狭い有効な深さの窓や近接した 2 根は見落とすことがあります（[ソルバーの注意](fortran-api.md#fixed-reservoir-solver)）。
 - `select_combined_matching_conditions` は `previous` と `closure` が異なる候補を使いません。
 - 1 電位あたりの計算時間（release・1 コア）は、有限箱（`column_points = 1025`）で 0.3〜0.5 s、外側領域で枝により 1 s 未満〜約 40 s です（大半は解けない枝の失敗を待つ時間です。[ソルバーの目安](fortran-api.md#fixed-reservoir-solver)）。
@@ -480,6 +485,24 @@ call select_combined_matching_conditions(candidates, previous, inner_field_v_m, 
 
 ```bash
 fpm run --example fixed_combined_matching -- presheath
+```
+
+<a id="steady-combined"></a>
+
+#### 定常接続モデルの候補（`frozen`）
+
+定常接続モデルの閉じ方では、候補は零電流解の外側（端に入ってくる電子の表と端の電位）を固定し、内層だけを指定した面電位で解いた状態です（`solve_steady_at_wall` と同じ計算。[Fortran API](fortran-api.md#steady-at-wall)）。
+
+- **`frozen`**：外側を固定する零電流の条件（`fixed_reservoir_matching_conditions`）です。方式 A の `outer%conditions()` か、`solve_steady_layer` の根から `evaluate_matching_conditions` で作った条件を渡します。有効で、`solver%closure` と同じ閉じ方の、枝が `A` か `C` の条件でなければ `SHEATH_INVALID_ARGUMENT` です（定常接続モデル以外の閉じ方に渡した場合も同じ）。Type B の根は、端での電荷の電位に対する傾きが 0 で、外側を固定した内層の上端を決める条件が働かないので受け付けません。省略すると、呼ぶたびに `reservoir` の放出源で零電流解を解いてから固定します。電位の格子を走査するときは、放出源を更新するたびに零電流解を 1 回解き、その条件を格子の全電位で渡します。
+- **候補の中身**：内層の放出源は `reservoir%emission`、入ってくる電子は固定した零電流解の表です。候補は `exterior_inward_*` にその表をそのまま持つので、粒子の注入・反射・除去は零電流の条件と同じ手順です（[定常接続モデルの面の条件](#steady-coupling)）。
+- **成り立つ時間**：候補は、外側が面の変化に応答する前の状態です。外側の応答時間は天体の半径 ÷ 横流れの速さ（月と太陽風で約 5 s）で、観測窓と更新の間隔がそれより十分短いときに使えます。電流が 0 でない候補は、定常接続モデルの定常解ではありません。
+- **零電流の根より上の範囲**：面電位を零電流の根より上げると谷が端へ近づき、谷が端に溶ける電位より上には候補がありません（長さ 0 の配列と `SHEATH_NO_PHYSICAL_SOLUTION`）。太陽風 12 eV・放出 36 µA/m² の根（面電位 3.912 V）では、根の 1.1〜1.2 V 上までです。風が冷たいほど、零電流解での谷と端の差が小さく、この範囲は狭くなります。電位の格子は零電流の根のまわりに取ってください。
+- **上端に残る電荷**：根より上の候補は、内層の上端にイオンの過剰を残します（外側を固定する近似の粗さの目安）。この量は条件に載らないので、確かめるときは同じ電位で `solve_steady_at_wall` を呼び、`top_charge_excess` を見ます。
+
+[example/steady_wall_scan.f90](../example/steady_wall_scan.f90) は、太陽風 12 eV・放出 36 µA/m² の零電流の根の条件を `frozen` に渡し、根のまわり ±0.2 V を 0.05 V 刻みにした 9 つの面電位で候補を集め、根より 2 mV/m 大きい内側電場へ向けて選びます（目標 4.062 V、緩和と上限を適用した採用電位 4.012 V）。
+
+```bash
+fpm run --example steady_wall_scan
 ```
 
 ---
@@ -495,7 +518,7 @@ fpm run --example fixed_combined_matching -- presheath
 - **流出の集計**：各ランクで物理粒子重みを bin 集計し、窓の終わりに全ランクで `allreduce` 合算する。
 - **方式 A の更新**：全ランクが同じ放出源で `outer%update` を呼ぶ（同じバイナリ・入力なら全ランクで同じ根が得られる。念のため `status` を照合すると不一致を検出できる）。
 - **checkpoint**：代表 1 ランクが `write_state` で書き、再開時は全ランクが同じファイルを `read_state` で読む。
-- **方式 B の候補列挙**：電位格子をランク間に分割して `matching_states_at` を並列実行し、候補配列を一定順序で集約してから `select_combined_matching_conditions` を呼ぶ。固定入射モデルでは 1 電位あたり 0.3〜1.2 s 程度かかるため（[第 7 節](#fixed-combined)）、分割の効果が大きい。
+- **方式 B の候補列挙**：電位格子をランク間に分割して `matching_states_at` を並列実行し、候補配列を一定順序で集約してから `select_combined_matching_conditions` を呼ぶ。固定入射モデルでは 1 電位あたり 0.3〜1.2 s 程度かかるため（[第 7 節](#fixed-combined)）、分割の効果が大きい。定常接続モデルでは、全ランクが同じ零電流の条件を `frozen` に渡す。
 
 ### 利用側が担う責務チェックリスト
 

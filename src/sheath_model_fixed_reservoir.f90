@@ -1,10 +1,11 @@
 ! SPDX-License-Identifier: MIT
 !> Sheaths below a fixed far reservoir: branch criterion and the settings of the outer closures.
 !! The reservoir electron distribution and density are fixed at 0 V; no electron normalization is adjusted.
-!! Without an outer region the semi-infinite problem is overdetermined. The default closure carries the
-!! disturbance away across a finite sunlit sphere or disk (sheath_model_projected); the others close it with a
+!! Without an outer region the semi-infinite problem is overdetermined. The default closure connects the layer
+!! to the wind through a magnetized exterior with transverse flow (sheath_model_valley); the others close it with a
 !! finite 0 V column or with a quasi-neutral outer region with electron replacement. The solve_* procedures find
-!! zero-current roots; the *_at_wall procedures prescribe the wall potential and leave the wall current free.
+!! zero-current roots; the *_at_wall procedures prescribe the wall potential and leave the wall current free. For the
+!! steady closures that is solve_steady_at_wall (sheath_model_frozen), which freezes the exterior of a root.
 module sheath_model_fixed_reservoir
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   use sheath_model_constants, only: dp, i32
@@ -16,19 +17,15 @@ module sheath_model_fixed_reservoir
   use sheath_model_fixed_branch, only: classify_fixed_branch
   use sheath_model_finite_column, only: column_solve, column_states_at
   use sheath_model_presheath_core, only: presheath_solve, set_replacement
-  use sheath_model_projected, only: STEADY_DEFAULT_RADIUS_M, STEADY_DEFAULT_TRANSVERSE_SPEED_MPS, &
-      STEADY_DEFAULT_SOLAR_COSINE
   implicit none
   private
   public :: fixed_reservoir_solver, presheath_branch_order
 
-  !> Closure and numerical settings. closure is 'steady_sphere' (default: the steady sheath over the sunlit cap
-  !! of a sphere, solve_steady_sphere with radius_m, transverse_speed_mps and solar_cosine), 'steady_disk' (over a
-  !! uniformly lit disk, solve_steady_disk with radius_m and transverse_speed_mps), 'presheath' (quasi-neutral
-  !! outer region with electron replacement) or 'finite_column' (0 V top at height_m with a free top field). The
-  !! steady geometry defaults to the lunar radius, the E cross B drift of a 468 km/s wind at 45 degrees to the field
-  !! (330.9 km/s) and the Sun at the zenith (STEADY_DEFAULT_*); the steady closures have no numerical settings
-  !! here. The numerical settings have the
+  !> Closure and numerical settings. closure is 'steady' (default: the inner layer of the steady connected model,
+  !! solve_steady_layer with the nonlinear edge condition), 'steady_linear' (the same layer with the linear
+  !! exterior), 'presheath' (quasi-neutral outer region with electron replacement) or 'finite_column' (0 V top at
+  !! height_m with a free top field). The steady layers do not depend on the size of the body or on the transverse
+  !! flow, and the steady closures have no numerical settings here. The numerical settings have the
   !! defaults of the Python keywords: points/order of solve_finite_column, nodes/order/far_tau of solve_presheath,
   !! and ratio_tolerance/scan_points of classify_branch. presheath_nodes counts the outer collocation nodes: of the
   !! B_out turning region between the valley and a fold edge, or of the whole outer profile for A with a positive
@@ -43,10 +40,7 @@ module sheath_model_fixed_reservoir
   !! above 0 V over a valley at or below 0 V. It also puts the outer profile of A and C on presheath_nodes nodes, and
   !! continues a fold-edge B_out on presheath_nodes - 1 more beyond the valley.
   type :: fixed_reservoir_solver
-    character(len=13) :: closure = 'steady_sphere'
-    real(dp) :: radius_m = STEADY_DEFAULT_RADIUS_M
-    real(dp) :: transverse_speed_mps = STEADY_DEFAULT_TRANSVERSE_SPEED_MPS
-    real(dp) :: solar_cosine = STEADY_DEFAULT_SOLAR_COSINE
+    character(len=13) :: closure = 'steady'
     real(dp) :: height_m = 0.0_dp
     integer :: column_points = 2049
     integer :: column_order = 80

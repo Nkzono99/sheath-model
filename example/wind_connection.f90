@@ -17,7 +17,7 @@ program wind_connection
   type(lambertian_spectrum) :: full
   type(connection_options) :: opt
   type(connection_result) :: s
-  type(high_mach_valley) :: valley
+  type(inner_layer) :: valley
   type(energy_barriers) :: ref
   type(magnetic_connection) :: line
   type(ballistic_source) :: source
@@ -118,13 +118,13 @@ program wind_connection
   end block
   ! An estimate for a separated inner minimum and uniform ion density.
   ! Neither constraint is needed for the time evolution.
-  call estimate_high_mach_valley(wind, valley, status, message)
+  call solve_steady_layer(wind, valley, status, message)
   if (status == SHEATH_OK) then
-    print '(a,f12.6)', 'High Mach edge vs wind [V]      ', valley%edge_potential_v
-    print '(a,f12.6)', 'High Mach wall vs wind [V]      ', valley%wall_potential_v
-    print '(a,f12.6)', 'High Mach wall vs edge [V]      ', valley%wall_potential_v - valley%edge_potential_v
-    print '(a,f12.6)', 'High Mach minimum height [m]    ', valley%minimum_height_m
-    print '(a,f12.6)', 'High Mach wall field [V/m]      ', valley%electric_field_v_m(1)
+    print '(a,f12.6)', 'Steady layer edge vs wind [V]   ', valley%edge_potential_v
+    print '(a,f12.6)', 'Steady layer wall vs wind [V]   ', valley%wall_potential_v
+    print '(a,f12.6)', 'Steady layer wall vs edge [V]   ', valley%wall_potential_v - valley%edge_potential_v
+    print '(a,f12.6)', 'Steady layer minimum height [m] ', valley%minimum_height_m
+    print '(a,f12.6)', 'Steady layer wall field [V/m]   ', valley%electric_field_v_m(1)
     print '(a,f12.6)', 'Ion density change estimate [%] ', 100*valley%ion_density_change
     ! Conditional test for an exterior depending on z/t. Use separated
     ! incident velocities and allow 1.e-5 thermal speeds of uncertainty.
@@ -154,7 +154,7 @@ program wind_connection
       end if
     end block
   else
-    print '(a)', 'High Mach inner valley unresolved'
+    print '(a)', 'Steady inner layer unresolved'
   end if
 
   opt = connection_options(velocity_cells=768, outer_step_debye=4.0_dp, track_emission=tracking /= '')

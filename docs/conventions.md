@@ -100,7 +100,7 @@ Fortran の公開手続きは例外を投げず、プロセス終了（`stop`）
 **失敗時の出力と `message` の長さ**：
 
 - 単一の結果型は `valid = .false.`、プロファイル結果の配列成分は未確保になります。
-- 候補配列は、$`J_z = 0`$ の `solve_equilibrium_candidates`、`matching_states_at`、固定入射モデルの `solve_finite_column_at_wall`・`solve_presheath_at_wall` では**長さ 0 で確保済み**、$`E_H`$ 指定の `solve_prescribed_field_candidates` では**未確保**になります（[Fortran API](fortran-api.md#求解メソッド)）。
+- 候補配列は、$`J_z = 0`$ の `solve_equilibrium_candidates`、`matching_states_at`、固定入射モデルの `solve_finite_column_at_wall`・`solve_presheath_at_wall`、定常接続モデルの `solve_steady_at_wall` では**長さ 0 で確保済み**、$`E_H`$ 指定の `solve_prescribed_field_candidates` では**未確保**になります（[Fortran API](fortran-api.md#求解メソッド)）。
 - `message` は渡した文字列長で切り詰められます。通常は **256 文字以上**、試行した Type ごとの理由を連結する [`sheath_matching_iteration`](coupling.md#外部解を更新する) では **512 文字程度** を推奨します。
 
 ### Python（例外方式）
@@ -110,7 +110,7 @@ Python API は失敗を例外で通知します。
 | 例外 | 発生する場面 |
 | --- | --- |
 | `SearchFailure` | `SheathSolver` による Zhao モデルの探索失敗。診断オブジェクトを `exc.diagnostics` に保持する |
-| `ArithmeticError` | 定常接続モデル（`solve_steady_sphere`, `solve_steady_disk`）と固定入射モデルのプロファイルソルバー（`solve_finite_column`, `solve_presheath`）で解が見つからない（物理条件による棄却と数値探索の失敗の両方。理由は文に書く。[Python API](python-api.md#steady-connection)、[固定入射モデル](python-api.md#fixed-reservoir)） |
+| `ArithmeticError` | 定常接続モデル（`solve_steady_layer`, `solve_steady_exterior`, `solve_steady_sphere`, `solve_steady_disk`）と固定入射モデルのプロファイルソルバー（`solve_finite_column`, `solve_presheath`）で解が見つからない（物理条件による棄却と数値探索の失敗の両方。理由は文に書く。[Python API](python-api.md#steady-connection)、[固定入射モデル](python-api.md#fixed-reservoir)）。壁電位を指定する `solve_steady_at_wall` は、内層がないとき例外ではなく空のタプルを返す |
 | `ValueError` / `TypeError` | 引数の値域外・型不一致・物理制約違反 |
 
 ---

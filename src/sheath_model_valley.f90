@@ -1,10 +1,11 @@
 ! SPDX-License-Identifier: MIT
-!> Large ion Mach number limit of a collisionless connection with an inner
-!! minimum. At constant ion density the Cauchy transform of the electron
-!! VDF is transported along the same characteristics as f. Match both
-!! parts of its boundary value on each incident orbit.
+!> Inner layer of the steady connected model: a floating Debye layer
+!! under constant ion density. At constant ion density the Cauchy
+!! transform of the electron VDF is transported along the same
+!! characteristics as f. Match both parts of its boundary value on each
+!! incident orbit.
 module sheath_model_valley
-  use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+  use, intrinsic :: ieee_arithmetic, only: ieee_is_finite, ieee_value, ieee_quiet_nan
   use sheath_model_constants, only: dp, i32, pi, eps0, qe, electron_mass
   use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT, SHEATH_NUMERICAL_FAILURE, &
       SHEATH_NO_PHYSICAL_SOLUTION
@@ -16,36 +17,57 @@ module sheath_model_valley
   use sheath_model_numerics, only: solve_guarded_linear_system
   implicit none
   private
-  public :: inner_layer, high_mach_valley, estimate_high_mach_valley, similarity_drop_lower_bound
+  public :: inner_layer, solve_steady_layer, similarity_drop_lower_bound
   ! Shared internally with the projected steady sheath.
   public :: valley_model, fit_valley, incident, panels
+  ! Shared internally with the exterior of the nonlinear edge condition.
+  public :: emitted_vdf
 
-  !> Voltages relative to the unperturbed wind. Speeds are positive
-  !! inward. The nodes and weights integrate over speed at the edge.
+  !> Floating Debye layer, voltages relative to the unperturbed wind.
+  !! exterior is the edge condition the layer was solved with, 'nonlinear'
+  !! or 'linear' (solve_steady_layer).
+  !! branch is 'A' (the lowest potential is a minimum inside the layer, at
+  !! minimum_height_m), 'C' (the potential rises from the wall:
+  !! minimum_height_m is zero, minimum_potential_v equals wall_potential_v
+  !! and the full emitted flux escapes) or 'B' (the potential falls from the
+  !! wall to the edge: minimum_potential_v equals edge_potential_v and
+  !! minimum_height_m is the last z_m). The minimum belongs to the inner
+  !! layer, so it can be above the undisturbed wind. escaping_flux_m2_s is
+  !! the emitted flux that crosses it.
+  !! In branch B the exterior returns the slowest of the escaping emitted
+  !! electrons to the edge. returned_flux_m2_s is their flux and
+  !! returned_speed_mps the inward speed at the edge below which the
+  !! incident electrons are these; both are zero in the other branches. The
+  !! wall current vanishes with the wind flux plus returned_flux_m2_s
+  !! entering and escaping_flux_m2_s leaving.
+  !! Speeds are positive inward. The nodes and weights integrate over speed
+  !! at the edge; wind_inward_speed_mps is the speed in the unperturbed wind
+  !! of the orbit that enters at each node (with the linear exterior, to
+  !! first order in the edge perturbation). It is NaN at the nodes of
+  !! returned emitted electrons, and negative where the orbit left the wind
+  !! moving outward and was overtaken by the disturbance.
   !! ion_density_change is the largest |n_i/n_0 - 1| the steady ion
   !! law would give at these voltages, a check on assuming n_i constant.
-  !! The minimum belongs to the inner layer, so it can be above
-  !! the undisturbed wind. A minimum at height zero means a rising
-  !! layer with no returning emission. The grid covers the wall to within 1.e-4
-  !! of the edge-to-minimum voltage span. E is positive outward.
+  !! The grid covers the wall to within 1.e-4 of the edge-to-minimum
+  !! voltage span (within 1.e-3 of the wall-to-edge span in branch B, where
+  !! the approach to the edge is algebraic). E is positive outward.
+  !! similarity_minimum_excluded tests, for branch A with the nonlinear
+  !! exterior, the additional hypothesis of a smooth constant-density
+  !! exterior depending only on z/t. True rules out matching at an interior
+  !! global minimum under these assumptions. False gives no conclusion and
+  !! is also returned where the test is not made. This test is numerical
+  !! and specific to this candidate. It does not apply to finite Debye length.
   type :: inner_layer
+    character(len=9) :: exterior = ''
+    character(len=1) :: branch = ''
     real(dp) :: edge_potential_v, minimum_potential_v, wall_potential_v, minimum_height_m
     real(dp) :: escaping_flux_m2_s, ion_density_change
-    real(dp), allocatable :: inward_speed_mps(:), speed_weights_mps(:), inward_vdf_s_m4(:)
+    real(dp) :: returned_flux_m2_s = 0.0_dp, returned_speed_mps = 0.0_dp
+    real(dp), allocatable :: inward_speed_mps(:), speed_weights_mps(:), inward_vdf_s_m4(:), wind_inward_speed_mps(:)
+    logical :: similarity_minimum_excluded = .false.
     real(dp), allocatable :: z_m(:), potential_v(:), electric_field_v_m(:)
     real(dp), allocatable :: electron_density_m3(:), emitted_electron_density_m3(:)
   end type inner_layer
-
-  !> Nonlinear incident-orbit constraint.
-  !! similarity_minimum_excluded tests the additional hypothesis of a
-  !! smooth constant-density exterior depending only on z/t. True rules
-  !! out matching at an interior global minimum under these assumptions.
-  !! False gives no conclusion. This test is numerical and specific to
-  !! this candidate. It does not apply to finite Debye length.
-  type, extends(inner_layer) :: high_mach_valley
-    real(dp), allocatable :: wind_inward_speed_mps(:)
-    logical :: similarity_minimum_excluded
-  end type high_mach_valley
 
   type :: valley_model
     integer :: order
@@ -64,6 +86,40 @@ module sheath_model_valley
 
   integer, parameter :: intervals = 128
   real(dp), parameter :: inner(*) = [0.0_dp, 0.0001_dp, 0.003_dp, 0.04_dp, 0.2_dp, 0.6_dp, 1.0_dp]
+  ! The linear exterior resolves the integrable logarithm at the change of origin.
+  real(dp), parameter :: linear_inner(*) = [inner(:size(inner) - 1), 0.92_dp, 0.99_dp, 0.999_dp, 0.9999_dp, &
+      0.99999_dp, 0.999999_dp, 1.0_dp]
+  ! Starts (scale of the incident speed shift, a, b) of the two branches: an inner valley, then a wall minimum.
+  real(dp), parameter :: starts(3, 4) = reshape([0.3_dp, 0.25_dp, 0.4_dp, 0.1_dp, 0.4_dp, 0.5_dp, &
+      0.15_dp, 0.0_dp, 1.35_dp, 0.05_dp, 0.0_dp, 0.55_dp], [3, 4])
+  ! Last starts of the inner valley, for a valley that nearly merges into the edge (cold wind, small b).
+  real(dp), parameter :: shallow_starts(3, 2) = reshape([0.1_dp, 1.5_dp, 0.03_dp, 0.1_dp, 1.5_dp, 0.003_dp], [3, 2])
+  ! Edge-to-valley speeds b tried from the marginal layer, and the limit c of the returned electrons that stands
+  ! for none in it.
+  real(dp), parameter :: marginal_drops(*) = [0.05_dp, 0.02_dp, 0.008_dp, 0.003_dp]
+  real(dp), parameter :: marginal_limit = 1.e-6_dp
+  ! The marginal layer stands for an unresolved shallow valley up to this excess of the phase-space density
+  ! ratio. Its wind map then folds below a speed of the order of the valley speed b, which stays under
+  ! marginal_fold.
+  real(dp), parameter :: marginal_ratio = 2.5e-3_dp, marginal_fold = 2.e-2_dp
+  ! Below this excess the starts from the marginal layer are the only further ones tried.
+  real(dp), parameter :: marginal_seeded = 0.05_dp
+
+  !> Grids of the layer with returned emitted electrons (branch B): wind speeds above the limit c (s = u - c),
+  !! returned speeds x = u/c and outgoing emitted speeds q, with the principal-value matrices on s and x. gram is
+  !! transpose(hw) times hw, from which the normal equations of the wind are assembled.
+  type :: returned_model
+    real(dp), allocatable :: s_edges(:), s(:), ws(:), hw(:, :), gram(:, :), x_edges(:), x(:), wx(:), hx(:, :)
+    real(dp), allocatable :: q_edges(:), q(:), wq(:)
+  end type returned_model
+
+  !> One evaluation of the branch B equations: the band (c, p), a = wall minus edge, the distributions on the
+  !! three grids and the residuals.
+  type :: returned_state
+    logical :: finite = .false.
+    real(dp) :: c, a, p(5), neutrality, current, edge
+    real(dp), allocatable :: u(:), shift(:), fw(:), df(:), dr(:), t(:), wt(:), fb(:), g(:), wind(:), band(:)
+  end type returned_state
 
 contains
 
@@ -128,45 +184,60 @@ contains
     if (size(d) == 3) comparison = comparison*(max(0.0_dp, d(3) - 2*error)/(d(2) + d(3)))
   end function comparison
 
-  !> Estimate a separated valley for a locally stationary Debye layer.
-  !! Assumes normal or negligible B, a quasineutral exterior, and no
-  !! returning exterior orbits on the incident side. Integrate Poisson
-  !! on both sides of the minimum. This cannot establish existence of
-  !! the exterior profile or its stability.
-  subroutine estimate_high_mach_valley(input, result, status, message)
+  !> Zero-current inner layer of the steady connected model. Assumes
+  !! normal or negligible B, constant ion density, a quasineutral exterior
+  !! and a locally stationary Debye layer, and integrates Poisson through
+  !! the layer. exterior selects the condition on the electrons that enter
+  !! at the sheath edge. 'nonlinear' (default): each incident orbit leads
+  !! back to the unperturbed wind and carries both f and its Cauchy
+  !! transform; no geometry, elapsed time or outer potential enters, and a
+  !! root that would need incident orbits returning from the exterior is
+  !! rejected. 'linear': the steady linear response of the exterior without
+  !! incoming modes, on which solve_steady_sphere and solve_steady_disk
+  !! build their exterior. A root cannot establish existence of the
+  !! exterior profile or its stability.
+  subroutine solve_steady_layer(input, result, status, message, exterior)
     type(fixed_reservoir_input), intent(in) :: input
-    type(high_mach_valley), intent(out) :: result
+    type(inner_layer), intent(out) :: result
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
+    character(len=*), intent(in), optional :: exterior
     type(valley_model) :: m
-    call fit_valley(input, m, result, status, message)
-  end subroutine estimate_high_mach_valley
+    logical :: linear
+    linear = .false.
+    if (present(exterior)) then
+      status = SHEATH_INVALID_ARGUMENT
+      message = 'exterior must be nonlinear or linear.'
+      if (trim(exterior) /= 'nonlinear' .and. trim(exterior) /= 'linear') return
+      linear = trim(exterior) == 'linear'
+    end if
+    call fit_valley(input, linear, m, result, status, message)
+  end subroutine solve_steady_layer
 
-  subroutine fit_valley(input, m, result, status, message)
+  subroutine fit_valley(input, linear_exterior, m, result, status, message)
     type(fixed_reservoir_input), intent(in) :: input
+    logical, intent(in) :: linear_exterior
     type(valley_model), intent(out) :: m
-    class(inner_layer), intent(out) :: result
+    type(inner_layer), intent(out) :: result
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
-    class(inner_layer), allocatable :: coarse
+    type(inner_layer) :: coarse
     real(dp) :: cutoff, r(3), energy, pressure, ratio(3), field_unit
     integer :: j
+    integer(i32) :: first_status
+    character(len=len(message)) :: first_message
 
     call validate_connection_wind(input, status, message)
     if (status /= SHEATH_OK) return
     m%n0 = input%ion_density_m3
     j = lbound(input%electrons, 1) + maxloc(input%electrons%density_m3, dim=1) - 1
     m%temp = input%electrons(j)%temperature_ev
-    allocate (coarse, mold=result)
-    select type (result)
-    type is (inner_layer)
-      m%linear_exterior = .true.
-      ! Resolve the integrable logarithm at the change of origin.
-      m%inner = [inner(:size(inner) - 1), .92_dp, .99_dp, .999_dp, .9999_dp, .99999_dp, .999999_dp, 1._dp]
-    type is (high_mach_valley)
-      m%linear_exterior = .false.
+    m%linear_exterior = linear_exterior
+    if (linear_exterior) then
+      m%inner = linear_inner
+    else
       m%inner = inner
-    end select
+    end if
     m%v0 = sqrt(qe*m%temp/input%electron_mass_kg)
     m%drift = input%ion_entry_speed_mps/m%v0
     m%fraction = input%electrons%density_m3/m%n0
@@ -175,7 +246,7 @@ contains
     m%far_stress = dot_product(m%fraction, m%mean**2 + m%sigma**2)
     call m%source%initialize(input%emission, input%electron_mass_kg, m%n0*m%v0)
     status = SHEATH_INVALID_ARGUMENT
-    message = 'A high Mach valley requires positive emission.'
+    message = 'A steady layer requires positive emission.'
     if (m%source%total <= 0) return
     cutoff = maxval(m%mean + 8.5_dp*m%sigma)
     m%tail = [0.0003_dp, 0.01_dp, 0.08_dp, 0.25_dp, 0.75_dp, 1.5_dp, 3.0_dp, 5.0_dp, 8.0_dp]
@@ -183,23 +254,19 @@ contains
       m%tail = [m%tail, 1.5_dp*m%tail(size(m%tail))]
     end do
     call resolve_beams(m)
-    m%order = 12
-    call solve(m, coarse, status, message)
-    if (status /= SHEATH_OK) return
-    m%order = 16
-    call solve(m, result, status, message)
+    call both(.false.)
+    if (status /= SHEATH_OK .and. .not. linear_exterior) then
+      ! Next to the transition between A and B neither a valley nor returned electrons are resolved.
+      first_status = status
+      first_message = message
+      call both(.true.)
+      if (status /= SHEATH_OK) then
+        status = first_status
+        message = first_message
+      end if
+    end if
     if (status /= SHEATH_OK) return
     r = [result%edge_potential_v, result%minimum_potential_v, result%wall_potential_v]
-    field_unit = sqrt(m%temp*qe*m%n0/eps0)
-    if (.not. (abs(coarse%edge_potential_v - r(1)) <= 1.e-5_dp + 5.e-4_dp*abs(r(1)) .and. &
-        agree(coarse%potential_v, result%potential_v, 1.e-5_dp) .and. agree(coarse%z_m, result%z_m, 1.e-5_dp) .and. &
-        agree(coarse%electric_field_v_m, result%electric_field_v_m, 5.e-4_dp*field_unit) .and. &
-        agree(coarse%electron_density_m3, result%electron_density_m3, 5.e-4_dp*m%n0) .and. &
-        agree(coarse%emitted_electron_density_m3, result%emitted_electron_density_m3, 5.e-4_dp*m%n0))) then
-      status = SHEATH_NUMERICAL_FAILURE
-      message = 'High Mach valley is sensitive to velocity quadrature.'
-      return
-    end if
     energy = input%ion_mass_kg*input%ion_entry_speed_mps**2/(2*qe)
     pressure = input%ion_temperature_ev*input%ion_pressure_factor
     do j = 1, 3
@@ -211,14 +278,75 @@ contains
       return
     end if
     result%ion_density_change = maxval(abs(ratio - 1))
-    select type (result)
-    type is (high_mach_valley)
-      select type (coarse)
-      type is (high_mach_valley)
-        result%similarity_minimum_excluded = coarse%similarity_minimum_excluded .and. result%similarity_minimum_excluded
-      end select
-    end select
+    result%similarity_minimum_excluded = coarse%similarity_minimum_excluded .and. result%similarity_minimum_excluded
+
+  contains
+
+    !> Solve at both quadrature orders and require agreement; marginal takes the marginal layer instead. The
+    !! two orders run together when built with OpenMP and given more than one thread.
+    subroutine both(marginal)
+!$    use omp_lib, only: omp_get_max_threads
+      logical, intent(in) :: marginal
+      type(valley_model) :: models(2)
+      type(inner_layer) :: layers(2)
+      integer(i32) :: codes(2)
+      character(len=len(message)) :: texts(2)
+      integer :: k
+      logical :: together
+      models = m
+      models%order = [12, 16]
+      m%order = 16
+      together = .false.
+!$    together = omp_get_max_threads() > 1
+      if (together) then
+        !$omp parallel do schedule(static, 1)
+        do k = 1, 2
+          call at_order(models(k), marginal, layers(k), codes(k), texts(k))
+        end do
+        !$omp end parallel do
+      else
+        call at_order(models(1), marginal, layers(1), codes(1), texts(1))
+        codes(2) = codes(1)
+        texts(2) = texts(1)
+        if (codes(1) == SHEATH_OK) call at_order(models(2), marginal, layers(2), codes(2), texts(2))
+      end if
+      k = merge(2, 1, codes(1) == SHEATH_OK)
+      status = codes(k)
+      message = texts(k)
+      if (status /= SHEATH_OK) return
+      coarse = layers(1)
+      result = layers(2)
+      field_unit = sqrt(m%temp*qe*m%n0/eps0)
+      if (coarse%branch /= result%branch) then
+        status = SHEATH_NUMERICAL_FAILURE
+        message = 'Inner branch is sensitive to velocity quadrature.'
+        return
+      end if
+      if (.not. (abs(coarse%edge_potential_v - result%edge_potential_v) <= 1.e-5_dp &
+          + 5.e-4_dp*abs(result%edge_potential_v) .and. &
+          agree(coarse%potential_v, result%potential_v, 1.e-5_dp) .and. agree(coarse%z_m, result%z_m, 1.e-5_dp) .and. &
+          agree(coarse%electric_field_v_m, result%electric_field_v_m, 5.e-4_dp*field_unit) .and. &
+          agree(coarse%electron_density_m3, result%electron_density_m3, 5.e-4_dp*m%n0) .and. &
+          agree(coarse%emitted_electron_density_m3, result%emitted_electron_density_m3, 5.e-4_dp*m%n0))) then
+        status = SHEATH_NUMERICAL_FAILURE
+        message = 'Steady layer is sensitive to velocity quadrature.'
+      end if
+    end subroutine both
   end subroutine fit_valley
+
+  !> The layer at the quadrature order of m: the root search, or the marginal layer.
+  subroutine at_order(m, marginal, result, status, message)
+    type(valley_model), intent(in) :: m
+    logical, intent(in) :: marginal
+    type(inner_layer), intent(out) :: result
+    integer(i32), intent(out) :: status
+    character(len=*), intent(out) :: message
+    if (marginal) then
+      call marginal_layer(m, result, status, message)
+    else
+      call solve(m, result, status, message)
+    end if
+  end subroutine at_order
 
   pure logical function agree(coarse, fine, atol)
     real(dp), intent(in) :: coarse(:), fine(:), atol
@@ -417,45 +545,221 @@ contains
     end associate
   end subroutine evaluate
 
+  !> An inner valley (A), a layer rising from the wall (C), or a layer falling to the edge with emitted electrons
+  !! returned by the exterior (B). With the nonlinear exterior the marginal layer decides which of A and B to try
+  !! first: its valley lies on the edge and nothing returns, and the phase-space density of the slowest emitted
+  !! electrons over that of the slowest wind electrons there is above one on the side of A and below one on the
+  !! side of B. There is no marginal layer in a warm wind (A) or under weak emission (C). The first root that
+  !! passes the physical tests is returned; the first failure is reported when none does. Each of A and C has two
+  !! fixed starts, because a narrow drifting component can make the first Newton step ill-conditioned. The
+  !! nonlinear equations can also converge to a root with returning incident orbits or not at all from these.
+  !! Where a marginal layer exists, a cold wind has brought the valley close to the edge: its incident speeds and
+  !! barrier with a small edge-to-valley drop start the next attempts. The root of the linear exterior on the same
+  !! grid is also close to the physical one and starts a further attempt. The last starts have a small
+  !! edge-to-valley drop and the default profile.
   subroutine solve(m, result, status, message)
     type(valley_model), intent(in) :: m
-    class(inner_layer), intent(out) :: result
+    type(inner_layer), intent(out) :: result
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
-    type(trial) :: s
-    logical :: converged
+    type(valley_model) :: linear
+    type(returned_model) :: r
+    type(returned_state) :: edge
+    type(trial) :: s, seed
+    type(inner_layer) :: layer
+    real(dp) :: found(2, 2*size(starts, 2) + size(shallow_starts, 2) + size(marginal_drops)), seeds(2, size(starts, 2))
+    real(dp), allocatable :: y(:)
+    real(dp) :: ratio
+    integer :: nfound, nseeds, k
+    integer(i32) :: code
+    character(len=len(message)) :: text
+    logical :: converged, rejected, done, marginal, near
 
-    ! Retry a smaller incident speed shift if a narrow beam defeats
-    ! the first iteration. Test admissibility only after convergence.
-    call iterate(m, 0.3_dp, 0.25_dp, 0.4_dp, s, converged)
-    if (.not. converged) call iterate(m, 0.1_dp, 0.4_dp, 0.5_dp, s, converged)
     status = SHEATH_NUMERICAL_FAILURE
-    message = 'No resolved high Mach inner valley from the incident characteristic equations.'
-    if (m%linear_exterior .and. .not. converged) then
-      message = 'No resolved rising layer or inner valley in the linear exterior model.'
-      call iterate(m, 0.15_dp, 0.0_dp, 1.35_dp, s, converged)
-      if (.not. converged) call iterate(m, 0.05_dp, 0.0_dp, 0.55_dp, s, converged)
+    message = 'No resolved layer from the edge conditions.'
+    rejected = .false.
+    nfound = 0
+    marginal = .false.
+    if (.not. m%linear_exterior) then
+      call returned_setup(m, r)
+      call returned_marginal(m, r, ratio, y, edge, marginal)
+      if (marginal .and. ratio < 1) then
+        call returned_solve(m, r, layer, code, text, y)
+        call keep()
+        if (code == SHEATH_OK) return
+      end if
     end if
-    if (converged) call candidate(m, s, result, status, message)
+    ! So close to the transition the valley is reached from the marginal layer first.
+    near = .false.
+    if (marginal) near = ratio < 1 + marginal_seeded
+    if (near) then
+      call seeded(done)
+      if (done) return
+      ! The marginal layer stands for a valley these starts do not resolve.
+      if (ratio < 1 + marginal_ratio) return
+    end if
+    do k = 1, size(starts, 2)
+      call iterate(m, starts(1, k), starts(2, k), starts(3, k), s, converged)
+      if (.not. converged) cycle
+      call accept(done)
+      if (done) return
+    end do
+    if (m%linear_exterior) then
+      call shallow(done)
+      return
+    end if
+    if (near) return
+    if (marginal) then
+      call seeded(done)
+      if (done) return
+    end if
+    linear = m
+    linear%linear_exterior = .true.
+    linear%inner = linear_inner
+    nseeds = 0
+    do k = 1, size(starts, 2)
+      call iterate(linear, starts(1, k), starts(2, k), starts(3, k), seed, converged)
+      if (.not. converged) cycle
+      if (known(seed, seeds, nseeds)) cycle
+      call iterate(m, 0.0_dp, seed%a, seed%b, s, converged, seed%u, seed%initial - seed%u)
+      if (.not. converged) cycle
+      call accept(done)
+      if (done) return
+    end do
+    call shallow(done)
+    if (done .or. marginal) return
+    ! No marginal layer was found: a falling layer is unlikely, and is the last attempt.
+    call returned_solve(m, r, layer, code, text)
+    call keep()
+
+  contains
+
+    !> Return a falling layer when it passed, keep the first failure otherwise.
+    subroutine keep()
+      if (code == SHEATH_OK) then
+        result = layer
+        status = code
+        message = text
+      else if (.not. rejected) then
+        status = code
+        message = text
+        rejected = .true.
+      end if
+    end subroutine keep
+
+    !> Starts from the marginal layer with a small edge-to-valley speed.
+    subroutine seeded(done)
+      logical, intent(out) :: done
+      integer :: j
+      real(dp) :: b
+      done = .false.
+      ! The valley deepens with the ratio: begin with the nearer drops.
+      do j = 1, size(marginal_drops)
+        b = marginal_drops(merge(j, size(marginal_drops) + 1 - j, ratio > 1.01_dp))
+        call iterate(m, 0.0_dp, edge%a + 0.5_dp*b*b, b, s, converged, edge%u, edge%shift)
+        if (converged) call accept(done)
+        if (converged .and. done) return
+      end do
+    end subroutine seeded
+
+    subroutine shallow(done)
+      logical, intent(out) :: done
+      integer :: j
+      done = .false.
+      do j = 1, size(shallow_starts, 2)
+        call iterate(m, shallow_starts(1, j), shallow_starts(2, j), shallow_starts(3, j), s, converged)
+        if (converged) call accept(done)
+        if (converged .and. done) return
+      end do
+    end subroutine shallow
+
+    !> Test a converged root once: return it when it passes, keep the first failure otherwise.
+    subroutine accept(done)
+      logical, intent(out) :: done
+      type(inner_layer) :: layer
+      character(len=len(message)) :: text
+      integer(i32) :: code
+      done = .false.
+      if (known(s, found, nfound)) return
+      call candidate(m, s, layer, code, text)
+      if (code == SHEATH_OK) then
+        result = layer
+        status = code
+        message = text
+        done = .true.
+      else if (.not. rejected) then
+        status = code
+        message = text
+        rejected = .true.
+      end if
+    end subroutine accept
   end subroutine solve
 
-  subroutine iterate(m, shift, a, b, s, converged)
+  !> True when the barriers (a, b) of state are already in list; otherwise they are added.
+  logical function known(state, list, count)
+    type(trial), intent(in) :: state
+    real(dp), intent(inout) :: list(:, :)
+    integer, intent(inout) :: count
+    integer :: j
+    known = .true.
+    do j = 1, count
+      if (abs(state%a - list(1, j)) <= 1.e-9_dp + 1.e-7_dp*abs(list(1, j)) .and. &
+          abs(state%b - list(2, j)) <= 1.e-9_dp + 1.e-7_dp*abs(list(2, j))) return
+    end do
+    known = .false.
+    count = count + 1
+    list(:, count) = [state%a, state%b]
+  end function known
+
+  !> Piecewise linear y(x) at t, held constant outside the ascending x.
+  pure function interpolate(x, y, t) result(value)
+    real(dp), intent(in) :: x(:), y(:), t(:)
+    real(dp) :: value(size(t))
+    integer :: i, j, n
+    n = size(x)
+    j = 1
+    do i = 1, size(t)
+      if (t(i) <= x(1)) then
+        value(i) = y(1)
+      else if (t(i) >= x(n)) then
+        value(i) = y(n)
+      else
+        do while (x(j + 1) < t(i))
+          j = j + 1
+        end do
+        do while (x(j) > t(i))
+          j = j - 1
+        end do
+        value(i) = y(j) + (y(j + 1) - y(j))*(t(i) - x(j))/(x(j + 1) - x(j))
+      end if
+    end do
+  end function interpolate
+
+  !> Newton iteration from a start. shift is the scale of the default profile of the incident speed shift; with
+  !! seed_u and seed_shift the start is that shift as a function of the node speed instead.
+  subroutine iterate(m, shift, a, b, s, converged, seed_u, seed_shift)
     type(valley_model), intent(in) :: m
     real(dp), intent(in) :: shift, a, b
     type(trial), intent(out) :: s
     logical, intent(out) :: converged
+    real(dp), intent(in), optional :: seed_u(:), seed_shift(:)
     type(trial) :: test
-    real(dp), allocatable :: x(:), r(:), rp(:), rm(:), jac(:, :), h(:), scale(:), step(:), u(:), w(:)
+    real(dp), allocatable :: x(:), r(:), rp(:), rm(:), jac(:, :), h(:), scale(:), step(:), u(:), w(:), start(:)
     integer :: j, n, iter, k
     logical :: ok, wall_minimum
 
     wall_minimum = a <= 0
     converged = .false.
     call panels([b*m%inner, b + m%tail], m%order, u, w)
-    if (wall_minimum) then
-      x = [shift/(u + 0.85_dp), log(b)]
+    if (present(seed_u) .and. present(seed_shift)) then
+      start = interpolate(seed_u, seed_shift, u)
     else
-      x = [shift/(u + 0.85_dp), log(a), log(b)]
+      start = shift/(u + 0.85_dp)
+    end if
+    if (wall_minimum) then
+      x = [start, log(b)]
+    else
+      x = [start, log(a), log(b)]
     end if
     n = size(x)
     allocate (r(n + 1), rp(n + 1), rm(n + 1), jac(n + 1, n), h(n), scale(n), step(n))
@@ -499,7 +803,7 @@ contains
   subroutine candidate(m, s, result, status, message)
     type(valley_model), intent(in) :: m
     type(trial), intent(in) :: s
-    class(inner_layer), intent(out) :: result
+    type(inner_layer), intent(out) :: result
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
     integer :: n
@@ -533,12 +837,12 @@ contains
     result%inward_speed_mps = s%u*m%v0
     result%speed_weights_mps = s%w*m%v0
     result%inward_vdf_s_m4 = s%f*(m%n0/m%v0)
-    select type (result)
-    type is (high_mach_valley)
-      result%wind_inward_speed_mps = s%initial*m%v0
-      result%similarity_minimum_excluded = excludes_minimum(m%fraction, m%mean, m%sigma, m%source, m%temp, &
-          s%u, s%w, s%initial, s%f, s%q, s%flux, s%a, s%b)
-    end select
+    result%exterior = merge('linear   ', 'nonlinear', m%linear_exterior)
+    result%branch = merge('A', 'C', s%a > 0)
+    result%wind_inward_speed_mps = s%initial*m%v0
+    result%similarity_minimum_excluded = .false.
+    if (.not. m%linear_exterior .and. s%a > 0) result%similarity_minimum_excluded = &
+        excludes_minimum(m%fraction, m%mean, m%sigma, m%source, m%temp, s%u, s%w, s%initial, s%f, s%q, s%flux, s%a, s%b)
     message = ''
     status = SHEATH_OK
   end subroutine candidate
@@ -549,7 +853,7 @@ contains
   subroutine inner_profile(m, s, result, ok)
     type(valley_model), intent(in) :: m
     type(trial), intent(in) :: s
-    class(inner_layer), intent(inout) :: result
+    type(inner_layer), intent(inout) :: result
     logical, intent(out) :: ok
     integer, parameter :: n = 2*intervals
     real(dp) :: h(-n:n), y(-n:n), c(0:n), sw(-n:n), ph(-n:n), root(-n:n), field(-n:n), dz(0:n), z(0:n)
@@ -773,5 +1077,617 @@ contains
       value = value - 2*s%flux(j)/v/(v + sqrt(v*v - c*c))**2
     end do
   end function edge_action
+
+  !> Ascending union of two ascending lists.
+  pure function merged(a, b) result(c)
+    real(dp), intent(in) :: a(:), b(:)
+    real(dp), allocatable :: c(:)
+    real(dp) :: work(size(a) + size(b)), next
+    integer :: i, j, n
+    i = 1
+    j = 1
+    n = 0
+    do while (i <= size(a) .or. j <= size(b))
+      if (j > size(b)) then
+        next = a(i)
+      else if (i > size(a)) then
+        next = b(j)
+      else
+        next = min(a(i), b(j))
+      end if
+      if (i <= size(a)) then
+        if (a(i) == next) i = i + 1
+      end if
+      if (j <= size(b)) then
+        if (b(j) == next) j = j + 1
+      end if
+      n = n + 1
+      work(n) = next
+    end do
+    c = work(:n)
+  end function merged
+
+  !> Layer falling from the wall to the edge (branch B), with emitted electrons returned by the exterior.
+  !! Write the edge distribution over the inward speed x as F(x). Emitted electrons that pass the edge leave with
+  !! speed q, F(-q) = g(q). The exterior returns those slower than a limit: for 0 < x < c the incident electrons
+  !! are emitted electrons, F(x) = g(q(x)), where q(x) is the speed with which they left. For x > c they come from
+  !! the wind, F(x) = M(w(x)). T(x) = PV int F(x')/(x' - x) dx' is carried along exterior orbits like F:
+  !!   wind      T(u) = T_wind(w(u))
+  !!   returned  T(u) = T(-q(u))
+  !! With a neutral edge and zero wall current these determine w(u), q(u), a = wall - edge and c. The
+  !! returned-electron equation as u -> 0 is the marginal Bohm condition at the edge, which fixes c.
+  !! w(u) and a are solved on the nodes (Newton) for a given c and return map. The map is
+  !! q/u = exp(x(p1 + p2 x + p3 x^2 + p4 L + p5 L^2)) with x = u/c and L = 1/(1 + ln(1/(1 - x))): both maps
+  !! approach the limit c like 1/ln, which powers of x alone cannot follow. c and p minimize the weighted square of
+  !! the returned-electron equation over the band. This is a fit, not a root: its residual is the measure of the
+  !! closure, and a candidate is refused when it is not small.
+  subroutine returned_solve(m, r, result, status, message, start)
+    type(valley_model), intent(in) :: m
+    type(returned_model), intent(in) :: r
+    type(inner_layer), intent(out) :: result
+    integer(i32), intent(out) :: status
+    character(len=*), intent(out) :: message
+    real(dp), intent(in), optional :: start(:)
+    real(dp), parameter :: tolerance = 2.e-3_dp
+    type(returned_state) :: e
+    real(dp), allocatable :: rho(:)
+    logical :: found
+
+    call returned_fit(m, r, e, rho, found, start)
+    status = SHEATH_NUMERICAL_FAILURE
+    message = 'No layer with returned emitted electrons from the edge conditions.'
+    if (.not. found) return
+    if (norm2(rho) > tolerance) return
+    ! Within 1e-5 of the limit the wind map is not resolved.
+    call returned_layer(m, r, e, 1.e-5_dp, .false., result, status, message)
+  end subroutine returned_solve
+
+  !> The marginal layer as the result where neither a valley nor returned electrons are resolved. Next to the
+  !! transition between A and B the valley lies within a fraction of a millivolt of the edge, or the returned
+  !! electrons are slower than 1e-5 of the thermal speed, and either enters the equations below their tolerance.
+  !! The marginal layer then stands for the root, as a falling layer without returned electrons: below a ratio of
+  !! one when it passes the tests of a falling layer, and above it up to 1 + marginal_ratio, where its wind map
+  !! folds below the speed of the unresolved valley. Against resolved A roots its wall potential is within 2e-5 V
+  !! and its edge within 1.5 times the edge-to-valley drop, 0.6 mV at the upper end of the range.
+  subroutine marginal_layer(m, result, status, message)
+    type(valley_model), intent(in) :: m
+    type(inner_layer), intent(out) :: result
+    integer(i32), intent(out) :: status
+    character(len=*), intent(out) :: message
+    type(returned_model) :: r
+    type(returned_state) :: e
+    real(dp), allocatable :: y(:)
+    real(dp) :: ratio
+    logical :: found
+    call returned_setup(m, r)
+    call returned_marginal(m, r, ratio, y, e, found)
+    status = SHEATH_NUMERICAL_FAILURE
+    message = 'No marginal layer at the transition between an inner valley and a falling layer.'
+    if (.not. found) return
+    if (ratio >= 1 + marginal_ratio) return
+    call returned_layer(m, r, e, merge(marginal_fold, 1.e-5_dp, ratio >= 1), .true., result, status, message)
+  end subroutine marginal_layer
+
+  !> Layer without returned electrons, the common limit of A and B. ratio is the phase-space density of the
+  !! slowest emitted electrons at the edge over that of the slowest wind electrons. It converges within eight
+  !! Newton steps where it exists.
+  subroutine returned_marginal(m, r, ratio, y, e, found)
+    type(valley_model), intent(in) :: m
+    type(returned_model), intent(in) :: r
+    real(dp), intent(out) :: ratio
+    real(dp), allocatable, intent(out) :: y(:)
+    type(returned_state), intent(out) :: e
+    logical, intent(out) :: found
+    real(dp) :: z(6)
+    z = 0
+    z(1) = log(marginal_limit)
+    y = [0.03_dp/(r%s + 0.85_dp), log(2.3_dp)]
+    ratio = 0
+    call returned_wind(m, r, z, y, e, found, .true.)
+    if (found) ratio = emitted_vdf(m, e%a)/e%fw(1)
+  end subroutine returned_marginal
+
+  !> Physical tests and result of a falling layer. The wind map must ascend above fold; bare leaves out the nodes
+  !! of the returned electrons (the marginal layer, where they carry no flux).
+  subroutine returned_layer(m, r, e, fold, bare, result, status, message)
+    type(valley_model), intent(in) :: m
+    type(returned_model), intent(in) :: r
+    type(returned_state), intent(in) :: e
+    real(dp), intent(in) :: fold
+    logical, intent(in) :: bare
+    type(inner_layer), intent(out) :: result
+    integer(i32), intent(out) :: status
+    character(len=*), intent(out) :: message
+    real(dp), allocatable :: initial(:)
+    real(dp) :: escaping
+    logical :: ok
+    integer :: n, first
+
+    status = SHEATH_NO_PHYSICAL_SOLUTION
+    message = 'Negative incident electron distribution at the sheath edge.'
+    if (any(e%fw < 0) .or. any(e%fb < 0)) return
+    n = size(r%s)
+    initial = e%u + e%shift
+    first = count(r%s <= fold) + 1
+    message = 'The incident branch folds.'
+    if (any(initial(first + 1:) <= initial(first:n - 1))) return
+    escaping = m%source%flux_above(e%a*m%temp)
+    if (abs(escaping - dot_product(r%wq*r%q, e%g)) > 1.e-7_dp) then
+      status = SHEATH_NUMERICAL_FAILURE
+      message = 'Unresolved escape flux.'
+      return
+    end if
+    message = 'A falling profile requires a positive Poisson first integral.'
+    call returned_profile(m, r, e, result, ok)
+    if (.not. ok) return
+
+    result%exterior = 'nonlinear'
+    result%branch = 'B'
+    result%edge_potential_v = e%edge*m%temp
+    result%minimum_potential_v = result%edge_potential_v
+    result%wall_potential_v = (e%edge + e%a)*m%temp
+    result%minimum_height_m = result%z_m(size(result%z_m))
+    result%escaping_flux_m2_s = escaping*m%n0*m%v0
+    if (bare) then
+      result%returned_flux_m2_s = 0
+      result%returned_speed_mps = 0
+      result%inward_speed_mps = e%u*m%v0
+      result%speed_weights_mps = r%ws*m%v0
+      ! The wind nodes start at the nominal limit of the returned electrons: the first one takes the speeds
+      ! below it, so that the weights cover the incident speeds from zero.
+      result%speed_weights_mps(1) = (r%ws(1) + e%c)*m%v0
+      result%inward_vdf_s_m4 = e%fw*(m%n0/m%v0)
+      result%wind_inward_speed_mps = initial*m%v0
+    else
+      result%returned_flux_m2_s = dot_product(e%wt*e%t, e%fb)*m%n0*m%v0
+      result%returned_speed_mps = e%c*m%v0
+      result%inward_speed_mps = [e%t, e%u]*m%v0
+      result%speed_weights_mps = [e%wt, r%ws]*m%v0
+      result%inward_vdf_s_m4 = [e%fb, e%fw]*(m%n0/m%v0)
+      result%wind_inward_speed_mps = [spread(ieee_value(1.0_dp, ieee_quiet_nan), 1, size(e%t)), initial*m%v0]
+    end if
+    result%similarity_minimum_excluded = .false.
+    message = ''
+    status = SHEATH_OK
+  end subroutine returned_layer
+
+  subroutine returned_setup(m, r)
+    type(valley_model), intent(in) :: m
+    type(returned_model), intent(out) :: r
+    real(dp), parameter :: decades(*) = [1.e-8_dp, 1.e-7_dp, 1.e-6_dp, 1.e-5_dp, 1.e-4_dp]
+    real(dp) :: energy
+    integer :: n
+    energy = m%source%temperature
+    if (m%source%binned) then
+      ! The flux-weighted mean energy of the bins takes the place of the temperature.
+      n = size(m%source%edges)
+      energy = dot_product(0.5_dp*(m%source%edges(:n - 1) + m%source%edges(2:)), &
+          m%source%tails(:n - 1) - m%source%tails(2:))/m%source%tails(1)
+    end if
+    ! The wind map varies like 1/ln(u - c): grade the panels up to the first ones of the wind grid.
+    r%s_edges = merged([0.0_dp, decades, 1.e-3_dp, 3.e-3_dp], m%tail)
+    call panels(r%s_edges, m%order, r%s, r%ws)
+    allocate (r%hw(size(r%s), size(r%s)))
+    call principal_value(r%s, r%ws, 0.0_dp, m%order, r%hw)
+    r%gram = matmul(transpose(r%hw), r%hw)
+    r%x_edges = [0.0_dp, 0.4_dp, 0.8_dp, 0.95_dp, 1 - [1.e-2_dp, 1.e-3_dp, 1.e-4_dp, 1.e-5_dp, 1.e-6_dp, 1.e-7_dp, &
+        1.e-8_dp], 1.0_dp]
+    call panels(r%x_edges, m%order, r%x, r%wx)
+    allocate (r%hx(size(r%x), size(r%x)))
+    call principal_value(r%x, r%wx, 0.0_dp, m%order, r%hx)
+    r%q_edges = [0.0_dp, decades, 1.e-3_dp, [0.1_dp, 0.5_dp, 1.5_dp, 3.0_dp, 6.0_dp, 10.0_dp]*sqrt(energy/m%temp)]
+    call panels(r%q_edges, m%order, r%q, r%wq)
+  end subroutine returned_setup
+
+  !> q/u of the return map at x = u/c.
+  pure function return_ratio(p, x) result(value)
+    real(dp), intent(in) :: p(5), x(:)
+    real(dp) :: value(size(x)), inverse(size(x))
+    inverse = 0
+    where (x < 1) inverse = 1/(1 - log(1 - x))
+    value = exp(x*(p(1) + x*(p(2) + x*p(3)) + inverse*(p(4) + inverse*p(5))))
+  end function return_ratio
+
+  !> Emitted distribution per unit speed at the edge, for wall energy energy in units of the wind temperature.
+  real(dp) function emitted_vdf(m, energy) result(g)
+    type(valley_model), intent(in) :: m
+    real(dp), intent(in) :: energy
+    g = m%temp*m%source%differential(m%temp*energy)
+  end function emitted_vdf
+
+  !> Residuals for the band z = (ln c, p) and the wind unknowns y = (shifts of the wind speed, ln a).
+  subroutine returned_evaluate(m, r, z, y, e)
+    type(valley_model), intent(in) :: m
+    type(returned_model), intent(in) :: r
+    real(dp), intent(in) :: z(6), y(:)
+    type(returned_state), intent(out) :: e
+    real(dp), allocatable :: re(:), left(:)
+    real(dp) :: g0, gc, limit, q_end, u_end, total, at_t, incoming, value
+    integer :: n, nx, nq, i, j, k
+
+    n = size(r%s)
+    nx = size(r%x)
+    nq = size(r%q)
+    e%c = exp(z(1))
+    e%p = z(2:6)
+    e%a = exp(y(n + 1))
+    e%shift = y(:n)
+    e%u = e%c + r%s
+    allocate (e%fw(n), e%df(n), e%dr(n), re(n), e%fb(nx), e%g(nq), e%wind(n), e%band(nx))
+    call incident(m, e%u + e%shift, e%fw, e%df, re, e%dr)
+    e%t = e%c*r%x
+    e%wt = e%c*r%wx
+    left = e%t*return_ratio(e%p, r%x)
+    do k = 1, nx
+      e%fb(k) = emitted_vdf(m, e%a + 0.5_dp*left(k)**2)
+    end do
+    do j = 1, nq
+      e%g(j) = emitted_vdf(m, e%a + 0.5_dp*r%q(j)**2)
+    end do
+    g0 = emitted_vdf(m, e%a)
+    limit = e%c*exp(z(2) + z(3) + z(4))
+    gc = emitted_vdf(m, e%a + 0.5_dp*limit**2)
+    q_end = r%q_edges(size(r%q_edges))
+    u_end = e%c + r%s_edges(size(r%s_edges))
+    e%finite = .false.
+    if (.not. (all(left > 0) .and. all(left < q_end))) return
+
+    associate (u => e%u, w => r%ws, t => e%t, wt => e%wt, q => r%q, wq => r%wq, fw => e%fw, fb => e%fb, g => e%g)
+      do i = 1, n
+        total = dot_product(r%hw(i, :), fw) + gc*log(r%s(i)/u(i)) - outgoing(u(i)) + re(i)
+        do k = 1, nx
+          total = total + wt(k)*(fb(k) - gc)/(t(k) - u(i))
+        end do
+        e%wind(i) = total
+      end do
+      do k = 1, nx
+        at_t = dot_product(r%hx(k, :), fb) + fw(1)*log((u_end - t(k))/(e%c*(1 - r%x(k)))) - outgoing(t(k))
+        do i = 1, n
+          at_t = at_t + w(i)*(fw(i) - fw(1))/(u(i) - t(k))
+        end do
+        incoming = g0*log((e%c + left(k))/left(k))
+        do j = 1, nx
+          incoming = incoming + wt(j)*(fb(j) - g0)/(t(j) + left(k))
+        end do
+        do i = 1, n
+          incoming = incoming + w(i)*fw(i)/(u(i) + left(k))
+        end do
+        value = fb(k)*log((q_end - left(k))/left(k))
+        do j = 1, nq
+          if (abs(q(j) - left(k)) >= 1.e-13_dp) value = value + wq(j)*(g(j) - fb(k))/(q(j) - left(k))
+        end do
+        e%band(k) = (at_t - incoming + value)/(t(k) + left(k))
+      end do
+      e%neutrality = dot_product(w, fw) + dot_product(wt, fb) + dot_product(wq, g) - 1
+      e%current = dot_product(w*u, fw) + dot_product(wt*t, fb) - m%drift - dot_product(wq*q, g)
+      e%edge = dot_product(w*u*u, fw) + dot_product(wt*t*t, fb) + dot_product(wq*q*q, g) - m%far_stress
+    end associate
+    e%finite = all(ieee_is_finite(e%wind)) .and. all(ieee_is_finite(e%band)) .and. &
+        all(ieee_is_finite([e%neutrality, e%current, e%edge]))
+
+  contains
+
+    !> int g(q)/(q + x) dq over the outgoing emitted electrons.
+    real(dp) function outgoing(x) result(value)
+      real(dp), intent(in) :: x
+      integer :: l
+      value = g0*log((q_end + x)/x)
+      do l = 1, nq
+        value = value + r%wq(l)*(e%g(l) - g0)/(r%q(l) + x)
+      end do
+    end function outgoing
+  end subroutine returned_evaluate
+
+  !> Newton iteration in the wind shifts and ln a for a given band. With stalls, a step that lowers the residual
+  !! by less than 2 % ends the iteration: where there is no marginal layer the residual stays of order one.
+  subroutine returned_wind(m, r, z, y, e, converged, stalls)
+    type(valley_model), intent(in) :: m
+    type(returned_model), intent(in) :: r
+    real(dp), intent(in) :: z(6)
+    real(dp), intent(inout) :: y(:)
+    type(returned_state), intent(out) :: e
+    logical, intent(out) :: converged
+    logical, intent(in), optional :: stalls
+    type(returned_state) :: test
+    real(dp), allocatable :: res(:), new(:), column(:), normal(:, :), rhs(:), scale(:), step(:), h(:), trial(:)
+    real(dp), allocatable :: density(:), flux(:)
+    integer :: n, iter, j, k
+    logical :: ok, stalled
+
+    n = size(r%s)
+    converged = .false.
+    allocate (normal(n + 1, n + 1), rhs(n + 1), scale(n + 1), step(n + 1), h(n + 1))
+    call returned_evaluate(m, r, z, y, e)
+    if (.not. e%finite) return
+    res = [e%wind, e%neutrality, e%current]
+    do iter = 1, 40
+      if (maxval(abs(res)) < 2.e-9_dp) then
+        converged = .true.
+        return
+      end if
+      ! The rows of the Jacobian are hw*df + diag(dr) for the wind nodes, then neutrality and current; its last
+      ! column, for ln a, is a difference. Assemble the normal equations from the Gram matrix of hw.
+      h = 0
+      h(n + 1) = 1.e-6_dp
+      call returned_evaluate(m, r, z, y + h, test)
+      if (.not. test%finite) return
+      new = [test%wind, test%neutrality, test%current]
+      call returned_evaluate(m, r, z, y - h, test)
+      if (.not. test%finite) return
+      column = (new - [test%wind, test%neutrality, test%current])/2.e-6_dp
+      density = r%ws*e%df
+      flux = density*e%u
+      do j = 1, n
+        normal(:n, j) = e%df*r%gram(:, j)*e%df(j) + e%df*r%hw(j, :)*e%dr(j) + e%dr*r%hw(:, j)*e%df(j) &
+            + density*density(j) + flux*flux(j)
+        normal(j, j) = normal(j, j) + e%dr(j)**2
+        normal(j, n + 1) = e%df(j)*dot_product(r%hw(:, j), column(:n)) + e%dr(j)*column(j) &
+            + density(j)*column(n + 1) + flux(j)*column(n + 2)
+        normal(n + 1, j) = normal(j, n + 1)
+        rhs(j) = -(e%df(j)*dot_product(r%hw(:, j), res(:n)) + e%dr(j)*res(j) + density(j)*res(n + 1) &
+            + flux(j)*res(n + 2))
+      end do
+      normal(n + 1, n + 1) = dot_product(column, column)
+      rhs(n + 1) = -dot_product(column, res)
+      do j = 1, n + 1
+        scale(j) = sqrt(normal(j, j))
+        if (.not. (scale(j) > 0)) return
+      end do
+      do j = 1, n + 1
+        normal(:, j) = normal(:, j)/(scale*scale(j))
+      end do
+      call solve_positive_system(normal, rhs/scale, step, ok)
+      if (.not. ok) return
+      step = step/scale
+      do k = 1, 30
+        trial = y + step
+        if (trial(n + 1) > -3 .and. trial(n + 1) < 4) then
+          call returned_evaluate(m, r, z, trial, test)
+          if (test%finite) then
+            new = [test%wind, test%neutrality, test%current]
+            if (norm2(new) < norm2(res)) exit
+          end if
+        end if
+        step = 0.5_dp*step
+      end do
+      if (k > 30) return
+      stalled = .false.
+      if (present(stalls)) stalled = stalls .and. norm2(new) > 0.98_dp*norm2(res)
+      y = trial
+      res = new
+      e = test
+      if (stalled) return
+    end do
+  end subroutine returned_wind
+
+  !> Solve a x = b for a symmetric positive definite a by Cholesky factorization, working along columns.
+  subroutine solve_positive_system(a, b, x, ok)
+    real(dp), intent(inout) :: a(:, :)
+    real(dp), intent(in) :: b(:)
+    real(dp), intent(out) :: x(:)
+    logical, intent(out) :: ok
+    real(dp) :: pivot
+    integer :: i, j, n
+    n = size(b)
+    ok = .false.
+    x = b
+    ! a = transpose(u) u with u in the upper triangle; then transpose(u) y = b.
+    do j = 1, n
+      do i = 1, j - 1
+        a(i, j) = (a(i, j) - dot_product(a(:i - 1, i), a(:i - 1, j)))/a(i, i)
+      end do
+      pivot = a(j, j) - dot_product(a(:j - 1, j), a(:j - 1, j))
+      if (.not. (pivot > 1.e-14_dp)) return
+      a(j, j) = sqrt(pivot)
+      x(j) = (x(j) - dot_product(a(:j - 1, j), x(:j - 1)))/a(j, j)
+    end do
+    do j = n, 1, -1
+      x(j) = x(j)/a(j, j)
+      x(:j - 1) = x(:j - 1) - x(j)*a(:j - 1, j)
+    end do
+    ok = all(ieee_is_finite(x))
+  end subroutine solve_positive_system
+
+  !> Weighted residual of the returned-electron equation, with the wind solved from the start.
+  subroutine returned_band(m, r, z, start, rho, y, e, ok)
+    type(valley_model), intent(in) :: m
+    type(returned_model), intent(in) :: r
+    real(dp), intent(in) :: z(6), start(:)
+    real(dp), allocatable, intent(out) :: rho(:), y(:)
+    type(returned_state), intent(out) :: e
+    logical, intent(out) :: ok
+    ok = .false.
+    if (.not. (z(1) > -15 .and. z(1) < 0 .and. all(abs(z(2:)) < 12))) return
+    y = start
+    call returned_wind(m, r, z, y, e, ok)
+    if (.not. ok) return
+    rho = sqrt(r%wx)*e%band
+    ok = all(ieee_is_finite(rho))
+  end subroutine returned_band
+
+  !> Levenberg-Marquardt fit of the band from the best mirror band (q = u); start begins the wind unknowns.
+  subroutine returned_fit(m, r, e, rho, found, start)
+    type(valley_model), intent(in) :: m
+    type(returned_model), intent(in) :: r
+    type(returned_state), intent(out) :: e
+    real(dp), allocatable, intent(out) :: rho(:)
+    logical, intent(out) :: found
+    real(dp), intent(in), optional :: start(:)
+    real(dp), parameter :: widths(*) = [1.e-5_dp, 3.e-5_dp, 1.e-4_dp, 3.e-4_dp, 1.e-3_dp, 3.e-3_dp, 1.e-2_dp, &
+        3.e-2_dp, 1.e-1_dp, 3.e-1_dp]
+    real(dp), parameter :: drops(*) = [2.3_dp, 1.0_dp, 5.0_dp, 0.4_dp]
+    type(returned_state) :: test
+    real(dp), allocatable :: y(:), next(:), trial(:), new(:), jac(:, :)
+    real(dp) :: z(6), zt(6), h(6), scale(6), step(6), previous(6), normal(6, 6), damped(6, 6), gradient(6)
+    real(dp) :: damping, cost, rate
+    integer :: i, j, k, iter
+    logical :: ok, have, repeated
+
+    found = .false.
+    have = present(start)
+    if (have) next = start
+    do i = 1, size(widths)
+      zt = 0
+      zt(1) = log(widths(i))
+      ok = .false.
+      if (have) call returned_band(m, r, zt, next, trial, new, test, ok)
+      do k = 1, size(drops)
+        if (ok) exit
+        call returned_band(m, r, zt, [0.03_dp/(r%s + 0.85_dp), log(drops(k))], trial, new, test, ok)
+      end do
+      if (.not. ok) cycle
+      next = new
+      have = .true.
+      if (found) then
+        if (dot_product(trial, trial) >= dot_product(rho, rho)) cycle
+      end if
+      found = .true.
+      z = zt
+      rho = trial
+      y = new
+      e = test
+    end do
+    if (.not. found) return
+
+    allocate (jac(size(rho), 6))
+    damping = 1.e-2_dp
+    repeated = .false.
+    do iter = 1, 60
+      do j = 1, 6
+        h = 0
+        h(j) = 1.e-4_dp
+        call returned_band(m, r, z + h, y, trial, new, test, ok)
+        if (.not. ok) then
+          h(j) = -1.e-4_dp
+          call returned_band(m, r, z + h, y, trial, new, test, ok)
+        end if
+        if (.not. ok) return
+        jac(:, j) = (trial - rho)/h(j)
+      end do
+      do j = 1, 6
+        scale(j) = norm2(jac(:, j))
+        if (.not. (scale(j) > 0)) return
+        jac(:, j) = jac(:, j)/scale(j)
+      end do
+      normal = matmul(transpose(jac), jac)
+      gradient = -matmul(transpose(jac), rho)
+      cost = dot_product(rho, rho)
+      do
+        damped = normal
+        do j = 1, 6
+          damped(j, j) = damped(j, j) + damping
+        end do
+        call solve_guarded_linear_system(6, damped, gradient, step, ok)
+        if (ok) then
+          step = step/scale
+          call returned_band(m, r, z + step, y, trial, new, test, ok)
+          if (ok) ok = dot_product(trial, trial) < cost
+        end if
+        if (ok) exit
+        damping = 10*damping
+        if (damping > 1.e8_dp) return
+      end do
+      z = z + step
+      rho = trial
+      y = new
+      e = test
+      damping = max(0.1_dp*damping, 1.e-6_dp)
+      if (maxval(abs(step)) < 1.e-7_dp .or. cost - dot_product(rho, rho) < 1.e-10_dp*cost) exit
+      ! The residual does not vanish at the minimum, so these steps converge linearly. When two successive steps
+      ! are nearly parallel, sum the geometric series they begin.
+      if (repeated) then
+        rate = dot_product(step, previous)/dot_product(previous, previous)
+        if (rate > 0.2_dp .and. rate < 0.95_dp .and. dot_product(step, previous) > &
+            0.9_dp*sqrt(dot_product(step, step)*dot_product(previous, previous))) then
+          zt = z + step*rate/(1 - rate)
+          call returned_band(m, r, zt, y, trial, new, test, ok)
+          if (ok) ok = dot_product(trial, trial) < dot_product(rho, rho)
+          if (ok) then
+            z = zt
+            rho = trial
+            y = new
+            e = test
+            repeated = .false.
+            cycle
+          end if
+        end if
+      end if
+      previous = step
+      repeated = .true.
+    end do
+  end subroutine returned_fit
+
+  !> Integrate Poisson's first integral from the wall towards the edge. h is the speed gained since the edge,
+  !! y = h^2/2. The edge is neutral and its charge has no slope in the potential, so the field vanishes there
+  !! faster than y and the approach is algebraic: stop at 1e-3 of the wall-to-edge span, on a grid uniform in ln h.
+  !! Nearer the edge the first integral is below the residual of the fit; there it is only required not to be
+  !! significantly negative.
+  !! The returned electrons are integrated on their own panels, graded towards zero speed as well as towards c.
+  subroutine returned_profile(m, r, e, result, ok)
+    type(valley_model), intent(in) :: m
+    type(returned_model), intent(in) :: r
+    type(returned_state), intent(in) :: e
+    type(inner_layer), intent(inout) :: result
+    logical, intent(out) :: ok
+    integer, parameter :: n = 2*intervals
+    real(dp) :: h(0:n), action(0:n), wind(0:n), emitted(0:n), end, near, length, x32(32), w32(32)
+    real(dp) :: density, value, xh(m%order/2), wh(m%order/2)
+    real(dp), allocatable :: x(:), wx(:), t(:), left(:), returned(:)
+    integer :: i, k
+
+    ok = .false.
+    call gauss_legendre_unit(32, x32, w32)
+    call gauss_legendre_unit(m%order/2, xh, wh)
+    call panels([0.0_dp, [(2.0_dp**(-k), k=10, 2, -1)], r%x_edges(2:)], m%order, x, wx)
+    t = e%c*x
+    left = t*return_ratio(e%p, x)
+    allocate (returned(size(x)))
+    do k = 1, size(x)
+      returned(k) = e%c*wx(k)*t(k)*emitted_vdf(m, e%a + 0.5_dp*left(k)**2)
+    end do
+    end = sqrt(1.e-3_dp)
+    do i = 0, n
+      h(i) = sqrt(2*e%a)*end**(real(i, dp)/n)
+      call moments(h(i), wind(i), emitted(i), action(i))
+      if (.not. (action(i) > 0)) return
+    end do
+    do k = 1, 24
+      near = h(n)*10.0_dp**(-0.125_dp*k)
+      call moments(near, density, value, length)
+      if (0.5_dp*near*near*length < -1.e-9_dp) return
+    end do
+    length = sqrt(eps0*m%temp/(qe*m%n0))
+    result%z_m = distance(-log(end)*h/sqrt(action))*length
+    if (.not. all(result%z_m(2:) > result%z_m(:intervals))) return
+    result%potential_v = (e%edge + 0.5_dp*h(0:n:2)**2)*m%temp
+    result%electric_field_v_m = h(0:n:2)*sqrt(action(0:n:2))*(m%temp/length)
+    result%electron_density_m3 = (wind(0:n:2) + emitted(0:n:2))*m%n0
+    result%emitted_electron_density_m3 = emitted(0:n:2)*m%n0
+    ok = .true.
+
+  contains
+
+    !> Densities of the wind and of the emitted electrons, and the first integral divided by y, at speed gain h.
+    subroutine moments(speed, wind_density, emitted_density, first_integral)
+      real(dp), intent(in) :: speed
+      real(dp), intent(out) :: wind_density, emitted_density, first_integral
+      real(dp) :: number, rise, y
+      y = 0.5_dp*speed*speed
+      call passing(speed, e%u, r%ws*e%u*e%fw, wind_density, first_integral)
+      call passing(speed, t, returned, emitted_density, rise)
+      first_integral = first_integral + rise
+      call passing(speed, r%q, r%wq*r%q*e%g, number, rise)
+      emitted_density = emitted_density + number
+      first_integral = first_integral + rise
+      ! Emitted electrons that turn inside the layer have no pressure at the edge.
+      if (m%source%binned) then
+        call returning(m, speed, max(0.0_dp, e%a - y), e%a, xh, wh, number, rise)
+      else
+        call returning(m, speed, max(0.0_dp, e%a - y), e%a, x32, w32, number, rise)
+      end if
+      emitted_density = emitted_density + number
+      first_integral = first_integral + rise/y - 1
+    end subroutine moments
+  end subroutine returned_profile
 
 end module sheath_model_valley
