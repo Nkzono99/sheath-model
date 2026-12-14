@@ -2,9 +2,10 @@ import math
 import unittest
 
 import numpy as np
+from scipy.integrate import quad
 
 from sheath_model import (
-    FixedEntryParams, KappaElectrons, MaxwellianElectrons, MaxwellianEmission, RarefactionSecondaries,
+    BinnedEmission, FixedEntryParams, KappaElectrons, MaxwellianElectrons, MaxwellianEmission, RarefactionSecondaries,
     RarefactionWind, SheathSolver, solve_rarefaction_at_wall, solve_rarefaction_sheath,
 )
 from sheath_model._constants import ME, QE
@@ -66,6 +67,57 @@ class RarefactionNightTest(unittest.TestCase):
         self.assertLess(abs(profile.electric_field_v_m[0]), 1e-3 * abs(profile.electric_field_v_m[100]))
         with self.assertRaisesRegex(ArithmeticError, "potential minimum"):
             solve_rarefaction_sheath(wind, secondaries=RarefactionSecondaries(1.2), monotone=True)
+
+    def test_mixed_electron_flux_and_yield(self):
+        # Integrate the upstream velocity distributions over the incoming hemisphere at the minimum.
+        # The core and halo contribute their incident fluxes, and only the barrier adds impact energy.
+        core = MaxwellianElectrons(0.95 * DENSITY, 10.0)
+        halo = KappaElectrons(0.05 * DENSITY, 40.0, 4.0)
+        scale = halo.kappa * halo.core_temperature_ev
+        factor = math.gamma(halo.kappa + 1) / math.gamma(halo.kappa - 0.5)
+        for past in (0, 30, 90):
+            wind = RarefactionWind((core, halo), -SPEED * math.sin(math.radians(past)))
+            s = solve_rarefaction_sheath(wind, secondaries=RarefactionSecondaries(1.2))
+            barrier = s.wall_potential_v - s.minimum_potential_v
+            self.assertEqual(barrier > 0, past > 0)
+
+            def flux(energy):
+                upstream = energy - s.minimum_potential_v
+                cold = core.density_m3 * math.exp(-upstream / core.temperature_ev) / core.temperature_ev**1.5
+                hot = halo.density_m3 * factor * (1 + upstream / scale)**(-halo.kappa - 1) / scale**1.5
+                return math.sqrt(QE / (2 * math.pi * ME)) * energy * (cold + hot)
+
+            def emitted(energy):
+                ratio = (energy + barrier) / 350.0
+                return flux(energy) * 7.4 * 1.2 * ratio * math.exp(-2 * math.sqrt(ratio))
+
+            incoming = quad(flux, 0, math.inf, epsrel=1.e-11)[0]
+            outgoing = quad(emitted, 0, math.inf, epsrel=1.e-11)[0]
+            self.assertAlmostEqual(s.electron_flux_m2_s / (s.electron_normalization * incoming), 1, delta=1.e-11)
+            self.assertAlmostEqual(s.secondary_yield, outgoing / incoming, delta=1.e-9)
+
+    def test_binned_emission_with_secondaries(self):
+        wind = RarefactionWind((KappaElectrons(DENSITY, 8.0, 4.5),), ion_speed_mps=1.6e5)
+        edges = np.r_[0., np.geomspace(1.e-3, 1.e3, 145)]
+        bins = BinnedEmission(edges, -2.e11 * np.diff(np.exp(-edges / 2.2)))
+        smooth = MaxwellianEmission(2.e11, 2.2)
+        weak = RarefactionSecondaries(1.2)
+        s = solve_rarefaction_sheath(wind, bins, weak)
+        reference = solve_rarefaction_sheath(wind, smooth, weak)
+        self.assertAlmostEqual(s.wall_potential_v, reference.wall_potential_v, delta=2.e-4)
+        self.assertEqual(s.escaping_flux_m2_s, s.emitted_flux_m2_s)
+        self.assertAlmostEqual((s.emitted_flux_m2_s - s.secondary_yield * s.electron_flux_m2_s) / 2.e11, 1, delta=1.e-11)
+        self.assertAlmostEqual((s.ion_flux_m2_s + s.escaping_flux_m2_s) / s.electron_flux_m2_s, 1, delta=1.e-11)
+
+        # Only thermal sources can be returned by a barrier. Each temperature sets its own escaping fraction.
+        strong = RarefactionSecondaries(3.0)
+        with self.assertRaisesRegex(ArithmeticError, "potential minimum"):
+            solve_rarefaction_sheath(wind, bins, strong)
+        s = solve_rarefaction_sheath(wind, smooth, strong)
+        barrier = s.wall_potential_v - s.minimum_potential_v
+        self.assertGreater(barrier, 0)
+        escaped = 2.e11 * math.exp(-barrier / 2.2) + s.secondary_yield * s.electron_flux_m2_s * math.exp(-barrier / 3.0)
+        self.assertAlmostEqual(s.escaping_flux_m2_s / escaped, 1, delta=1.e-11)
 
     def test_photoemission_limit(self):
         wind = RarefactionWind((MaxwellianElectrons(DENSITY, 12.0),), ion_speed_mps=1.6e5)
