@@ -1,24 +1,29 @@
 """Necessary tests at the upstream end or a minimum of a collisionless plane."""
 
-from dataclasses import dataclass, replace
-import math
+import ctypes as ct
+from dataclasses import dataclass
 import operator
 
 import numpy as np
-from scipy.special import betainc, erfcx
 
-from ._constants import QE
-from ._fixed_orbits import NormalizedEmission
-from .branch import (
-    BinnedEmission, EmissionSpectrum, FixedReservoir, KappaElectrons, KineticWind,
-    MaxwellianElectrons, MaxwellianEmission,
-)
+from . import _native
+from .branch import BinnedEmission, EmissionSpectrum, FixedReservoir, KineticWind, MaxwellianEmission
 
 
-def _depth(wall, minimum):
-    if not (math.isfinite(wall) and math.isfinite(minimum) and minimum <= min(wall, 0.)):
-        raise ValueError("require a finite global minimum including both ends")
-    return -minimum
+def _panels(count):
+    count = operator.index(count)
+    if not 1 <= count < np.iinfo(np.int32).max:
+        raise ValueError("require a positive panel count within the Fortran integer range")
+    return count
+
+
+def _diagnostic(name, count, wind, emission, types, *args):
+    fn = _native.bind(name, _native.error_ptr, *_native.wind_args, *types, _native.vec)
+    values = np.empty(count)
+    error = _native._Error()
+    fn(ct.byref(error), *_native.reservoir(wind, emission), *args, values)
+    error.check()
+    return values.tolist()
 
 
 @dataclass(frozen=True)
@@ -49,16 +54,14 @@ def steady_outflow_above(reservoir: FixedReservoir, emission: EmissionSpectrum, 
     This necessary test assumes no exterior sources, lateral transport,
     collisions or time variation. It does not solve Poisson's equation.
     """
-    barrier = _depth(wall_potential_v, minimum_potential_v)
-    if not math.isfinite(threshold_ev) or threshold_ev < 0:
-        raise ValueError("require a nonnegative energy threshold")
-    outward = (replace(c, drift_mps=-c.drift_mps) if isinstance(c, MaxwellianElectrons) else c
-               for c in reservoir.electrons)
-    required = sum(c.inward_flux(threshold_ev, reservoir.speed_unit) for c in outward)
-    reflected = (reservoir.inward_flux(threshold_ev) - reservoir.inward_flux(barrier)
-                 if threshold_ev < barrier else 0.)
-    emitted = emission.flux_above(wall_potential_v + max(barrier, threshold_ev))
-    return SteadyOutflow(required, max(0., reflected), emitted)
+    # For custom spectra the protocol supplies the one required cumulative flux.
+    custom = not isinstance(emission, (MaxwellianEmission, BinnedEmission))
+    source = MaxwellianEmission(0., 1.) if custom else emission
+    values = _diagnostic("sm_outflow", 3, reservoir, source, (ct.c_double,) * 3,
+                         wall_potential_v, minimum_potential_v, threshold_ev)
+    if custom:
+        values[2] = emission.flux_above(wall_potential_v + max(-minimum_potential_v, threshold_ev))
+    return SteadyOutflow(*values)
 
 
 @dataclass(frozen=True)
@@ -79,28 +82,6 @@ class InflowBalance:
     inflow_slope_m3_ev: float
 
 
-def _incoming_moments(c, unit, depth):
-    if isinstance(c, KappaElectrons):
-        fraction = betainc(.5, c.kappa - .5, depth / (depth + c.scale))
-        return .5*c.density_m3, .5*c.density_m3*float(fraction), 0.
-    thermal = math.sqrt(c.temperature_ev)
-    drift = c.drift_mps / unit / thermal
-    stop = math.sqrt(depth) / thermal
-    half = .5*c.density_m3
-    # Avoid subtracting two nearly saturated values of erf in either tail.
-    if stop < 1.e-5:
-        x = .5*stop - drift
-        integral = stop * math.exp(-x*x) / math.sqrt(math.pi) * (1 + (2*x*x-1)*stop**2/12)
-    elif drift < 0:
-        integral = .5*(math.erfc(-drift) - math.erfc(stop-drift))
-    elif drift > stop:
-        integral = .5*(math.erfc(drift-stop) - math.erfc(drift))
-    else:
-        integral = .5*(math.erf(stop-drift) + math.erf(drift))
-    slope = 2 * drift * float(c.phase(0., unit)) / thermal
-    return half*math.erfc(-drift), c.density_m3*integral, slope
-
-
 def steady_inflow_balance(reservoir: FixedReservoir, emission: MaxwellianEmission | BinnedEmission, *,
                           wall_potential_v: float, minimum_potential_v: float) -> InflowBalance:
     """Compute the distant plasma for a specified incoming half of the wind.
@@ -113,18 +94,8 @@ def steady_inflow_balance(reservoir: FixedReservoir, emission: MaxwellianEmissio
     monotonically from below with field tending to zero and regular ions.
     These conditions alone do not establish a global solution.
     """
-    depth = _depth(wall_potential_v, minimum_potential_v)
-    unit = reservoir.speed_unit
-    n = reservoir.ion_density_m3
-    source = NormalizedEmission(emission, n*unit)
-    incoming, reflected, slope = map(math.fsum, zip(*(
-        _incoming_moments(c, unit, depth) for c in reservoir.electrons
-    )))
-    emitted = n * float(source.density(wall_potential_v, 0., depth))
-    current = QE * (reservoir.inward_flux(depth) - emission.flux_above(wall_potential_v + depth)
-                    - reservoir.ion_flux_m2_s)
-    return InflowBalance(incoming, reflected, emitted, math.fsum((incoming, reflected, emitted, -n)),
-                         current, slope)
+    return InflowBalance(*_diagnostic("sm_inflow", 6, reservoir, emission, (ct.c_double,) * 2,
+                                      wall_potential_v, minimum_potential_v))
 
 
 def steady_density_lower_bound(reservoir: FixedReservoir, emission: MaxwellianEmission | BinnedEmission, *,
@@ -144,9 +115,7 @@ def steady_density_lower_bound(reservoir: FixedReservoir, emission: MaxwellianEm
     the bounds but cannot remove uncertainty within a bin. Allow for
     roundoff if comparing nearly equal densities.
     """
-    speed = reservoir.ion_speed_mps
-    return _density_bound(reservoir.electrons, emission, reservoir.speed_unit, reservoir.ion_density_m3,
-                          speed, speed, panels)
+    return _diagnostic("sm_density_lower", 1, reservoir, emission, (ct.c_int,), _panels(panels))[0]
 
 
 @dataclass(frozen=True)
@@ -181,105 +150,10 @@ def steady_ion_reflection_bound(wind: KineticWind, emission: MaxwellianEmission 
     threshold as in steady_density_lower_bound. Allow for roundoff near
     equality. Insufficient electron incidence raises ArithmeticError.
     """
-    if not isinstance(wind, KineticWind) or not math.isfinite(potential_ceiling_v) or potential_ceiling_v < 0:
-        raise ValueError("require a kinetic wind and a finite nonnegative potential ceiling")
-    n = wind.ion_density_m3
-    # The same reduced Gaussian, evaluated in the ion velocity unit.
-    ion = MaxwellianElectrons(n, wind.ion_temperature_ev, wind.ion_speed_mps)
-    vi = math.sqrt(2*QE/wind.ion_mass_kg)
-    incoming, reflected, _ = _incoming_moments(ion, vi, potential_ceiling_v)
-    upper = ion.inward_flux(0., vi)/n
-    lower = ion.inward_flux(potential_ceiling_v, vi)/n
-    bound = _density_bound(wind.electrons, emission, math.sqrt(2*QE/wind.electron_mass_kg),
-                            n, lower, upper, panels)
-    return IonReflectionBound(incoming, reflected, bound)
-
-
-def _density_bound(electrons, emission, unit, n, ion_min_mps, ion_max_mps, panels):
-    # For b in [lo,hi], the escaping flux is between J_e(hi)-J_i,max
-    # and J_e(lo)-J_i,min. Use the latter for the lower bound on A.
-    # Keep going until even the minimum ion flux exceeds J_e(hi).
-    panels = operator.index(panels)
-    if panels < 1:
-        raise ValueError("require a positive panel count")
-    flux_unit = n*unit
-    source = NormalizedEmission(emission, flux_unit)
-    if source.edges is not None:
-        tails = emission._tails / flux_unit
-    core = max(electrons, key=lambda c: c.density_m3)
-    scale = math.sqrt(core.core_temperature_ev if isinstance(core, KappaElectrons) else core.temperature_ev)
-    min_ions, max_ions = ion_min_mps/unit, ion_max_mps/unit
-    incident = sum(c.inward_flux(0., unit) for c in electrons) / flux_unit
-    margin = 64 * np.finfo(float).eps * (incident + max_ions + source.total)
-    if incident < min_ions - margin:
-        raise ArithmeticError("inward electron flux cannot balance the ions")
-    lo = 0.
-    j_left = incident - min_ions
-    bound = math.inf
-    for k in range(1, panels + 1):
-        hi = scale*k/(panels-k) if k < panels else math.inf
-        tail = sum(c.inward_flux(hi*hi, unit) for c in electrons) / flux_unit if k < panels else 0.
-        j_right = tail - max_ions
-        if j_right <= source.total + margin:
-            density = math.fsum(a+b for a, b, _ in (
-                _incoming_moments(c, unit, lo*lo) for c in electrons
-            ))
-            escape = max(j_right - margin, 0.)
-            photo = 0.
-            if escape > 0:
-                if source.edges is None:
-                    t = source.temperature
-                    photo = escape * math.sqrt(math.pi/t) * erfcx(hi/math.sqrt(t))
-                else:
-                    # A = W + b^2. Every edge with higher surviving flux than
-                    # required at lo is below A throughout this interval.
-                    j = np.searchsorted(-tails, -(j_left+margin)) - 1
-                    floor = source.edges[j] if j >= 0 else 0.
-                    # At least the fastest 'escape' electrons get through.
-                    # Bound their far speed from above, bin by bin.
-                    start = max(j, 0)
-                    flux = -np.diff(np.minimum(tails[start:], escape))
-                    photo = np.sum(flux / np.sqrt(source.edges[start+1:] - floor + hi*hi))
-            bound = min(bound, density + n*photo)
-        if tail < min_ions - margin:
-            break
-        lo = hi
-        j_left = tail - min_ions
-    return float(bound)
-
-
-def _emission_envelope(source, drop):
-    """Bound wall phase density and its speed integral for any loss >= drop.
-
-    The normal energy spectrum need not decrease with energy. On each
-    Hermite bin use the Bernstein coefficients of minus the derivative.
-    On log bins also bound the cumulative flux by its value on the left.
-    """
-    if source.edges is None:
-        t = source.temperature
-        flux = source.flux_above(drop)
-        return 2*flux/t, flux * math.sqrt(math.pi/t)
-    spectrum = source.source
-    k = spectrum._last
-    if k < 0 or drop >= source.edges[k+1]:
-        return 0., 0.
-    tails = spectrum._tails[:k+1] / source.unit
-    widths = np.diff(source.edges[:k+2])
-    # The last bin is a polynomial in flux itself.
-    left = -spectrum._final_slopes[0] / source.unit
-    peak = np.empty(k+1)
-    peak[k] = max(left, 3*tails[k]/widths[k] - left)
-    if k:
-        a = -spectrum._log_slopes
-        mid = -3*np.diff(np.log(spectrum._tails[:k+1]))/widths[:k] - a[:-1] - a[1:]
-        peak[:k] = tails[:-1] * np.maximum(np.maximum(a[:-1], a[1:]), mid)
-    # Cover the gap below the first bin, too. A larger actual barrier
-    # can place emission from any later bin at zero speed.
-    envelope = 2*np.maximum.accumulate(peak[::-1])[::-1]
-    u = np.sqrt(np.maximum(source.edges[1:k+2] - drop, 0.))
-    cap = envelope[np.argmax(u > 0.)]
-    density = envelope @ np.diff(u, prepend=0.)
-    return float(cap), min(float(density), math.sqrt(2*cap*source.flux_above(drop)))
+    if not isinstance(wind, KineticWind):
+        raise ValueError("require a kinetic wind")
+    return IonReflectionBound(*_diagnostic("sm_ion_reflection", 3, wind, emission, (ct.c_double, ct.c_int),
+                                           potential_ceiling_v, _panels(panels)))
 
 
 def valley_density_upper_bound(reservoir: FixedReservoir, emission: MaxwellianEmission | BinnedEmission, *,
@@ -297,14 +171,4 @@ def valley_density_upper_bound(reservoir: FixedReservoir, emission: MaxwellianEm
     below the local ion density, the proposed drop is impossible under
     these assumptions. The converse does not establish existence.
     """
-    if not math.isfinite(minimum_drop_v) or minimum_drop_v < 0:
-        raise ValueError("require a finite nonnegative drop from the wall")
-    n, unit = reservoir.ion_density_m3, reservoir.speed_unit
-    source = NormalizedEmission(emission, n*unit)
-    peak, outward = _emission_envelope(source, minimum_drop_v)
-    wind_peak = math.fsum(float(c.phase(c.drift_mps/unit if isinstance(c, MaxwellianElectrons) else 0., unit))
-                          for c in reservoir.electrons) / n
-    # For nonnegative speeds and f <= C, filling from zero at f=C
-    # minimizes flux for a given density: J >= N**2/(2*C).
-    flux = reservoir.ion_speed_mps/unit + source.flux_above(minimum_drop_v)
-    return n * (outward + math.sqrt(2*max(peak, wind_peak)*flux))
+    return _diagnostic("sm_valley_upper", 1, reservoir, emission, (ct.c_double,), minimum_drop_v)[0]
