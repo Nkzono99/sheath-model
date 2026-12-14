@@ -1,11 +1,13 @@
 ! SPDX-License-Identifier: MIT
 program test_rarefaction
-  use, intrinsic :: ieee_arithmetic, only: ieee_is_nan
+  use, intrinsic :: ieee_arithmetic, only: ieee_is_nan, ieee_value, ieee_quiet_nan
   use sheath_model
   use sheath_model_constants, only: pi, qe, eps0, electron_mass, proton_mass
   implicit none
   type(rarefaction_input) :: wind, empty
-  type(rarefaction_sheath) :: s, above
+  type(rarefaction_sheath) :: s, above, dark, held
+  type(emission_source) :: source
+  real(dp), allocatable :: edges(:), bins(:)
   type(rarefaction_profile) :: p
   integer(i32) :: status
   character(len=256) :: message
@@ -136,6 +138,85 @@ program test_rarefaction
   call solve_rarefaction_sheath(wind, s, status, message)
   if (status /= SHEATH_NO_PHYSICAL_SOLUTION .or. index(message, 'not real') == 0) error stop 'second sonic point'
 
+  ! An emitting wall at low sun, against the Python implementation: every emitted electron escapes.
+  wind = rarefaction_input(electrons=[maxwellian_electrons(7.e6_dp, 10.0_dp), maxwellian_electrons(1.7e6_dp, 30.0_dp)], &
+      ion_speed_mps=1.2e4_dp, ion_temperature_ev=4.0_dp)
+  call solve_rarefaction_sheath(wind, dark, status, message)
+  call ok()
+  source = maxwellian_emission(1.0_dp, 2.2_dp)
+  wind%emission = source%with_outward_flux(6.e11_dp, electron_mass)
+  call solve_rarefaction_sheath(wind, s, status, message)
+  call ok()
+  call same(s%wall_potential_v, -29.686856546798577_dp, 'emitting wall')
+  call same(s%edge_potential_v, -8.514118850806234_dp, 'emitting edge')
+  call same(s%edge_density_m3, 4271879.252202171_dp, 'emitting edge density')
+  call same(s%ion_flux_m2_s, 170098156397.05643_dp, 'emitting ion flux')
+  call same(s%electron_normalization, 1.0009396988894277_dp, 'emitting normalization')
+  call same(s%wall_field_v_m, -0.6900003026499424_dp, 'emitting wall field')
+  call same(s%edge_debye_length_m, 12.742802598613249_dp, 'emitting Debye length')
+  call same(s%emitted_flux_m2_s, 6.e11_dp, 'emitted flux')
+  if (abs(s%electron_flux_m2_s/(s%ion_flux_m2_s + s%emitted_flux_m2_s) - 1) > 1.e-11_dp) error stop 'emitting balance'
+  if (abs(s%net_current_a_m2) > 1.e-11_dp*qe*s%emitted_flux_m2_s) error stop 'floating current'
+  if (.not. (dark%wall_potential_v < s%wall_potential_v .and. s%wall_potential_v < s%edge_potential_v)) &
+      error stop 'emission raises the wall'
+  call rarefaction_sheath_profile(wind, s, p, status, message, points=400, closest=1.e-2_dp)
+  call ok()
+  ! The emitted density has a square-root cusp at the wall, which the differences next to it do not resolve.
+  do i = 7, 399
+    charge = qe*(p%ion_density_m3(i) - p%electron_density_m3(i))
+    change = (p%electric_field_v_m(i + 1)**2 - p%electric_field_v_m(i - 1)**2)/(p%potential_v(i + 1) - p%potential_v(i - 1))
+    if (abs(change/(-2*charge/eps0) - 1) > 2.e-3_dp) error stop 'Poisson with emitted electrons'
+  end do
+
+  ! The wall held at a potential: the current it draws.
+  call solve_rarefaction_at_wall(wind, s%wall_potential_v, held, status, message)
+  call ok()
+  call same(held%wall_field_v_m, s%wall_field_v_m, 'held at floating: field')
+  call same(held%edge_potential_v, s%edge_potential_v, 'held at floating: edge')
+  call solve_rarefaction_at_wall(wind, -30.0_dp, held, status, message)
+  call ok()
+  call same(held%edge_potential_v, -8.520946511388061_dp, 'held edge')
+  call same(held%ion_flux_m2_s, 170122749830.3985_dp, 'held ion flux')
+  call same(held%net_current_a_m2, -1.94868969823294e-09_dp, 'held current')
+  call same(held%wall_field_v_m, -0.6978307123384907_dp, 'held wall field')
+  call solve_rarefaction_at_wall(wind, s%wall_potential_v + 3, held, status, message)
+  call ok()
+  if (.not. held%net_current_a_m2 > 0) error stop 'current above the floating potential'
+  call solve_rarefaction_at_wall(wind, 1.0_dp, held, status, message)
+  if (status /= SHEATH_NO_PHYSICAL_SOLUTION) error stop 'held above the plasma'
+  call solve_rarefaction_at_wall(wind, ieee_value(0.0_dp, ieee_quiet_nan), held, status, message)
+  if (status /= SHEATH_INVALID_ARGUMENT) error stop 'held at a non-finite potential'
+
+  ! The same emission as bins of flux per normal energy, as a simulator observes it.
+  edges = log_energy_edges()
+  allocate (bins(size(edges) - 1))
+  bins = 6.e11_dp*(exp(-edges(:size(bins))/2.2_dp) - exp(-edges(2:)/2.2_dp))
+  call observed_outflow_source(edges, bins, wind%emission, status, message)
+  call ok()
+  call solve_rarefaction_sheath(wind, above, status, message)
+  call ok()
+  if (abs(above%wall_potential_v - s%wall_potential_v) > 2.e-3_dp) error stop 'binned emission wall'
+  if (abs(above%wall_field_v_m/s%wall_field_v_m - 1) > 2.e-3_dp) error stop 'binned emission field'
+  if (abs(above%emitted_flux_m2_s/sum(bins) - 1) > 1.e-12_dp) error stop 'binned emitted flux'
+  if (abs(above%electron_flux_m2_s/(above%ion_flux_m2_s + above%emitted_flux_m2_s) - 1) > 1.e-11_dp) &
+      error stop 'binned balance'
+  call rarefaction_sheath_profile(wind, above, p, status, message, points=400, closest=1.e-2_dp)
+  call ok()
+  do i = 7, 399
+    charge = qe*(p%ion_density_m3(i) - p%electron_density_m3(i))
+    change = (p%electric_field_v_m(i + 1)**2 - p%electric_field_v_m(i - 1)**2)/(p%potential_v(i + 1) - p%potential_v(i - 1))
+    if (abs(change/(-2*charge/eps0) - 1) > 2.e-3_dp) error stop 'Poisson with binned emission'
+  end do
+
+  ! High sun: the photoelectrons outrun the ions, and the wall would rise above a potential minimum.
+  wind = rarefaction_input(electrons=[maxwellian_electrons(8.7e6_dp, 12.0_dp)], ion_speed_mps=1.6e5_dp)
+  wind%emission = source%with_outward_flux(5.4e12_dp, electron_mass)
+  call solve_rarefaction_sheath(wind, s, status, message)
+  if (status /= SHEATH_NO_PHYSICAL_SOLUTION) error stop 'strong emission'
+  wind%ion_speed_mps = 0
+  call solve_rarefaction_sheath(wind, s, status, message)
+  if (status /= SHEATH_NO_PHYSICAL_SOLUTION) error stop 'strong emission behind the wave'
+
   ! Inputs outside the model.
   wind = rarefaction_input(electrons=[maxwellian_electrons(8.7e6_dp, 12.0_dp, 1.e4_dp)])
   call solve_rarefaction_sheath(wind, s, status, message)
@@ -158,7 +239,7 @@ program test_rarefaction
   if (status /= SHEATH_INVALID_ARGUMENT) error stop 'profile points'
   call rarefaction_sheath_profile(wind, s, p, status, message, closest=0.0_dp)
   if (status /= SHEATH_INVALID_ARGUMENT) error stop 'profile closest'
-  print '(a)', ' Dark wall and ion rarefaction wave checks passed.'
+  print '(a)', ' Ion rarefaction wave and negative wall checks passed.'
 
 contains
 

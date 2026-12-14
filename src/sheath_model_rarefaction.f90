@@ -1,33 +1,38 @@
 ! SPDX-License-Identifier: MIT
-!> Floating dark wall in a wind whose normal speed is below the ion sound speed.
-!! A wall that absorbs both species and emits nothing meets a uniform plasma at t = 0. Where the ions
-!! approach slower than sound, or recede, the wall launches a quasineutral rarefaction wave into the
-!! plasma. The wave depends on height / elapsed time alone and ends at the sheath edge, where the ions
-!! reach the local sound speed. The Debye sheath below carries the ion flux to the wall, which floats
-!! where the electron flux equals it. Electrons are at rest along the normal: each Maxwellian enters the
-!! wave from above and is reflected by the falling potential or absorbed by the wall. One factor scales
-!! their densities so that the plasma above the wave is neutral at 0 V. Ions are the fluid of the other
-!! models, with the pressure coefficient ion_pressure_factor * ion_temperature_ev held constant.
+!> Negative wall in a wind whose normal speed is below the ion sound speed.
+!! A wall that absorbs both species meets a uniform plasma at t = 0. Where the ions approach slower than
+!! sound, or recede, the wall launches a quasineutral rarefaction wave into the plasma. The wave depends on
+!! height / elapsed time alone and ends at the sheath edge, where the ions reach the local sound speed. The
+!! Debye sheath below carries the ion flux to the wall, which floats where the electron flux equals the ion
+!! flux plus the emitted flux. Electrons are at rest along the normal: each Maxwellian enters the wave from
+!! above and is reflected by the falling potential or absorbed by the wall. The potential rises monotonically
+!! from the wall, so every emitted electron leaves through the sheath and the wave. One factor scales the wind
+!! densities so that the plasma above the wave is neutral at 0 V with the emitted electrons in it. Ions are
+!! the fluid of the other models, with the pressure coefficient ion_pressure_factor * ion_temperature_ev held
+!! constant.
 module sheath_model_rarefaction
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite, ieee_value, ieee_quiet_nan
   use sheath_model_constants, only: dp, i32, pi, eps0, qe, electron_mass, proton_mass
   use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT, SHEATH_NO_PHYSICAL_SOLUTION, &
       SHEATH_NUMERICAL_FAILURE
   use sheath_model_reservoir, only: reservoir_electrons
+  use sheath_model_emission, only: emission_source, DEFAULT_EMISSION, validate_emission, emission_definition
   use sheath_model_ions, only: ion_density_ratio
   use sheath_model_quadrature, only: gauss_legendre_unit, brent_root
   implicit none
   private
   public :: rarefaction_input, rarefaction_sheath, rarefaction_profile
-  public :: solve_rarefaction_sheath, rarefaction_sheath_profile
+  public :: solve_rarefaction_sheath, solve_rarefaction_at_wall, rarefaction_sheath_profile
 
   integer, parameter :: wave_points = 257
 
-  !> Plasma above a dark wall. The ion density is the sum of the electron densities. ion_speed_mps is the
-  !! normal speed of the unperturbed ions, positive toward the wall and negative where the wall faces away
-  !! from the flow. The electron components must be Maxwellians without drift.
+  !> Plasma above an absorbing wall and the electrons the wall emits (none by default). The ion density is
+  !! the sum of the electron densities. ion_speed_mps is the normal speed of the unperturbed ions, positive
+  !! toward the wall and negative where the wall faces away from the flow. The electron components must be
+  !! Maxwellians without drift.
   type :: rarefaction_input
     type(reservoir_electrons), allocatable :: electrons(:)
+    type(emission_source) :: emission = DEFAULT_EMISSION
     real(dp) :: ion_speed_mps = 0.0_dp
     real(dp) :: ion_temperature_ev = 0.0_dp
     real(dp) :: ion_pressure_factor = 1.0_dp
@@ -35,18 +40,21 @@ module sheath_model_rarefaction
     real(dp) :: electron_mass_kg = electron_mass
   end type rarefaction_input
 
-  !> Floating dark wall, its sheath edge and the wave above. Voltages are relative to the unperturbed plasma.
+  !> Negative wall, its sheath edge and the wave above. Voltages are relative to the unperturbed plasma.
   !! normal_mach is the unperturbed normal ion speed over the sound speed there. Below one the wave exists:
   !! the four wave arrays run from the sheath edge (similarity speed zero) to the head of the wave. A state
   !! sits at the height similarity speed * elapsed time, and the unperturbed plasma lies above the last one.
   !! At or above one the arrays have size zero and the sheath edge is the unperturbed plasma. Ion speeds are
   !! positive toward the wall. electron_normalization multiplies the electron densities of the input.
-  !! wall_field_v_m is positive outward. ion_wall_energy_ev is the kinetic energy of the ion fluid at the
-  !! wall. edge_debye_length_m uses the electron screening at the edge. After a failure the scalars are NaN
-  !! and the arrays are not allocated.
+  !! electron_flux_m2_s is the wind electron flux absorbed by the wall and emitted_flux_m2_s the flux leaving
+  !! it, all of which escapes. net_current_a_m2 is the conventional current away from the wall, zero for a
+  !! floating wall. wall_field_v_m is positive outward. ion_wall_energy_ev is the kinetic energy of the ion
+  !! fluid at the wall. edge_debye_length_m uses the electron screening at the edge. After a failure the
+  !! scalars are NaN and the arrays are not allocated.
   type :: rarefaction_sheath
     real(dp) :: normal_mach, wall_potential_v, edge_potential_v, edge_density_m3, edge_speed_mps
-    real(dp) :: ion_flux_m2_s, electron_normalization, wall_field_v_m, ion_wall_energy_ev, edge_debye_length_m
+    real(dp) :: ion_flux_m2_s, electron_flux_m2_s, emitted_flux_m2_s, net_current_a_m2
+    real(dp) :: electron_normalization, wall_field_v_m, ion_wall_energy_ev, edge_debye_length_m
     real(dp), allocatable :: wave_speed_mps(:), wave_potential_v(:), wave_density_m3(:), wave_ion_speed_mps(:)
   end type rarefaction_sheath
 
@@ -56,10 +64,14 @@ module sheath_model_rarefaction
     real(dp), allocatable :: electron_density_m3(:), ion_density_m3(:)
   end type rarefaction_profile
 
-  ! Wind electrons reflected by a monotone potential or absorbed by the wall at wall_v.
+  ! Wind electrons reflected by a monotone potential or absorbed by the wall at wall_v, and the emitted
+  ! electrons: a half Maxwellian of wall density emitted_half, or bins between the normal energies
+  ! emitted_edges that each carry emitted_bins = flux / sqrt(2 e / m_e).
   type :: electron_state
     real(dp), allocatable :: density(:), temperature(:), flux_speed(:)
-    real(dp) :: wall_v, scale
+    real(dp), allocatable :: emitted_edges(:), emitted_bins(:)
+    real(dp) :: wall_v, scale, emitted_flux, emitted_half, emitted_temperature
+    logical :: binned
   end type electron_state
 
   ! Sheath edge and the ion fluid that leaves it.
@@ -69,14 +81,15 @@ module sheath_model_rarefaction
 
 contains
 
-  !> Floating potential of a dark absorbing wall and the ion rarefaction wave that feeds its sheath.
+  !> Floating potential of an absorbing wall and the ion rarefaction wave that feeds its sheath.
   !! Assumes a planar wall, collisionless unmagnetized fluid ions, electrons without normal drift that follow
-  !! the potential at once, a quasineutral wave that depends on height / elapsed time only, and no emission
-  !! from the wall. With a normal Mach number of one or more no wave forms and the unperturbed ions enter the
-  !! sheath directly. SHEATH_NO_PHYSICAL_SOLUTION is returned when the wall would not be below the plasma or
-  !! the sheath edge, the ions do not reach the sound speed above the wall, the wave steepens (electron
-  !! components of very different temperatures) or the sheath field is not real. A solution does not
-  !! establish that the wave is stable.
+  !! the potential at once, a quasineutral wave that depends on height / elapsed time only, and a potential
+  !! that rises monotonically from the wall, so that every electron of input%emission escapes. With a normal
+  !! Mach number of one or more no wave forms and the unperturbed ions enter the sheath directly.
+  !! SHEATH_NO_PHYSICAL_SOLUTION is returned when the wall would not be below the plasma or the sheath edge,
+  !! the ions do not reach the sound speed above the wall, the wave steepens (electron components of very
+  !! different temperatures), the emitted electrons outweigh the wind or the sheath field is not real (a
+  !! potential minimum in front of an emitting wall). A solution does not establish that the wave is stable.
   subroutine solve_rarefaction_sheath(input, result, status, message)
     type(rarefaction_input), intent(in) :: input
     type(rarefaction_sheath), intent(out) :: result
@@ -85,8 +98,8 @@ contains
     type(electron_state) :: e
     type(edge_state) :: edge
     real(dp), allocatable :: wave(:, :)
-    real(dp) :: hottest, wall, update, head, span, field_squared, wall_field_squared, wall_density
-    integer :: iteration, j
+    real(dp) :: hottest, wall, update, head
+    integer :: iteration
     logical :: converged
 
     call clear(result)
@@ -96,10 +109,11 @@ contains
     wall = -40.0_dp*hottest
     converged = .false.
     do iteration = 1, 60
-      call make_electrons(input, wall, e)
+      call make_electrons(input, wall, e, status, message)
+      if (status /= SHEATH_OK) return
       call trace_wave(input, e, .false., edge, head, wave, status, message)
       if (status /= SHEATH_OK) return
-      call floating_wall(input, edge%flux, hottest, update, status, message)
+      call floating_wall(input, edge%flux + e%emitted_flux, hottest, update, status, message)
       if (status /= SHEATH_OK) return
       if (.not. update < edge%potential_v) then
         status = SHEATH_NO_PHYSICAL_SOLUTION
@@ -115,9 +129,54 @@ contains
       message = 'The wall potential did not converge.'
       return
     end if
-    call make_electrons(input, wall, e)
+    call state_at_wall(input, wall, result, status, message)
+  end subroutine solve_rarefaction_sheath
+
+  !> The same sheath and wave for a wall held at wall_potential_v [V], with the wall current left free:
+  !! net_current_a_m2 of the result is the current the wall draws. The wall must lie below the plasma and the
+  !! sheath edge. Statuses are those of solve_rarefaction_sheath.
+  subroutine solve_rarefaction_at_wall(input, wall_potential_v, result, status, message)
+    type(rarefaction_input), intent(in) :: input
+    real(dp), intent(in) :: wall_potential_v
+    type(rarefaction_sheath), intent(out) :: result
+    integer(i32), intent(out) :: status
+    character(len=*), intent(out) :: message
+
+    call clear(result)
+    call validate(input, status, message)
+    if (status /= SHEATH_OK) return
+    status = SHEATH_INVALID_ARGUMENT
+    message = 'Require a finite wall potential.'
+    if (.not. ieee_is_finite(wall_potential_v)) return
+    status = SHEATH_NO_PHYSICAL_SOLUTION
+    message = 'The wall is not below the plasma.'
+    if (.not. wall_potential_v < 0.0_dp) return
+    call state_at_wall(input, wall_potential_v, result, status, message)
+  end subroutine solve_rarefaction_at_wall
+
+  ! Sheath edge, wave and sheath field for a wall held at wall.
+  subroutine state_at_wall(input, wall, result, status, message)
+    type(rarefaction_input), intent(in) :: input
+    real(dp), intent(in) :: wall
+    type(rarefaction_sheath), intent(out) :: result
+    integer(i32), intent(out) :: status
+    character(len=*), intent(out) :: message
+    type(electron_state) :: e
+    type(edge_state) :: edge
+    real(dp), allocatable :: wave(:, :)
+    real(dp) :: head, span, field_squared, wall_field_squared, wall_density
+    integer :: j
+
+    call clear(result)
+    call make_electrons(input, wall, e, status, message)
+    if (status /= SHEATH_OK) return
     call trace_wave(input, e, .true., edge, head, wave, status, message)
     if (status /= SHEATH_OK) return
+    if (.not. wall < edge%potential_v) then
+      status = SHEATH_NO_PHYSICAL_SOLUTION
+      message = 'The wall is not below the sheath edge.'
+      return
+    end if
 
     ! The field vanishes to third order at a sonic edge, where rounding hides its sign.
     span = edge%potential_v - wall
@@ -127,7 +186,8 @@ contains
       if (j == 0) wall_field_squared = field_squared
       if (.not. field_squared > 0.0_dp) then
         status = SHEATH_NO_PHYSICAL_SOLUTION
-        message = 'The sheath field is not real between the wall and the edge.'
+        message = 'The sheath field is not real between the wall and the edge: with emission, a potential '// &
+            'minimum forms in front of the wall, which this model does not resolve.'
         return
       end if
     end do
@@ -138,6 +198,9 @@ contains
     result%edge_density_m3 = edge%density
     result%edge_speed_mps = edge%speed
     result%ion_flux_m2_s = edge%flux
+    result%electron_flux_m2_s = electron_wall_flux(e)
+    result%emitted_flux_m2_s = e%emitted_flux
+    result%net_current_a_m2 = qe*(result%electron_flux_m2_s - edge%flux - e%emitted_flux)
     result%electron_normalization = e%scale
     result%wall_field_v_m = -sqrt(wall_field_squared)
     result%ion_wall_energy_ev = input%ion_mass_kg*(edge%flux/wall_density)**2/(2.0_dp*qe)
@@ -148,7 +211,7 @@ contains
     result%wave_ion_speed_mps = wave(:, 4)
     status = SHEATH_OK
     message = ''
-  end subroutine solve_rarefaction_sheath
+  end subroutine state_at_wall
 
   !> Sheath of a solution from the wall to within closest of the wall-to-edge voltage span (default 1e-3),
   !! on points potentials (default 200). The approach to a sonic edge is algebraic, so the edge has no finite
@@ -177,7 +240,8 @@ contains
     message = 'Require at least two points, 0 < closest < 1 and a solved sheath.'
     if (n < 2 .or. .not. (nearest > 0.0_dp .and. nearest < 1.0_dp)) return
     if (.not. (ieee_is_finite(sheath%wall_potential_v) .and. sheath%wall_potential_v < sheath%edge_potential_v)) return
-    call make_electrons(input, sheath%wall_potential_v, e)
+    call make_electrons(input, sheath%wall_potential_v, e, status, message)
+    if (status /= SHEATH_OK) return
     edge = make_edge(input, sheath%edge_potential_v, sheath%edge_density_m3, sheath%edge_speed_mps)
     span = sheath%edge_potential_v - sheath%wall_potential_v
     allocate (below(n), field_squared(n))
@@ -223,6 +287,9 @@ contains
     result%edge_density_m3 = nan
     result%edge_speed_mps = nan
     result%ion_flux_m2_s = nan
+    result%electron_flux_m2_s = nan
+    result%emitted_flux_m2_s = nan
+    result%net_current_a_m2 = nan
     result%electron_normalization = nan
     result%wall_field_v_m = nan
     result%ion_wall_energy_ev = nan
@@ -246,20 +313,31 @@ contains
         input%ion_mass_kg, input%electron_mass_kg]))) return
     if (input%ion_temperature_ev < 0.0_dp .or. &
         min(input%ion_pressure_factor, input%ion_mass_kg, input%electron_mass_kg) <= 0.0_dp) return
-    status = SHEATH_OK
-    message = ''
+    call validate_emission(input%emission, status, message)
   end subroutine validate
 
-  subroutine make_electrons(input, wall_v, e)
+  subroutine make_electrons(input, wall_v, e, status, message)
     type(rarefaction_input), intent(in) :: input
     real(dp), intent(in) :: wall_v
     type(electron_state), intent(out) :: e
+    integer(i32), intent(out) :: status
+    character(len=*), intent(out) :: message
+    real(dp), allocatable :: flux(:)
     e%density = input%electrons%density_m3
     e%temperature = input%electrons%temperature_ev
     e%flux_speed = sqrt(qe*e%temperature/(2.0_dp*pi*input%electron_mass_kg))
     e%wall_v = wall_v
+    call emission_definition(input%emission, input%electron_mass_kg, e%binned, e%emitted_flux, &
+        e%emitted_temperature, e%emitted_edges, flux)
+    e%emitted_half = e%emitted_flux*sqrt(pi*input%electron_mass_kg/(2.0_dp*qe*e%emitted_temperature))
+    e%emitted_bins = flux/sqrt(2.0_dp*qe/input%electron_mass_kg)
     e%scale = 1.0_dp
-    e%scale = sum(e%density)/electron_density(e, 0.0_dp)
+    e%scale = (sum(e%density) - emitted_density(e, 0.0_dp))/wind_density(e, 0.0_dp)
+    status = SHEATH_OK
+    message = ''
+    if (e%scale > 0.0_dp) return
+    status = SHEATH_NO_PHYSICAL_SOLUTION
+    message = 'The emitted electrons alone exceed the ion density above the wave.'
   end subroutine make_electrons
 
   pure function make_edge(input, potential_v, density, speed) result(edge)
@@ -275,12 +353,65 @@ contains
     edge%pressure_ev = input%ion_pressure_factor*input%ion_temperature_ev
   end function make_edge
 
-  pure real(dp) function electron_density(e, potential_v) result(value)
+  pure real(dp) function wind_density(e, potential_v) result(value)
     type(electron_state), intent(in) :: e
     real(dp), intent(in) :: potential_v
     real(dp) :: depth(size(e%density))
     depth = max(potential_v - e%wall_v, 0.0_dp)/e%temperature
     value = sum(0.5_dp*e%scale*e%density*exp(potential_v/e%temperature)*(1.0_dp + erf(sqrt(depth))))
+  end function wind_density
+
+  ! Emitted electrons after the rise from the wall: density (order 0), its slope in the potential (1) or its
+  ! integral from the wall (2). The slope is infinite at the wall, where 0 is returned.
+  pure real(dp) function emitted(e, potential_v, order) result(value)
+    type(electron_state), intent(in) :: e
+    real(dp), intent(in) :: potential_v
+    integer, intent(in) :: order
+    real(dp) :: gain, x, low, high, a, b
+    integer :: i
+    value = 0.0_dp
+    if (.not. e%emitted_flux > 0.0_dp) return
+    gain = max(potential_v - e%wall_v, 0.0_dp)
+    if (order == 1 .and. .not. gain > 0.0_dp) return
+    if (.not. e%binned) then
+      x = sqrt(gain/e%emitted_temperature)
+      select case (order)
+      case (0)
+        value = e%emitted_half*erfc_scaled(x)
+      case (1)
+        value = e%emitted_half*(erfc_scaled(x) - 1.0_dp/(sqrt(pi)*x))/e%emitted_temperature
+      case default
+        value = e%emitted_temperature*e%emitted_half*(erfc_scaled(x) - 1.0_dp + 2.0_dp*x/sqrt(pi))
+      end select
+      return
+    end if
+    do i = 1, size(e%emitted_bins)
+      a = e%emitted_edges(i)
+      b = e%emitted_edges(i + 1)
+      low = sqrt(a + gain)
+      high = sqrt(b + gain)
+      select case (order)
+      case (0)
+        value = value + 2.0_dp*e%emitted_bins(i)/(low + high)
+      case (1)
+        value = value - e%emitted_bins(i)/(low*high*(low + high))
+      case default
+        value = value + 4.0_dp/3.0_dp*e%emitted_bins(i)*((low*low + low*high + high*high)/(low + high) - &
+            (a + sqrt(a*b) + b)/(sqrt(a) + sqrt(b)))
+      end select
+    end do
+  end function emitted
+
+  pure real(dp) function emitted_density(e, potential_v) result(value)
+    type(electron_state), intent(in) :: e
+    real(dp), intent(in) :: potential_v
+    value = emitted(e, potential_v, 0)
+  end function emitted_density
+
+  pure real(dp) function electron_density(e, potential_v) result(value)
+    type(electron_state), intent(in) :: e
+    real(dp), intent(in) :: potential_v
+    value = wind_density(e, potential_v) + emitted(e, potential_v, 0)
   end function electron_density
 
   ! d density / d potential. Infinite at the wall, where the reflected electrons vanish.
@@ -295,7 +426,7 @@ contains
       turning = huge(1.0_dp)
     end where
     value = sum(0.5_dp*e%scale*e%density*exp(potential_v/e%temperature)/e%temperature* &
-        (1.0_dp + erf(sqrt(depth)) + turning))
+        (1.0_dp + erf(sqrt(depth)) + turning)) + emitted(e, potential_v, 1)
   end function electron_slope
 
   ! Integral of the density over the potential [eV m^-3], up to a constant.
@@ -306,7 +437,7 @@ contains
     depth = max(potential_v - e%wall_v, 0.0_dp)/e%temperature
     value = sum(0.5_dp*e%scale*e%density*e%temperature* &
         (exp(potential_v/e%temperature)*(1.0_dp + erf(sqrt(depth))) - &
-        2.0_dp*exp(e%wall_v/e%temperature)*sqrt(depth/pi)))
+        2.0_dp*exp(e%wall_v/e%temperature)*sqrt(depth/pi))) + emitted(e, potential_v, 2)
   end function electron_pressure
 
   pure real(dp) function electron_wall_flux(e) result(value)
@@ -353,9 +484,19 @@ contains
     step = 0.25_dp*minval(e%temperature)
     start = 0.0_dp
     speed = input%ion_speed_mps
+    if (.not. electron_slope(e, 0.0_dp) > 0.0_dp) then
+      status = SHEATH_NO_PHYSICAL_SOLUTION
+      message = 'The electron density does not rise with the potential: the emitted electrons dominate.'
+      return
+    end if
     do
       finish = min(start + step, limit)
       reached = speed + gain(start, finish)
+      if (.not. (ieee_is_finite(reached) .and. electron_slope(e, -finish) > 0.0_dp)) then
+        status = SHEATH_NO_PHYSICAL_SOLUTION
+        message = 'The electron density does not rise with the potential: the emitted electrons dominate.'
+        return
+      end if
       if (reached >= sound_speed(input, e, -finish)) exit
       if (finish >= limit) then
         status = SHEATH_NO_PHYSICAL_SOLUTION
@@ -415,27 +556,39 @@ contains
 
   end subroutine trace_wave
 
-  ! Wall potential at which the absorbed electron flux equals the ion flux.
+  ! Lowest wall potential at which the absorbed electron flux equals flux, the ion flux plus the emitted flux.
   subroutine floating_wall(input, flux, hottest, wall_v, status, message)
     type(rarefaction_input), intent(in) :: input
     real(dp), intent(in) :: flux, hottest
     real(dp), intent(out) :: wall_v
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
-    real(dp) :: low
+    real(dp) :: low, high, bottom
     logical :: found
+    integer :: i
 
     wall_v = ieee_value(0.0_dp, ieee_quiet_nan)
     status = SHEATH_NO_PHYSICAL_SOLUTION
-    message = 'The ion flux exceeds the electron flux: the wall is not below the plasma.'
-    if (.not. excess(0.0_dp) > 0.0_dp) return
     low = -hottest
     do while (excess(low) > 0.0_dp)
       low = 2.0_dp*low
       message = 'No floating potential within 10^4 electron temperatures.'
       if (low < -1.0e4_dp*hottest) return
     end do
-    call brent_root(excess, low, 0.0_dp, 1.0e-14_dp*hottest, wall_v, found)
+    ! The emitted electrons can leave no room for the wind near 0 V: look for the lowest crossing.
+    bottom = low
+    found = .false.
+    do i = 1, 64
+      high = bottom*(64 - i)/64.0_dp
+      if (excess(high) > 0.0_dp) then
+        found = .true.
+        exit
+      end if
+      low = high
+    end do
+    message = 'The ion and emitted fluxes exceed the electron flux: the wall is not below the plasma.'
+    if (.not. found) return
+    call brent_root(excess, low, high, 1.0e-14_dp*hottest, wall_v, found)
     status = SHEATH_NUMERICAL_FAILURE
     message = 'The floating potential was not bracketed.'
     if (.not. found) return
@@ -447,8 +600,11 @@ contains
     real(dp) function excess(trial) result(value)
       real(dp), intent(in) :: trial
       type(electron_state) :: e
-      call make_electrons(input, trial, e)
-      value = log(electron_wall_flux(e)/flux)
+      integer(i32) :: st
+      character(len=8) :: text
+      call make_electrons(input, trial, e, st, text)
+      value = -huge(1.0_dp)
+      if (st == SHEATH_OK) value = log(electron_wall_flux(e)/flux)
     end function excess
 
   end subroutine floating_wall
