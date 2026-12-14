@@ -72,9 +72,12 @@ module sheath_model_projected
     type(crossflow_exterior) :: similarity
     real(dp), allocatable :: outward_speed_mps(:), outward_weights_mps(:), outward_vdf_s_m4(:)
     real(dp), allocatable :: mode_voltage_v(:), mode_reach_m(:)
+    ! Speeds and voltage jumps of nonlinear similarity fronts are independent of geometry.
+    real(dp), allocatable, private :: front_speed_mps(:)
     real(dp), allocatable, private :: wind(:), gradient(:), reach_derivative(:)
     real(dp), private :: density = 0, speed = 0
   contains
+    procedure :: reproject
     procedure :: profile_at
     procedure :: exterior_voltage_at
     procedure :: exterior_at
@@ -239,9 +242,6 @@ contains
     real(dp), optional, intent(in) :: mu
     integer, parameter :: order = 4
     type(valley_model) :: m
-    real(dp), allocatable :: speed(:), ratio(:)
-    real(dp) :: tail, lo, hi
-    integer :: i
 
     status = SHEATH_INVALID_ARGUMENT
     message = 'The exterior profile requires a Maxwellian emission.'
@@ -251,18 +251,55 @@ contains
     result%layer = result%similarity%layer
     call exterior_of_layer(m, result%similarity, status, message)
     if (status /= SHEATH_OK) return
-    call similarity_modes(result%similarity, order, speed, result%mode_voltage_v)
-    call characteristic_reach(speed, radius_m, transverse_speed_mps, result%mode_reach_m, mu)
+    call similarity_modes(result%similarity, order, result%front_speed_mps, result%mode_voltage_v)
+    allocate (result%outward_speed_mps(0), result%outward_weights_mps(0), result%outward_vdf_s_m4(0))
+    result%density = m%n0
+    result%speed = m%v0
+    call project_similar(result, radius_m, transverse_speed_mps, status, message, mu)
+  end subroutine
+
+  !> Project a solved nonlinear sheath onto another disk or spherical cap.
+  !! Keep the parallel wind and the supplied emission fixed, including any incidence correction.
+  !! Omit solar_cosine for a disk. Supply a distinct result for the new geometry.
+  subroutine reproject(self, result, status, message, radius_m, transverse_speed_mps, solar_cosine)
+    class(crossflow_sheath), intent(in) :: self
+    type(crossflow_sheath), intent(out) :: result
+    integer(i32), intent(out) :: status
+    character(len=*), intent(out) :: message
+    real(dp), intent(in) :: radius_m, transverse_speed_mps
+    real(dp), intent(in), optional :: solar_cosine
+    type(crossflow_sheath) :: blank
+
+    call check_geometry(radius_m, transverse_speed_mps, status, message, solar_cosine)
+    if (status /= SHEATH_OK) return
+    status = SHEATH_INVALID_ARGUMENT
+    message = 'Reprojection requires a solved nonlinear exterior.'
+    if (.not. allocated(self%front_speed_mps) .or. .not. allocated(self%mode_voltage_v)) return
+    if (size(self%front_speed_mps) /= size(self%mode_voltage_v)) return
+    result = self
+    call project_similar(result, radius_m, transverse_speed_mps, status, message, solar_cosine)
+    if (status /= SHEATH_OK) result = blank
+  end subroutine
+
+  subroutine project_similar(result, radius_m, transverse_speed_mps, status, message, mu)
+    type(crossflow_sheath), intent(inout) :: result
+    real(dp), intent(in) :: radius_m, transverse_speed_mps
+    integer(i32), intent(out) :: status
+    character(len=*), intent(out) :: message
+    real(dp), intent(in), optional :: mu
+    real(dp), allocatable :: ratio(:)
+    real(dp) :: tail, lo, hi
+    integer :: i
+
+    call characteristic_reach(result%front_speed_mps, radius_m, transverse_speed_mps, result%mode_reach_m, mu)
     status = SHEATH_NUMERICAL_FAILURE
     message = 'Unresolved characteristic heights.'
     if (.not. all(ieee_is_finite(result%mode_reach_m))) return
     if (result%mode_reach_m(1) <= 0) return
     result%radius_m = radius_m
     result%transverse_speed_mps = transverse_speed_mps
+    result%solar_cosine = 0
     if (present(mu)) result%solar_cosine = mu
-    allocate (result%outward_speed_mps(0), result%outward_weights_mps(0), result%outward_vdf_s_m4(0))
-    result%density = m%n0
-    result%speed = m%v0
     result%potential_integral_vm = (4/(3*pi))*dot_product(result%mode_reach_m, result%mode_voltage_v)
     ! The field is (4/pi) sum_j V_j y_j/L_j with 0 <= y_j <= 1 nondecreasing in j: bounded by the tail sums.
     ratio = result%mode_voltage_v/result%mode_reach_m

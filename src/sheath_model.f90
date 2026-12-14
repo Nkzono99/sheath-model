@@ -108,7 +108,7 @@ module sheath_model
   public :: column_voltage, reconstruct_column_voltage
   public :: projection_weights, disk_projection_weights, sphere_projection_weights
   public :: crossflow_sheath, crossflow_profile, exterior_plane, solve_crossflow_disk, solve_crossflow_sphere
-  public :: crossflow_exterior, solve_crossflow_exterior
+  public :: crossflow_exterior, solve_crossflow_exterior, solve_crossflow_exteriors
   public :: CROSSFLOW_DEFAULT_RADIUS_M, CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS, CROSSFLOW_DEFAULT_SOLAR_COSINE
   public :: inner_layer, solve_crossflow_layer, similarity_drop_lower_bound
   public :: crossflow_wall_state, solve_crossflow_at_wall, edge_inward_table
@@ -122,4 +122,33 @@ module sheath_model
   public :: gyro_escape, maxwellian_gyro_escape
   public :: fixed_reservoir_solver, fixed_branch_criterion, finite_column_result, outer_well_seed, presheath_result
   public :: fixed_reservoir_matching_conditions, fixed_reservoir_matching_iteration, plane_electron_reflection_threshold_ev
+contains
+
+  !> Independent nonlinear exterior solves. Each output uses the same index as its
+  !! input. A failed case has its own status and message and does not stop the others.
+  subroutine solve_crossflow_exteriors(inputs, results, statuses, messages)
+!$  use omp_lib, only: omp_get_max_threads, omp_in_parallel, omp_set_num_threads
+    type(fixed_reservoir_input), intent(in) :: inputs(:)
+    type(crossflow_exterior), intent(out) :: results(size(inputs))
+    integer(i32), intent(out) :: statuses(size(inputs))
+    character(*), intent(out) :: messages(size(inputs))
+    integer :: i
+
+    if (size(inputs) == 0) return
+    if (size(inputs) == 1) then
+      call solve_crossflow_exterior(inputs(1), results(1), statuses(1), messages(1))
+      return
+    end if
+    ! Limit inner parallelism in each implicit task, leaving the caller's OpenMP
+    ! settings untouched. A single case above can use the usual inner parallelism.
+    !$omp parallel default(none) shared(inputs, results, statuses, messages) &
+    !$omp& if(.not. omp_in_parallel()) num_threads(min(size(inputs), omp_get_max_threads()))
+!$  call omp_set_num_threads(1)
+    !$omp do schedule(dynamic, 1)
+    do i = 1, size(inputs)
+      call solve_crossflow_exterior(inputs(i), results(i), statuses(i), messages(i))
+    end do
+    !$omp end do
+    !$omp end parallel
+  end subroutine solve_crossflow_exteriors
 end module sheath_model

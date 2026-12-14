@@ -139,24 +139,92 @@ contains
       else
         call solve_crossflow_sphere(input, s, status, message, radius, flow, mu, condition)
       end if
-      if (status == SHEATH_OK) then
-        owner = c_loc(s)
-        call send_layer(s%layer, send)
-        if (.not. linear) call send_exterior(s%similarity, send)
-        call send('projection'//c_null_char, 4, [s%potential_integral_vm, s%field_bounds_v_m, s%distribution_fraction_lower_bound])
-        call send('outward_speed_mps'//c_null_char, size(s%outward_speed_mps), s%outward_speed_mps)
-        call send('outward_weights_mps'//c_null_char, size(s%outward_weights_mps), s%outward_weights_mps)
-        call send('outward_vdf_s_m4'//c_null_char, size(s%outward_vdf_s_m4), s%outward_vdf_s_m4)
-        call send('mode_voltage_v'//c_null_char, size(s%mode_voltage_v), s%mode_voltage_v)
-        call send('mode_reach_m'//c_null_char, size(s%mode_reach_m), s%mode_reach_m)
-      else
-        deallocate (s)
-      end if
+      call send_projection(s, status, send, owner)
     case default
       status = SHEATH_INVALID_ARGUMENT
       message = 'Unknown steady solve.'
     end select
     call finish(error, status, message)
+  end subroutine
+
+  subroutine sm_reproject(error, base, radius, flow, mu, send, owner) bind(c)
+    type(error_info), intent(out) :: error
+    type(c_ptr), value :: base
+    real(c_double), value :: radius, flow, mu
+    procedure(sink) :: send
+    type(c_ptr), intent(out) :: owner
+    type(crossflow_sheath), pointer :: original, s
+    integer(i32) :: status
+    character(256) :: message
+
+    call c_f_pointer(base, original)
+    allocate (s)
+    if (mu == 0) then
+      call original%reproject(s, status, message, radius, flow)
+    else
+      call original%reproject(s, status, message, radius, flow, mu)
+    end if
+    call send_projection(s, status, send, owner)
+    call finish(error, status, message)
+  end subroutine
+
+  subroutine send_projection(s, status, send, owner)
+    type(crossflow_sheath), pointer, intent(inout) :: s
+    integer(i32), intent(in) :: status
+    procedure(sink) :: send
+    type(c_ptr), intent(out) :: owner
+
+    owner = c_null_ptr
+    if (status == SHEATH_OK) then
+      owner = c_loc(s)
+      call send_layer(s%layer, send)
+      if (allocated(s%similarity%speed_mps)) call send_exterior(s%similarity, send)
+      call send('projection'//c_null_char, 4, [s%potential_integral_vm, s%field_bounds_v_m, s%distribution_fraction_lower_bound])
+      call send('outward_speed_mps'//c_null_char, size(s%outward_speed_mps), s%outward_speed_mps)
+      call send('outward_weights_mps'//c_null_char, size(s%outward_weights_mps), s%outward_weights_mps)
+      call send('outward_vdf_s_m4'//c_null_char, size(s%outward_vdf_s_m4), s%outward_vdf_s_m4)
+      call send('mode_voltage_v'//c_null_char, size(s%mode_voltage_v), s%mode_voltage_v)
+      call send('mode_reach_m'//c_null_char, size(s%mode_reach_m), s%mode_reach_m)
+    else
+      deallocate (s)
+    end if
+  end subroutine
+
+  ! params(:, i): the six wind scalars, electron component count, emission eV and flux.
+  subroutine sm_crossflow_exteriors(error, n, params, electrons, send) bind(c)
+    type(error_info), intent(out) :: error
+    integer(c_int), value :: n
+    real(c_double), intent(in) :: params(9, n), electrons(4, *)
+    procedure(sink) :: send
+    type(fixed_reservoir_input), allocatable :: inputs(:)
+    type(crossflow_exterior), allocatable :: results(:)
+    integer(i32), allocatable :: statuses(:)
+    character(256), allocatable :: messages(:)
+    character(32) :: prefix
+    integer :: i, first, last
+
+    allocate (inputs(n), results(n), statuses(n), messages(n))
+    first = 1
+    do i = 1, n
+      last = first + int(params(7, i)) - 1
+      call wind(inputs(i), params(:6, i), electrons(:, first:last), 0, params(8:8, i), params(9:9, i))
+      first = last + 1
+    end do
+    call solve_crossflow_exteriors(inputs, results, statuses, messages)
+    do i = 1, n
+      if (statuses(i) /= SHEATH_OK) then
+        write (prefix, '(a,i0,a)') 'cases[', i - 1, ']'
+        call finish(error, statuses(i), trim(prefix)//': '//messages(i))
+        return
+      end if
+    end do
+    ! Dispatch Python callbacks serially and only after all workers have joined.
+    do i = 1, n
+      call send('case'//c_null_char, 1, [real(i - 1, dp)])
+      call send_layer(results(i)%layer, send)
+      call send_exterior(results(i), send)
+    end do
+    call finish(error, SHEATH_OK, '')
   end subroutine
 
   subroutine sm_release(owner) bind(c)

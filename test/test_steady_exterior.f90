@@ -19,6 +19,7 @@ program test_steady_exterior
   integer :: n, low
 
   call check_cell_step()
+  call check_cell_step_derivatives()
 
   wind%ion_density_m3 = 20.e6_dp
   wind%ion_entry_speed_mps = 400.e3_dp
@@ -176,6 +177,36 @@ contains
     if (turned .or. .not. (abs(out - 5.0_dp) < tol)) error stop 'cell_step large negative speed'
   end subroutine check_cell_step
 
+  !> Derivatives of cell_step with respect to y and g against central finite differences away from branch
+  !! boundaries, covering both signs of the slope (and zero slope), turns, and both sides of y = -g.
+  subroutine check_cell_step_derivatives()
+    real(dp), parameter :: ys(9) = [0.6_dp, -0.3_dp, 0.12_dp, 0.4_dp, -2.2_dp, -0.5_dp, -0.35_dp, 1.8_dp, 0.6_dp]
+    real(dp), parameter :: gs(9) = [0.8_dp, 0.8_dp, 0.8_dp, 0.8_dp, 0.8_dp, -0.7_dp, -0.7_dp, -0.7_dp, 0.0_dp]
+    real(dp), parameter :: ds(9) = [0.3_dp, 0.15_dp, 0.01_dp, -0.5_dp, -0.5_dp, -0.25_dp, 0.4_dp, 0.3_dp, 0.25_dp]
+    logical, parameter :: turns(9) = [.false., .false., .false., .true., .false., .false., .true., .false., .false.]
+    real(dp), parameter :: h = 1.e-6_dp, tol = 1.e-7_dp
+    real(dp) :: out, da, dg, out_p, out_m, da_fd, dg_fd
+    logical :: turned, turned_p, turned_m
+    integer :: i
+
+    do i = 1, size(ys)
+      call cell_step(ys(i), gs(i), ds(i), out, turned, da, dg)
+      if (turned .neqv. turns(i)) error stop 'cell_step derivative turn flag'
+
+      call cell_step(ys(i) + h, gs(i), ds(i), out_p, turned_p)
+      call cell_step(ys(i) - h, gs(i), ds(i), out_m, turned_m)
+      if ((turned_p .neqv. turned) .or. (turned_m .neqv. turned)) error stop 'cell_step y-step crossed turn'
+      da_fd = (out_p - out_m)/(2.0_dp*h)
+      if (.not. (abs(da - da_fd) < tol*(1.0_dp + abs(da)))) error stop 'cell_step da derivative'
+
+      call cell_step(ys(i), gs(i) + h, ds(i), out_p, turned_p)
+      call cell_step(ys(i), gs(i) - h, ds(i), out_m, turned_m)
+      if ((turned_p .neqv. turned) .or. (turned_m .neqv. turned)) error stop 'cell_step g-step crossed turn'
+      dg_fd = (out_p - out_m)/(2.0_dp*h)
+      if (.not. (abs(dg - dg_fd) < tol*(1.0_dp + abs(dg)))) error stop 'cell_step dg derivative'
+    end do
+  end subroutine check_cell_step_derivatives
+
   !> Potential [V] of the profile at a speed [m/s].
   real(dp) function interpolate(e, speed) result(value)
     type(crossflow_exterior), intent(in) :: e
@@ -213,6 +244,8 @@ contains
     type(inner_layer) :: layer
     type(similarity) :: s
     real(dp), allocatable :: xi(:), phi(:), density(:), flux(:), stress(:)
+    real(dp), allocatable :: previous(:), original(:)
+    real(dp), parameter :: weight = 0.03_dp
     logical :: ok
     call fit_valley(wind, .false., m, layer, status, message)
     if (status /= SHEATH_OK) error stop 'layer for the moments'
@@ -226,6 +259,14 @@ contains
     if (abs(maxval(abs(density - 1)) - x%density_error) > 1.e-6_dp) error stop 'density error of '//name
     if (maxval(abs(flux - m%drift)) > 1.e-4_dp) error stop 'electron flux of '//name
     if (maxval(abs(phi - (stress - m%far_stress)))*m%temp > x%pressure_error_v + 1.e-9_dp) error stop 'stress of '//name
+
+    ! A trial tied with the previous cost must reach the full acceptance test, even when the knots
+    ! are evaluated in a different order and the partial sum rounds upwards.
+    previous = [density - 1, weight*(phi - (stress - m%far_stress))]
+    original = [density, flux, stress]
+    call similarity_moments(s, phi, 0, n - 1, density, flux, stress, ok, previous=previous, weight=weight)
+    if (.not. ok) error stop 'premature rejection of '//name
+    if (any([density, flux, stress] /= original)) error stop 'reordered moments of '//name
   end subroutine check_moments
 
   !> A step of the fit held at zero leaves a flat cell. The boundary between the electrons from its two sides is

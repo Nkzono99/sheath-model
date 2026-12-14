@@ -107,6 +107,20 @@ class CrossflowSheath:
     distribution_fraction_lower_bound: float
     _solution: _native.Projected = field(repr=False)
 
+    def reproject(self, *, radius_m: float, transverse_speed_mps: float,
+                  solar_cosine: float | None = None) -> "CrossflowSheath":
+        """Project this nonlinear solution onto another disk or spherical cap.
+
+        Omit solar_cosine for a disk or give its value in (0, 1] for a sphere.
+        Returns an independent solution. The parallel wind and emission,
+        including any correction for incidence, stay fixed. Solve again if
+        changing the geometry also changes either of those inputs.
+        """
+        if solar_cosine is not None and not 0 < float(solar_cosine) <= 1:
+            raise ValueError("require the cosine of a dayside solar zenith angle in (0, 1]")
+        data, solution = self._solution.reproject(radius_m, transverse_speed_mps, solar_cosine)
+        return _sheath(data, solution, radius_m, transverse_speed_mps, solar_cosine, "nonlinear")
+
     def profile_at(self, z_m) -> CrossflowProfile:
         """Evaluate the matched profile on increasing heights above the wall [m].
 
@@ -219,9 +233,13 @@ def solve_crossflow_sphere(reservoir: FixedReservoir, emission: MaxwellianEmissi
 def _solve(reservoir, emission, radius_m, transverse_speed_mps, solar_cosine, exterior):
     kind = b"D" if solar_cosine is None else b"S"
     data, solution = _native.solve(reservoir, emission, kind, exterior, radius_m, transverse_speed_mps, solar_cosine)
+    return _sheath(data, solution, radius_m, transverse_speed_mps, solar_cosine, exterior)
+
+
+def _sheath(data, solution, radius_m, transverse_speed_mps, solar_cosine, exterior):
     layer = _layer(data, exterior)
     similarity = _exterior(data, layer) if exterior == "nonlinear" else None
     integral, low, high, bound = data["projection"].tolist()
     return CrossflowSheath(radius_m, transverse_speed_mps, solar_cosine, layer, similarity, data["outward_speed_mps"],
-                        data["outward_weights_mps"], data["outward_vdf_s_m4"], data["mode_voltage_v"],
-                        data["mode_reach_m"], integral, (low, high), bound, solution)
+                           data["outward_weights_mps"], data["outward_vdf_s_m4"], data["mode_voltage_v"],
+                           data["mode_reach_m"], integral, (low, high), bound, solution)
