@@ -131,6 +131,10 @@ contains
     type(field_line_slice) :: s
     integer(i32) :: status
     character(256) :: message
+    if (.not. c_associated(owner)) then
+      call finish(error, SHEATH_INVALID_ARGUMENT, 'Expected an initialized field-line history.')
+      return
+    end if
     call c_f_pointer(owner, h)
     call sample_field_line(h, x, dy, n, s, status, message)
     call finish(error, status, message)

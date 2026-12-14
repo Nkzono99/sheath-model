@@ -49,6 +49,14 @@ program test_sonic_transition
         error stop 'field discontinuity'
     if (abs(p%ion_flux_m2_s/q%ion_flux_m2_s - 1) > 1.e-6_dp) error stop 'ion supply discontinuity'
   end do
+  ! Both A/C crossings have a narrow region where the lowest
+  ! velocity orders disagree on height even at almost equal voltage.
+  call check_contact(-sin(14.1400898_dp*pi/180), 'curvature', p)
+  call check_contact(-sin(14.1400904_dp*pi/180), 'curvature', q)
+  call check_crossing(p, q)
+  call check_contact(-sin(65.741168_dp*pi/180), 'curvature', p)
+  call check_contact(-sin(65.741172_dp*pi/180), 'curvature', q)
+  call check_crossing(q, p)
   call check_contact(0._dp, 'fan', p)
   call solve_fan(w, 0._dp, fine, status, message, cells=2048)
   if (status /= SHEATH_OK) error stop message
@@ -107,6 +115,13 @@ program test_sonic_transition
     end associate
   end do
 contains
+  subroutine check_crossing(monotone, valley)
+    type(field_line_contact), intent(in) :: monotone, valley
+    if (monotone%branch /= 'C' .or. valley%branch /= 'A') error stop 'A/C branch order'
+    if (abs(valley%wall_v - monotone%wall_v) > 1.e-5_dp) error stop 'A/C wall voltage'
+    if (abs(valley%edge_v - monotone%edge_v) > 1.e-5_dp) error stop 'A/C edge voltage'
+    if (monotone%parallel_field_v_m >= 0 .or. valley%parallel_field_v_m <= 0) error stop 'A/C field sign'
+  end subroutine
   subroutine check_contact(at, closure, point)
     real(dp), intent(in) :: at
     character(*), intent(in) :: closure

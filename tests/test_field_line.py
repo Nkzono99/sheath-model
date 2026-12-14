@@ -70,6 +70,36 @@ class FieldLineTest(unittest.TestCase):
         with self.assertRaises(ArithmeticError):
             solve_field_line_contact(WIND, .5)
 
+    def test_reuse_across_dark_contacts(self):
+        # Scramble densities and put an unresolved contact between two
+        # resolved ones. Reference solves never reuse the dark action.
+        positions = [.3, .65, .1, 0., .45, .3]
+        for mode in ("curvature", "fan", "frozen"):
+            kw = dict(transition=mode, with_profile=True)
+            batch = solve_field_line_contacts(WIND, positions, **kw)
+            for x, actual in zip(positions, batch):
+                with self.subTest(mode=mode, x=x):
+                    self.assertEqual(actual.x_r, x)
+                    if not actual.resolved:
+                        self.assertEqual(x, .65)
+                        self.assertIsNone(actual.profile)
+                        self.assertTrue(np.isnan(actual.wall_v))
+                        with self.assertRaises(ArithmeticError):
+                            solve_field_line_contact(WIND, x, **kw)
+                        continue
+                    expected = solve_field_line_contact(WIND, x, **kw)
+                    for name in ("status", "branch", "transition", "thin"):
+                        self.assertEqual(getattr(actual, name), getattr(expected, name))
+                    for name, value in vars(expected).items():
+                        if isinstance(value, float):
+                            np.testing.assert_allclose(getattr(actual, name), value, rtol=1.e-8, atol=1.e-10)
+                    for name, arr in vars(expected.profile).items():
+                        if name != "fan":
+                            np.testing.assert_allclose(getattr(actual.profile, name), arr, rtol=1.e-8, atol=1.e-10)
+                    if mode == "fan":
+                        for name, arr in vars(expected.profile.fan).items():
+                            np.testing.assert_array_equal(getattr(actual.profile.fan, name), arr)
+
     def test_open_wake_and_ownership(self):
         h = prepare_field_line(WIND, 12, bins=16, allow_partial=True)
         self.assertEqual(len(h.contacts), 24)

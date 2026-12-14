@@ -390,9 +390,30 @@ contains
       status = codes(k)
       message = texts(k)
       if (status /= SHEATH_OK) return
-      if (present(actions)) actions = saved
       coarse = layers(1)
       result = layers(2)
+      call compare_layers()
+      ! An A/C transition can be unresolved in height when the wall
+      ! and minimum coincide to the absolute voltage tolerance. Keep
+      ! the finer layer and test against the next independent grid.
+      do while (status /= SHEATH_OK .and. m%line_contact .and. m%order < 24)
+        if (max(coarse%wall_potential_v - coarse%minimum_potential_v, &
+            result%wall_potential_v - result%minimum_potential_v) > 1.e-5_dp) exit
+        models(2)%order = m%order + 4
+        saved(1) = saved(2)
+        call at_order(models(2), marginal, layers(1), codes(1), texts(1), saved(2))
+        if (codes(1) /= SHEATH_OK) return
+        m%order = models(2)%order
+        coarse = result
+        result = layers(1)
+        status = SHEATH_OK
+        message = texts(1)
+        call compare_layers()
+      end do
+      if (present(actions)) actions = saved
+    end subroutine both
+
+    subroutine compare_layers()
       field_unit = sqrt(m%temp*qe*m%n0/eps0)
       if (coarse%branch /= result%branch) then
         status = SHEATH_NUMERICAL_FAILURE
@@ -408,7 +429,7 @@ contains
         status = SHEATH_NUMERICAL_FAILURE
         message = 'Steady layer is sensitive to velocity quadrature.'
       end if
-    end subroutine both
+    end subroutine compare_layers
   end subroutine fit_valley
 
   !> The layer at the quadrature order of m: the root search, or the marginal layer.
@@ -548,6 +569,10 @@ contains
     real(dp), parameter :: cuts(*) = [0.006_dp, 0.02_dp, 0.06_dp, 0.15_dp, 0.33_dp, 0.72_dp, 1.5_dp, 3.0_dp]
     real(dp), allocatable :: edges(:)
     integer :: i, j
+    if (m%line_contact .and. m%source%total == 0) then
+      allocate (q(0), flux(0))
+      return
+    end if
     if (m%source%binned) then
       edges = [0.0_dp, m%source%edge_speeds(m%temp, a, 0._dp)]
       ! Broad bins across the barrier can give a spurious near-zero root.
@@ -1400,8 +1425,9 @@ contains
     type(trial), intent(in) :: s
     real(dp), intent(in) :: breaks(:), c, x(:), w(:), node(:), bary(:)
     real(dp), intent(out) :: density, pressure
-    real(dp) :: lo, hi, left, width, p, d(size(node)), part, f
-    integer :: i, j, k, r
+    real(dp) :: lo, hi, left, width, part, f
+    real(dp) :: p(size(x)), u(size(x)), numer(size(x)), denom(size(x)), delta, weight
+    integer :: i, j, k, r, hit(size(x))
     density = 0
     pressure = 0
     r = size(node)
@@ -1411,15 +1437,32 @@ contains
       if (c >= hi) cycle
       left = sqrt(max(lo*lo - c*c, 0.0_dp))
       width = sqrt(hi*hi - c*c) - left
+      ! Evaluate the barycentric interpolant at the entire reflected
+      ! panel together. Accumulate in node order. A point at a node
+      ! uses the nodal value directly, without dividing by zero.
+      p = left + width*x
+      u = (sqrt(p*p + c*c) - lo)/(hi - lo)
+      numer = 0
+      denom = 0
+      hit = 0
+      do k = 1, r
+        !$omp simd private(delta,weight)
+        do j = 1, size(x)
+          delta = u(j) - node(k)
+          if (abs(delta) < 1.e-14_dp) then
+            hit(j) = k
+            delta = 1
+          end if
+          weight = bary(k)/delta
+          numer(j) = numer(j) + weight*s%f((i - 1)*r + k)
+          denom(j) = denom(j) + weight
+        end do
+      end do
       do j = 1, size(x)
-        p = left + width*x(j)
-        d = (sqrt(p*p + c*c) - lo)/(hi - lo) - node
-        k = minloc(abs(d), dim=1)
-        if (abs(d(k)) < 1.e-14_dp) then
-          f = s%f((i - 1)*r + k)
+        if (hit(j) > 0) then
+          f = s%f((i - 1)*r + hit(j))
         else
-          d = bary/d
-          f = dot_product(d, s%f((i - 1)*r + 1:i*r))/sum(d)
+          f = numer(j)/denom(j)
         end if
         if (f < -1.e-12_dp) then
           density = -1
@@ -1427,7 +1470,7 @@ contains
         end if
         part = 2*width*w(j)*max(f, 0.0_dp)
         density = density + part
-        pressure = pressure + part*p*p
+        pressure = pressure + part*p(j)*p(j)
       end do
     end do
   end subroutine reflected
