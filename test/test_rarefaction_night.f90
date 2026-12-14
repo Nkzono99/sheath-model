@@ -145,6 +145,14 @@ program test_rarefaction_night
   call ok()
   call near(s%secondary_yield, 0.3344130391845603_dp, 1.e-9_dp, 'yield of an underflowing flux')
 
+  ! Near the Maxwellian limit the incident energies occupy a narrow range of E/(s + E).
+  ! Reference from direct integration over energy at 12 eV kinetic temperature and a -40 V wall.
+  wind = rarefaction_input(electrons=[kappa_electrons(density, 11.982_dp, 1000.0_dp)], ion_speed_mps=1.6e5_dp)
+  wind%secondaries%peak_yield = 1.2_dp
+  call solve_rarefaction_at_wall(wind, -40.0_dp, s, status, message)
+  call ok()
+  call near(s%secondary_yield, 0.3352638843703273_dp, 1.e-10_dp, 'yield near the Maxwellian limit')
+
   ! Photoelectrons at a high sun, which outrun the ions: the same limit with the emission of the input.
   wind = rarefaction_input(electrons=[maxwellian_electrons(density, 12.0_dp)], ion_speed_mps=1.6e5_dp)
   source = maxwellian_emission(1.0_dp, 2.2_dp)

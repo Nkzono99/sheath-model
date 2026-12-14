@@ -701,8 +701,8 @@ contains
     type(electron_state), intent(in) :: e
     integer, intent(in) :: i
     real(dp), parameter :: thermal(5) = [0.0_dp, 1.0_dp, 4.0_dp, 12.0_dp, 40.0_dp]
-    real(dp), parameter :: share(6) = [0.0_dp, 0.5_dp, 0.9_dp, 0.99_dp, 0.999_dp, 1.0_dp]
-    real(dp) :: x, t, scale, kappa
+    real(dp), parameter :: root(6) = [0.0_dp, 0.6_dp, 1.8_dp, 2.8_dp, 3.9_dp, 6.5_dp]
+    real(dp) :: x, half_log, ratio, scale, kappa
     integer :: panel, k
     value = 0.0_dp
     if (e%kappa(i) == 0.0_dp) then
@@ -716,11 +716,16 @@ contains
     else
       kappa = e%kappa(i)
       scale = e%spread(i) - e%wall_v
-      do panel = 1, size(share) - 1
+      ! x**2 = (kappa - 1) log(1 + E/s) keeps the flux resolved as kappa grows. Its normalized
+      ! weight is 2 x exp(-x**2) kappa E/(s + E), tending to the Maxwellian 2 x**3 exp(-x**2).
+      ! The mass beyond 6.5 is bounded by 3 (1 + 6.5**2) exp(-6.5**2) for kappa > 3/2.
+      do panel = 1, size(root) - 1
         do k = 1, size(e%nodes)
-          t = share(panel) + (share(panel + 1) - share(panel))*e%nodes(k)
-          value = value + (share(panel + 1) - share(panel))*e%weights(k)*kappa*(kappa - 1.0_dp)*t* &
-              exp((kappa - 2.0_dp)*log(1.0_dp - t))*yield_at(e, scale*t/(1.0_dp - t) + e%barrier)
+          x = root(panel) + (root(panel + 1) - root(panel))*e%nodes(k)
+          half_log = 0.5_dp*x*x/(kappa - 1.0_dp)
+          ratio = 2.0_dp*exp(half_log)*sinh(half_log)  ! E/s without subtracting two nearly equal values
+          value = value + (root(panel + 1) - root(panel))*e%weights(k)*2.0_dp*x*exp(-x*x)* &
+              kappa*ratio/(1.0_dp + ratio)*yield_at(e, scale*ratio + e%barrier)
         end do
       end do
     end if
