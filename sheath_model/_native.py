@@ -1,0 +1,185 @@
+"""Private ctypes interface to bindings/steady.f90. All units match the public API."""
+
+import ctypes as ct
+from functools import lru_cache
+from pathlib import Path
+import sysconfig
+import weakref
+
+import numpy as np
+
+from .branch import BinnedEmission, MaxwellianEmission, _check_connection_wind
+
+
+class _Error(ct.Structure):
+    _fields_ = [("status", ct.c_int), ("message", ct.c_char * 256)]
+
+    def check(self):
+        if self.status:
+            exception = ValueError if self.status == 1 else ArithmeticError
+            raise exception(self.message.decode("ascii"))
+
+
+_Sink = ct.CFUNCTYPE(None, ct.c_char_p, ct.c_int, ct.POINTER(ct.c_double))
+
+
+@lru_cache(maxsize=1)
+def _library():
+    path = Path(__file__).with_name("_steady" + sysconfig.get_config_var("EXT_SUFFIX"))
+    try:
+        lib = ct.CDLL(str(path))
+    except OSError as exc:
+        raise ImportError(f"Cannot load {path.name}. Build the Fortran library with "
+                          f"'python -m pip install -e .' in a source checkout. {exc}") from exc
+    i, d, ptr = ct.c_int, ct.c_double, ct.c_void_p
+    vec = np.ctypeslib.ndpointer(dtype=np.float64, ndim=1, flags=("C_CONTIGUOUS", "ALIGNED"))
+    error = ct.POINTER(_Error)
+    wind = [vec, i, vec, i, vec, vec]
+    edge = [i, vec, vec, vec, d]
+    signatures = {
+        "sm_solve": [error, *wind, ct.c_char, ct.c_bool, d, d, d, _Sink, ct.POINTER(ptr)],
+        "sm_release": [ptr],
+        "sm_profile": [error, ptr, i, vec, vec, vec, vec, vec],
+        "sm_voltage": [error, ptr, d, ct.POINTER(d)],
+        "sm_plane": [error, ptr, d, _Sink],
+        "sm_weights": [error, i, vec, d, d, d, d, vec, vec],
+        "sm_drop": [error, i, vec, vec, d, d, ct.POINTER(d)],
+        "sm_table": [*edge, d, ct.POINTER(i), vec, vec],
+        "sm_wall": [error, *wind, *edge, d, _Sink],
+    }
+    for name, args in signatures.items():
+        func = getattr(lib, name)
+        func.argtypes = args
+        func.restype = None
+    return lib
+
+
+def _wind(wind, source):
+    _check_connection_wind(wind)
+    if not isinstance(source, (MaxwellianEmission, BinnedEmission)) or source.flux_above(0.) <= 0:
+        raise ValueError("a steady layer requires positive Maxwellian or binned emission")
+    params = np.array([wind.ion_density_m3, wind.ion_speed_mps, wind.ion_temperature_ev,
+                       wind.ion_pressure_factor, wind.ion_mass_kg, wind.electron_mass_kg], dtype=float)
+    electrons = np.array([(c.density_m3, c.temperature_ev, c.drift_mps) for c in wind.electrons], dtype=float)
+    if isinstance(source, MaxwellianEmission):
+        n, energy, flux = 0, [source.temperature_ev], [source.flux_m2_s]
+    else:
+        n, energy, flux = len(source.bin_flux_m2_s), source.energy_edges_ev, source.bin_flux_m2_s
+    return (params, len(electrons), electrons.ravel(), n, np.array(energy, dtype=float), np.array(flux, dtype=float))
+
+
+def vector(values):
+    values = np.require(values, dtype=np.float64, requirements=["C", "A"])
+    if values.ndim != 1 or len(values) > np.iinfo(np.int32).max:
+        raise ValueError("expected a one-dimensional array with a 32-bit length")
+    return values
+
+
+def _edge(layer):
+    u, w, f = map(vector, (layer.inward_speed_mps, layer.speed_weights_mps, layer.inward_vdf_s_m4))
+    if not len(u) or len(u) != len(w) or len(u) != len(f):
+        raise ValueError("the edge requires matching speeds, weights and distribution")
+    return len(u), u, w, f, layer.edge_potential_v
+
+
+def _collect(func, *args, owner=None):
+    """Copy variable-length results synchronously, before Fortran frees its temporaries."""
+    result = {}
+    error = _Error()
+    failure = None
+
+    @_Sink
+    def receive(key, n, data):
+        nonlocal failure
+        try:
+            value = np.ctypeslib.as_array(data, shape=(n,)).copy() if n else np.empty(0)
+            if key == b"state":
+                result.setdefault("states", []).append(value.tolist())
+            else:
+                result[key.decode("ascii")] = value
+        except BaseException as exc:
+            # Exceptions must not unwind across the C callback.
+            failure = exc
+
+    tail = () if owner is None else (ct.byref(owner),)
+    func(ct.byref(error), *args, receive, *tail)
+    error.check()
+    if failure is not None:
+        raise failure
+    return result
+
+
+class Projected:
+    """Own one Fortran steady_sheath, including the private linear response arrays."""
+
+    def __init__(self):
+        self._ptr = ct.c_void_p()
+        weakref.finalize(self, _library().sm_release, self._ptr)
+
+    def __copy__(self):
+        return self
+
+    def __deepcopy__(self, memo):
+        return self  # all operations on a solved sheath are read-only
+
+    def profile(self, z):
+        potential, field = np.empty_like(z), np.empty_like(z)
+        charge, density = np.empty(len(z) - 1), np.empty(len(z) - 1)
+        error = _Error()
+        _library().sm_profile(ct.byref(error), self._ptr, len(z), z, potential, field, charge, density)
+        error.check()
+        return z, potential, field, charge, density
+
+    def voltage(self, height):
+        error, value = _Error(), ct.c_double()
+        _library().sm_voltage(ct.byref(error), self._ptr, height, ct.byref(value))
+        error.check()
+        return value.value
+
+    def plane(self, height):
+        data = _collect(_library().sm_plane, self._ptr, height)
+        voltage, field, mismatch = data["plane"].tolist()
+        return voltage, field, data["inward"], data["outward"], mismatch
+
+
+def solve(wind, source, kind, exterior, radius=0., flow=0., mu=None):
+    if exterior not in ("nonlinear", "linear"):
+        raise ValueError("exterior must be 'nonlinear' or 'linear'")
+    projected = Projected() if kind in (b"D", b"S") else None
+    owner = projected._ptr if projected is not None else ct.c_void_p()
+    data = _collect(_library().sm_solve, *_wind(wind, source), kind, exterior == "linear",
+                    radius, flow, 0. if mu is None else mu, owner=owner)
+    return data, projected
+
+
+def weights(speed, height, radius, flow, mu):
+    speed = vector(speed)
+    mean, field = np.empty(len(speed) + 1), np.empty(len(speed) + 1)
+    error = _Error()
+    _library().sm_weights(ct.byref(error), len(speed), speed, height, radius, flow, 0. if mu is None else mu, mean, field)
+    error.check()
+    return mean, field
+
+
+def drop(u, w, uncertainty, mass):
+    u, w = vector(u), vector(w)
+    if len(u) != len(w):
+        raise ValueError("supply pairs of edge and wind speeds")
+    error, value = _Error(), ct.c_double()
+    _library().sm_drop(ct.byref(error), len(u), u, w, uncertainty, mass, ct.byref(value))
+    error.check()
+    return value.value
+
+
+def table(layer, mass):
+    edge = _edge(layer)
+    count, edges, flux = ct.c_int(), np.empty(edge[0] + 1), np.empty(edge[0])
+    _library().sm_table(*edge, mass, ct.byref(count), edges, flux)
+    return edges[:count.value + 1], flux[:count.value]
+
+
+def wall(wind, source, layer, voltage):
+    if layer.branch not in ("A", "C"):
+        raise ValueError("the frozen exterior needs a zero-current layer of branch A or C")
+    result = _collect(_library().sm_wall, *_wind(wind, source), *_edge(layer), voltage)
+    return result.get("states", ())

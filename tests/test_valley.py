@@ -49,7 +49,7 @@ class SimilarityTests(unittest.TestCase):
         # Check the interval test on mixtures with a displaced, narrow beam.
         # Faddeeva's function gives the Cauchy integral on the real axis.
         from scipy.special import wofz
-        from sheath_model._similarity import _wind
+        from tests._steady_reference import _wind
         components = [(.8, .35, 1.), (.18, -.6, 1.8), (.02, 2., .04)]
         rng = np.random.default_rng(210)
         lo = rng.uniform(-4., 4., 200)
@@ -68,7 +68,7 @@ class SimilarityTests(unittest.TestCase):
 
     def test_spectral_bounds_and_upturn(self):
         from types import SimpleNamespace
-        from sheath_model._similarity import _spectral_limits
+        from tests._steady_reference import _spectral_limits
         edges = np.array([0., .2, .4, .7, 1., 2., 9., 15.])
         for flux in ([9., 7., 4., 2., 1., .01, 0.], [.3, .25, .2, 0., 1., 2., .7],
                      [1., 0., 0., 0., 0., 0., 0.]):

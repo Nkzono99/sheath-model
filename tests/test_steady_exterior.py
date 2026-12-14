@@ -8,8 +8,8 @@ from sheath_model import (
     BinnedEmission, FixedReservoir, MaxwellianElectrons, MaxwellianEmission, solve_steady_disk, solve_steady_sphere,
 )
 from sheath_model._constants import QE
-from sheath_model.steady_exterior import SteadyExterior, _Similarity, _moments, solve_steady_exterior
-from sheath_model.valley import _Valley
+from sheath_model.steady_exterior import SteadyExterior, solve_steady_exterior
+from tests._steady_reference import _Similarity, _Valley, _modes, _moments
 
 
 def _wind(temperature_ev):
@@ -26,7 +26,7 @@ class SteadyExteriorTests(unittest.TestCase):
         cls.cases = {}
         for key, temperature, current in (("A", 7., 36.), ("B", 3.5, 36.), ("C", 12., .36)):
             wind, source = _wind(temperature), _source(current)
-            model = _Valley(wind, source, 12, linear_exterior=False)
+            model = _Valley(wind, source)
             cls.cases[key] = model, solve_steady_exterior(wind, source)
 
     def moments(self, key):
@@ -114,7 +114,7 @@ class SteadyExteriorTests(unittest.TestCase):
     def test_fronts_add_up_to_the_profile(self):
         for key in ("A", "B"):
             _, exterior = self.cases[key]
-            speed, voltage = exterior._modes()
+            speed, voltage = _modes(exterior)
             knots = len(exterior.speed_mps)
             self.assertEqual(len(speed), 4*(knots - 1))
             self.assertTrue(np.all(np.diff(speed) > 0))
@@ -123,7 +123,7 @@ class SteadyExteriorTests(unittest.TestCase):
             for k in (3, 9, knots - 2):
                 ahead = speed > exterior.speed_mps[k]
                 self.assertAlmostEqual(voltage[ahead].sum(), exterior.potential_v[k], places=12)
-            speed, voltage = exterior._modes(order=2)
+            speed, voltage = _modes(exterior, order=2)
             self.assertEqual(len(speed), 2*(knots - 1))
             self.assertAlmostEqual(voltage.sum(), exterior.layer.edge_potential_v, places=12)
 
@@ -204,6 +204,9 @@ class SteadySimilarSheathTests(unittest.TestCase):
             self.assertEqual(len(values), 0)
         self.assertTrue(np.isnan(sheath.distribution_fraction_lower_bound))
         self.assertAlmostEqual(sheath.exterior_voltage_at(0.), sheath.layer.edge_potential_v, places=12)
+        speeds, voltages = _modes(exterior)
+        np.testing.assert_allclose(sheath.mode_voltage_v, voltages, rtol=2.e-14, atol=1.e-16)
+        np.testing.assert_allclose(sheath.mode_reach_m, 2*radius*speeds/flow, rtol=2.e-14)
 
         # Against the profile averaged directly over the disk, at the time each point has spent over it.
         count = 600

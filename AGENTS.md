@@ -7,7 +7,8 @@
   外部解の反復とその状態の保存・復元に限る。
 - species、メッシュ・幾何、面積、粒子重み、MPI、固定電流 closure など利用側の概念と状態は取り込まない。
   BEACH など特定の利用側の設定・出力形式も持ち込まない。
-- Fortran の公開窓口は `src/sheath_model.f90`、Python 実装は `sheath_model/`。両者の分布関数・単位・物理条件を揃える。
+- Fortran の公開窓口は `src/sheath_model.f90`、Python は `sheath_model/`。定常接続モデルの解法は Fortran に集約し、
+  `bindings/steady.f90` と `sheath_model/_native.py` の引数・配列・単位を揃える。
 - モデルの仮定は `docs/model/`（概要は `docs/model/index.md`）、公開 API は `docs/fortran-api.md`（Python は `docs/python-api.md`、結合は `docs/coupling.md`）、規約は `docs/conventions.md` を参照する。
 
 ## API 変更
@@ -20,6 +21,7 @@
 - 代数方程式の収束と物理プロファイルの存在を区別する。数値的な根の選択を安定性の保証と呼ばない。
 - 分布関数、密度、流束の整合性は独立な積分や保存則で検証する。
 - 変更に応じて `fpm test` と `python -m unittest discover -s tests -v` を実行する。
+  初回と Fortran の変更後は Python テストの前に `python -m pip install -e .` で共有ライブラリを作り直す。
 
 ## 作業メモと公開文書
 
