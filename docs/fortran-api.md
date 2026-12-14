@@ -23,6 +23,7 @@ Fortran ライブラリの公開窓口は **`use sheath_model` のみ** です�
 11. [定常の仮定の検査と時間発展](#steady-tools)
 12. [斜め磁場と三次元の幾何](#steady-geometry)
 13. [希薄波モデル（`solve_rarefaction_sheath` / `solve_rarefaction_at_wall`）](#rarefaction-model)
+    - [昼夜の切り替え](#diurnal)
 14. [補助関数と定数](#補助関数と定数)
 
 ---
@@ -40,6 +41,7 @@ Fortran ライブラリの公開窓口は **`use sheath_model` のみ** です�
 | **遠方固定モデル** | [`fixed_reservoir_input`](#fixed-reservoir-input)、`reservoir_electrons`、`maxwellian_electrons`、`kappa_electrons`、[`fixed_reservoir_solver`](#fixed-reservoir-solver)、[`fixed_branch_criterion`](#fixed-reservoir-results)、`finite_column_result`、`presheath_result`、`outer_well_seed` |
 | **横流れモデル** | [`solve_crossflow_layer`、`solve_crossflow_exterior`、`solve_crossflow_exteriors`、`solve_crossflow_sphere`、`solve_crossflow_disk`](#steady-connection)、`inner_layer`、`crossflow_exterior`、`crossflow_sheath`、`crossflow_profile`、`exterior_plane`、[`solve_crossflow_at_wall`](#steady-at-wall)、`crossflow_wall_state`、`edge_inward_table`、`disk_projection_weights`、`sphere_projection_weights`、`projection_weights`、`CROSSFLOW_DEFAULT_RADIUS_M`、`CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS`、`CROSSFLOW_DEFAULT_SOLAR_COSINE` |
 | **希薄波モデル** | [`solve_rarefaction_sheath`、`solve_rarefaction_at_wall`](#rarefaction-model)、`rarefaction_sheath_profile`、`rarefaction_input`、`rarefaction_sheath`、`rarefaction_profile` |
+| **昼夜の切り替え** | [`solve_diurnal_sheath`、`solve_diurnal_cycle`](#diurnal)、`diurnal_input`、`diurnal_boundary`、`diurnal_sheath` |
 | **定常の仮定の検査・時間依存の平面** | [`steady_outflow_above`](#steady-tools)、`steady_outflow`、`steady_inflow_balance`、`inflow_balance`、`steady_density_lower_bound`、`steady_ion_reflection_bound`、`ion_reflection_bound`、`valley_density_upper_bound`、`similarity_drop_lower_bound`、`solve_connection`、`kinetic_wind_input`、`connection_options`、`connection_result`、`energy_barriers`、`kinetic_energy_budget` |
 | **斜め磁場と三次元の幾何** | [`solve_magnetized_connection`](#steady-geometry)、`gyrotropic_wind`、`gyrotropic_electrons`、`lambertian_spectrum`、`magnetized_options`、`magnetized_result`、`return_response`、`reconstruct_column_voltage`、`column_voltage`、`trace_magnetic_connection`、`magnetic_connection`、`ballistic_source`、`electron_projection`、`trace_electron_orbit`、`electron_crossing`、`sheath_transit`、`planar_exterior`、`exterior_flight`、`maxwellian_gyro_escape`、`gyro_escape`、`linear_spherical_response`、`spherical_response`、`planar_charge_mode`、`spherical_charge_mode`、`mode_field` |
 | **シミュレータ結合** | `sheath_matching_conditions`、`fixed_reservoir_matching_conditions`、`evaluate_matching_conditions`、`sheath_matching_iteration`、`fixed_reservoir_matching_iteration`、`matching_states_at`、`select_combined_matching_conditions`、`plane_electron_access_energy_ev`、`plane_ion_access_energy_ev`、`plane_electron_escape_threshold_ev`、`plane_ion_escape_threshold_ev`、`plane_electron_reflection_threshold_ev`、`plane_electron_inward_flux_m2_s`、`log_energy_edges`、`log_energy_bin_count`、`log_energy_bin`、`energy_bin`、`observed_outflow_source`、`LOG_ENERGY_DEFAULT_*`（詳細は [結合 API](coupling.md)）。結合の総称名は Zhao モデルと遠方固定モデル（横流れモデルの閉じ方を含む）の両方の型を受け付ける |
@@ -820,7 +822,7 @@ end program rarefaction_terminator
 | --- | --- |
 | `call solve_rarefaction_sheath(input, result, status, message [, monotone])` | 浮いた壁の `rarefaction_sheath`。論理値 `monotone` は既定で `.false.`。`.true.` または正の流束の bin 源では単調解だけを探す |
 | `call solve_rarefaction_at_wall(input, wall_potential_v, result, status, message)` | 壁電位 `wall_potential_v` [V]（有限・負）を指定した単調解。壁に流れる電流が `result%net_current_a_m2` に入る（[壁電位を指定した解](model/rarefaction/sheath.md#rarefaction-at-wall)） |
-| `call rarefaction_sheath_profile(input, sheath, profile, status, message [, points, closest])` | 解 `sheath` の最低電位から端へ向かうシース → `rarefaction_profile`。`input` は `sheath` を解いたときと同じものを渡す。`points`（既定 200、2 以上）は点数、`closest`（既定 `1e-3`、0 と 1 の間）は、最低電位と端の電位差に対して端へどこまで近づくか |
+| `call rarefaction_sheath_profile(input, sheath, profile, status, message [, points, closest, wall_points])` | 解 `sheath` の最低電位から端へ向かうシース → `rarefaction_profile`。`input` は `sheath` を解いたときと同じものを渡す。`points`（既定 200、2 以上）は点数、`closest`（既定 `1e-3`、0 と 1 の間）は、最低電位と端の電位差に対して端へどこまで近づくか |
 
 - `status`：入力の不正（ドリフトのある電子成分、κ が 1.5 以下の κ 成分、不正な二次電子源、正でない密度・温度・質量、有限でない壁電位、プロファイルの範囲外の引数や未求解の `sheath`）は `SHEATH_INVALID_ARGUMENT`。解がないとき（[解がない条件](model/rarefaction/sheath.md#rarefaction-no-solution)。0 V 以上を指定した壁を含む）は `SHEATH_NO_PHYSICAL_SOLUTION`。壁電位の反復が収束しない、音速点や浮遊電位を挟めないときは `SHEATH_NUMERICAL_FAILURE`。
 - 失敗したときは、`result` の実数成分が NaN、配列が未確保です。
@@ -829,9 +831,43 @@ end program rarefaction_terminator
 
 **`rarefaction_sheath`**：`normal_mach`、`wall_potential_v`、`edge_potential_v`、`edge_density_m3`、`edge_speed_mps`、`ion_flux_m2_s`、`electron_flux_m2_s`、`emitted_flux_m2_s`、`escaping_flux_m2_s`、`secondary_yield`、`minimum_potential_v`、`net_current_a_m2`、`electron_normalization`、`wall_field_v_m`、`ion_wall_energy_ev`、`edge_debye_length_m` と、波の標本の配列 `wave_speed_mps(:)`、`wave_potential_v(:)`、`wave_density_m3(:)`、`wave_ion_speed_mps(:)`（257 点。先頭がシースの端、最後が波の頭。法線マッハ数が 1 以上では長さ 0）。
 
-`emitted_flux_m2_s` は二次電子を含めた全放出流束、`escaping_flux_m2_s` はそのうち脱出する分です。`secondary_yield` は吸収電子あたりの二次電子放出数です。`minimum_potential_v` が壁電位より低いとき、プロファイルの高さ 0 は谷で、壁と谷の間は含みません。
+`emitted_flux_m2_s` は二次電子を含めた全放出流束、`escaping_flux_m2_s` はそのうち脱出する分です。`secondary_yield` は吸収電子あたりの二次電子放出数です。`minimum_potential_v` が壁電位より低いとき、既定のプロファイルの高さ 0 は谷です。整数 `wall_points`（既定 0、非負）を正にすると、谷がある場合に壁から谷の手前まで指定点数を先頭に加え、高さを壁から測ります。
 
 **`rarefaction_profile`**：`height_m(:)`、`potential_v(:)`、`electric_field_v_m(:)`（外向きが正）、`electron_density_m3(:)`、`ion_density_m3(:)`。
+
+---
+
+<a id="diurnal"></a>
+
+### 太陽高度と地方太陽時から解く
+
+[昼夜の選択条件と近似](model/diurnal.md)に従い、壁を浮遊させた平面解を求めます。[実行例](../example/diurnal_cycle.f90)は真夜中から翌日の真夜中までを扱います。
+
+```fortran
+call solve_diurnal_sheath(input, solar_elevation_deg, result, status, message, with_profile=.true.)
+call solve_diurnal_cycle(input, hours, results, status, message, &
+    latitude_deg=0.0_dp, declination_deg=0.0_dp, with_profile=.true.)
+```
+
+`input` は `diurnal_input`、`result` は `diurnal_sheath`、`results` は同じ型で `hours(:)` と同じ長さの配列です。角度は度で −90〜90、`hours` は 0〜24 の空でない配列です。緯度・赤緯は省略時 0、`with_profile` は省略時偽です。列の途中で失敗すると `message` に要素番号（1 始まり）が入ります。結果は `status == SHEATH_OK` のときだけ使います。
+
+| 入力成分 | 既定値と範囲（実数は有限） |
+| --- | --- |
+| `density_m3`, `electron_temperature_ev`, `speed_mps` | 上流密度 [m⁻³]、電子の運動温度 [eV]、風速 [m/s]。初期値は 0 で、必ず正値を設定 |
+| `zenith_photo_flux_m2_s`, `photo_temperature_ev` | 天頂の光電子流束（既定 0、非負）[m⁻² s⁻¹]、温度（既定 2.2、正）[eV] |
+| `ion_temperature_ev`, `ion_pressure_factor` | イオン温度（既定 0、非負）[eV]、圧力係数（既定 1、正） |
+| `ion_mass_kg`, `electron_mass_kg` | 正。既定は陽子質量、電子質量 |
+| `rarefaction_kappa`, `rarefaction_secondaries` | 希薄波側の κ（既定 0 で Maxwell、指定時は 1.5 より大）と `rarefaction_secondaries` 型の放出則（既定は無効） |
+| `mach_half_width` | 両方試す範囲の半幅。既定 0.25、0 以上 1 未満 |
+
+`result%model` は `'crossflow'` または `'rarefaction'`、`%branch` は A・B・C。希薄波では谷があれば A、単調なら C です。`%solar_elevation_deg`、`%ion_speed_mps`（面向き）、`%photo_flux_m2_s`、`%nominal_mach` は実際の入力条件です。
+
+`%selected()` は採用解、`%estimate` は `%crossflow_weight` で補間した境界量です。`%rarefaction`、`%crossflow` はそれぞれ `%rarefaction_status`、`%crossflow_status` が 0 のときだけ有効です。−1 は未試行、正はエラーです。いずれの境界量も `diurnal_boundary` 型です。
+
+- `wall_potential_v`、`edge_potential_v`、`minimum_potential_v` は壁・端・シース内の最低電位 [V]。`wall_field_v_m` は外向きの壁電場 [V/m]。
+- `ion_flux_m2_s`、`electron_flux_m2_s` は吸収イオンと風電子の流束。`emitted_flux_m2_s` は全放出、`escaping_flux_m2_s` は外側からの戻りも除いた正味の脱出流束です。`net_current_a_m2()` は外向きの電流密度 [A/m²] です。
+
+`with_profile=.true.` では、`%profile` は両モデルとも壁から測った `rarefaction_profile` 型です。`%exterior_status` は外側についての状態コードです。0 のときに限り `%exterior_speed_mps(:)`（高さ ÷ 経過時間）、`%exterior_potential_v(:)`、`%exterior_density_m3(:)` を使えます。波がない希薄波解では長さ 0 です。`%linear_exterior` は比較用も含む横流れ候補を線形で解き直した印です。プロファイルを要求しない場合と境界値が変わり得ます。
 
 ---
 

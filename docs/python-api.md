@@ -36,6 +36,7 @@ Python パッケージ `sheath_model` は、次の **4 つの物理モデル** �
 5. [Part 4：定常の仮定の検査と時間発展](#steady-tools)
 6. [Part 5：斜め磁場と三次元の幾何](#steady-geometry)
 7. [Part 6：希薄波モデル](#rarefaction-model)
+    - [昼夜の切り替え](#diurnal)
 8. [Part 7：補助関数とコマンドライン](#補助関数とコマンドライン)
 
 ---
@@ -54,6 +55,7 @@ Python パッケージ `sheath_model` は、次の **4 つの物理モデル** �
 | **遠方固定モデル・横流れモデルの入力** | `FixedReservoir`, `MaxwellianElectrons`, `KappaElectrons`, `MaxwellianEmission`, `BinnedEmission`, `EmissionSpectrum`, `lambertian_emission` |
 | **遠方固定モデル診断・求解** | `classify_branch`, `BranchCriterion`, `turning_field_difference`, `solve_finite_column`, `FiniteColumnSolution`, `solve_presheath`, `PresheathSolution`, `OuterWellSeed`, `replacement_targets` |
 | **希薄波モデル** | `solve_rarefaction_sheath`, `solve_rarefaction_at_wall`, `RarefactionWind`, `RarefactionSecondaries`, `RarefactionSheath`, `RarefactionProfile` |
+| **昼夜の切り替え** | [`solve_diurnal_cycle`, `solve_diurnal_sheath`](#diurnal), `DiurnalWind`, `DiurnalBoundary`, `DiurnalSheath`, `DiurnalExterior` |
 | **定常の仮定の検査** | `steady_outflow_above`, `SteadyOutflow`, `steady_inflow_balance`, `InflowBalance`, `steady_density_lower_bound`, `steady_ion_reflection_bound`, `IonReflectionBound`, `valley_density_upper_bound`, `similarity_drop_lower_bound` |
 | **時間依存の平面** | `solve_connection`, `KineticWind`, `ConnectionOptions`, `ConnectionSolution`, `EnergyBarriers`, `KineticEnergyBudget` |
 | **斜め磁場と三次元の幾何** | `solve_magnetized_connection`, `GyrotropicWind`, `GyrotropicElectrons`, `LambertianSpectrum`, `MagnetizedOptions`, `MagnetizedSolution`, `ReturnResponse`, `reconstruct_column_voltage`, `ColumnVoltage`, `trace_magnetic_connection`, `MagneticConnection`, `BallisticSource`, `ElectronProjection`, `trace_electron_orbit`, `ElectronCrossing`, `SheathTransit`, `PlanarExterior`, `ExteriorFlight`, `maxwellian_gyro_escape`, `GyroEscape`, `linear_spherical_response`, `SphericalResponse`, `planar_charge_mode`, `spherical_charge_mode`, `ModeField` |
@@ -812,6 +814,30 @@ print(profile.height_m.round(1), profile.potential_v.round(2))
 ### 例外
 
 入力の不正（ドリフトのある電子成分、κ が 1.5 以下の κ 成分、不正な二次電子源、正でない密度・温度・質量、`RarefactionWind` でない入力、`profile` の範囲外の引数）は `ValueError` です。解がないとき（単調解に限った計算で谷が必要になる、放出電子が風の電子を上回る、希薄衝撃波になる。[解がない条件](model/rarefaction/sheath.md#rarefaction-no-solution)）と、数値計算の失敗は `ArithmeticError` で、理由はメッセージに入ります。
+
+---
+
+<a id="diurnal"></a>
+
+### 昼夜の自動切り替え
+
+[物理モデルと使い分け](model/diurnal.md) ／ [実行例](../examples/diurnal_cycle.py)
+
+```python
+from sheath_model import DiurnalWind, RarefactionSecondaries, solve_diurnal_cycle
+
+wind = DiurnalWind(8.7e6, 12., 468e3, 1.58822518786716e13,
+                   rarefaction_kappa=4.5, rarefaction_secondaries=RarefactionSecondaries(1.2))
+hours = [0., 6., 12., 18., 24.]
+points = solve_diurnal_cycle(wind, hours, with_profile=True)
+for hour, point in zip(hours, points):
+    print(f"{hour:2.0f}  {point.model:11}  {point.branch}  {point.selected.wall_potential_v:8.3f} V")
+```
+
+- `DiurnalWind(density_m3, electron_temperature_ev, speed_mps, zenith_photo_flux_m2_s, photo_temperature_ev=2.2, ion_temperature_ev=0., ion_pressure_factor=1., ion_mass_kg=MP, electron_mass_kg=ME, rarefaction_kappa=0., rarefaction_secondaries=None, mach_half_width=0.25)` は上流と放出源です。最初の 4 引数は必須で、各入力の単位と制約は [Fortran と共通](fortran-api.md#diurnal)です。二次電子は `RarefactionSecondaries` で指定します。
+- `solve_diurnal_sheath(wind, solar_elevation_deg, *, with_profile=False)` は単点の `DiurnalSheath`、`solve_diurnal_cycle(wind, local_hours, *, latitude_deg=0., declination_deg=0., with_profile=False)` は入力順のタプルを返します。角度は度で −90〜90、地方太陽時は 0〜24 の空でない 1 次元配列です。入力不正は `ValueError`、採用できる解がない場合は `ArithmeticError` です。
+- `point.selected` が採用した `DiurnalBoundary`、`point.estimate` は比較用の補間です。各量は [Fortran の成分名](fortran-api.md#diurnal)と同じで、`net_current_a_m2` は属性です。`point.model` と `point.branch` で採用モデルと枝を確認できます。候補の `point.crossflow`、`point.rarefaction` は未試行または失敗時に `None` です。`crossflow_status`、`rarefaction_status`、`exterior_status` は未試行で −1、成功で 0、失敗で正です。
+- `with_profile=True` で、`point.profile` は壁からの高さに対する `RarefactionProfile`、`point.exterior` は `speed_mps`（高さ ÷ 経過時間）、`potential_v`、`density_m3` の配列を持つ `DiurnalExterior` です。波がない希薄波解は空配列を返します。要求しなかったプロファイルや失敗した外側は `None` です。要求時のみ横流れ候補で外側を検査し、必要なら内層も含めて線形で解き直します（`linear_exterior=True`）。このため、同じ風でも要求の有無で境界値が変わる場合があります。
 
 ---
 
