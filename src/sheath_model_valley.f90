@@ -1,5 +1,5 @@
 ! SPDX-License-Identifier: MIT
-!> Inner layer of the steady connected model: a floating Debye layer
+!> Inner layer of the cross-flow model: a floating Debye layer
 !! under constant ion density. At constant ion density the Cauchy
 !! transform of the electron VDF is transported along the same
 !! characteristics as f. Match both parts of its boundary value on each
@@ -17,7 +17,7 @@ module sheath_model_valley
   use sheath_model_numerics, only: solve_guarded_linear_system
   implicit none
   private
-  public :: inner_layer, solve_steady_layer, similarity_drop_lower_bound
+  public :: inner_layer, solve_crossflow_layer, similarity_drop_lower_bound
   ! Shared internally with the projected steady sheath.
   public :: valley_model, fit_valley, incident, panels
   ! Shared internally with the exterior of the nonlinear edge condition.
@@ -25,7 +25,7 @@ module sheath_model_valley
 
   !> Floating Debye layer, voltages relative to the unperturbed wind.
   !! exterior is the edge condition the layer was solved with, 'nonlinear'
-  !! or 'linear' (solve_steady_layer).
+  !! or 'linear' (solve_crossflow_layer).
   !! branch is 'A' (the lowest potential is a minimum inside the layer, at
   !! minimum_height_m), 'C' (the potential rises from the wall:
   !! minimum_height_m is zero, minimum_potential_v equals wall_potential_v
@@ -184,7 +184,7 @@ contains
     if (size(d) == 3) comparison = comparison*(max(0.0_dp, d(3) - 2*error)/(d(2) + d(3)))
   end function comparison
 
-  !> Zero-current inner layer of the steady connected model. Assumes
+  !> Zero-current inner layer of the cross-flow model. Assumes
   !! normal or negligible B, constant ion density, a quasineutral exterior
   !! and a locally stationary Debye layer, and integrates Poisson through
   !! the layer. exterior selects the condition on the electrons that enter
@@ -193,10 +193,10 @@ contains
   !! transform; no geometry, elapsed time or outer potential enters, and a
   !! root that would need incident orbits returning from the exterior is
   !! rejected. 'linear': the steady linear response of the exterior without
-  !! incoming modes, on which solve_steady_sphere and solve_steady_disk
+  !! incoming modes, on which solve_crossflow_sphere and solve_crossflow_disk
   !! build their exterior. A root cannot establish existence of the
   !! exterior profile or its stability.
-  subroutine solve_steady_layer(input, result, status, message, exterior)
+  subroutine solve_crossflow_layer(input, result, status, message, exterior)
     type(fixed_reservoir_input), intent(in) :: input
     type(inner_layer), intent(out) :: result
     integer(i32), intent(out) :: status
@@ -212,7 +212,7 @@ contains
       linear = trim(exterior) == 'linear'
     end if
     call fit_valley(input, linear, m, result, status, message)
-  end subroutine solve_steady_layer
+  end subroutine solve_crossflow_layer
 
   subroutine fit_valley(input, linear_exterior, m, result, status, message)
     type(fixed_reservoir_input), intent(in) :: input

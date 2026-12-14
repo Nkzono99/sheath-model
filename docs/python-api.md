@@ -2,13 +2,13 @@
 
 Python パッケージ `sheath_model` は NumPy / SciPy による独立実装で、次の **3 つの物理モデル** と補助計算を提供します。
 
-1. **定常接続モデル**（既定）：`solve_steady_layer` による内層（壁・谷・端の電位）、`solve_steady_exterior` による端から風までの非線形の外側（高さ ÷ 経過時間だけで決まる電位）、`solve_steady_sphere` / `solve_steady_disk` による球の昼側・円板の上の壁から遠方までの電位、`solve_steady_at_wall` による壁電位を指定した内層
+1. **横流れモデル**（既定）：`solve_crossflow_layer` による内層（壁・谷・端の電位）、`solve_crossflow_exterior` による端から風までの非線形の外側（高さ ÷ 経過時間だけで決まる電位）、`solve_crossflow_sphere` / `solve_crossflow_disk` による球の昼側・円板の上の壁から遠方までの電位、`solve_crossflow_at_wall` による壁電位を指定した内層
 2. **Zhao モデル**（$`J_z = 0`$）：`SheathSolver` による平衡解・プロファイル・局所流束・1 次元速度分布（VDF）・解マップ
-3. **固定入射モデル（Fixed-Reservoir）**：遠方 0 V の電子分布を固定した分岐判定・有限箱・準中性外側領域付きプロファイル
+3. **遠方固定モデル（Fixed-Reservoir）**：遠方 0 V の電子分布を固定した分岐判定・有限箱・準中性外側領域付きプロファイル
 4. **補助計算**：定常の仮定の検査と時間依存の平面、斜め磁場と三次元の幾何
 
 > [!NOTE]
-> Zhao モデルの $`E_H`$ 指定、静的評価、bin 放出源、固定入射モデルの壁電位指定の解、および粒子シミュレータ結合 API は [Fortran API](fortran-api.md) / [結合 API](coupling.md) で提供しています。
+> Zhao モデルの $`E_H`$ 指定、静的評価、bin 放出源、遠方固定モデルの壁電位指定の解、および粒子シミュレータ結合 API は [Fortran API](fortran-api.md) / [結合 API](coupling.md) で提供しています。
 
 - すべての入力・ソルバー・結果・プロファイルは **不変（`frozen=True`）の dataclass** です。一部だけ変更して作り直すには `dataclasses.replace` を使います。
 - `SheathSolver` は前回の解を保持せず、異なる入力にそのまま再利用できます。
@@ -16,14 +16,14 @@ Python パッケージ `sheath_model` は NumPy / SciPy による独立実装で
 
 ## 目次
 
-1. [公開シンボル一覧](#公開シンボル一覧)
-2. [Part 1：定常接続モデル（既定）](#steady-connection)
+1. [公開シンボル一覧](#公開シンボル一覧)（[非推奨の名前](#deprecated-names)）
+2. [Part 1：横流れモデル（既定）](#steady-connection)
 3. [Part 2：Zhao モデル（J=0）](#part-1zhao-モデル)
    - [物理入力（`FixedEntryParams` / `ZhaoParams`）](#物理入力)
    - [ソルバーと設定（`SheathSolver`）](#sheathsolver)
    - [結果・プロファイル・VDF](#結果)
    - [解マップ（`EquilibriumAtlas`）](#解マップ)
-4. [Part 3：遠方の電子分布を固定するモデル](#fixed-reservoir)
+4. [Part 3：遠方固定モデル](#fixed-reservoir)
 5. [Part 4：定常の仮定の検査と時間発展](#steady-tools)
 6. [Part 5：斜め磁場と三次元の幾何](#steady-geometry)
 7. [Part 6：補助関数とコマンドライン](#補助関数とコマンドライン)
@@ -36,32 +36,53 @@ Python パッケージ `sheath_model` は NumPy / SciPy による独立実装で
 
 | カテゴリ | シンボル |
 | --- | --- |
-| **定常接続モデル** | `solve_steady_layer`, `InnerLayer`, `solve_steady_exterior`, `SteadyExterior`, `solve_steady_sphere`, `solve_steady_disk`, `SteadySheath`, `SteadyProfile`, `ExteriorPlane`, `solve_steady_at_wall`, `SteadyWallState`, `edge_inward_table`, `STEADY_DEFAULT_RADIUS_M`, `STEADY_DEFAULT_TRANSVERSE_SPEED_MPS`, `STEADY_DEFAULT_SOLAR_COSINE`, `disk_projection_weights`, `sphere_projection_weights`, `ProjectionWeights` |
+| **横流れモデル** | `solve_crossflow_layer`, `InnerLayer`, `solve_crossflow_exterior`, `CrossflowExterior`, `solve_crossflow_sphere`, `solve_crossflow_disk`, `CrossflowSheath`, `CrossflowProfile`, `ExteriorPlane`, `solve_crossflow_at_wall`, `CrossflowWallState`, `edge_inward_table`, `CROSSFLOW_DEFAULT_RADIUS_M`, `CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS`, `CROSSFLOW_DEFAULT_SOLAR_COSINE`, `disk_projection_weights`, `sphere_projection_weights`, `ProjectionWeights` |
 | **Zhao モデル入力** | `FixedEntryParams`, `ZhaoParams` |
 | **Zhao モデル求解・設定** | `SheathSolver`, `SearchOptions`, `ProfileOptions`, `ContinuationOptions` |
 | **Zhao モデル結果・診断** | `EquilibriumResult`, `CandidateSet`, `DensityResult`, `SheathProfile`, `SearchDiagnostics`, `SearchFailure` |
 | **解マップ** | `EquilibriumAtlas`, `AtlasOptions`, `AtlasPoint` |
-| **固定入射モデル・定常接続モデルの入力** | `FixedReservoir`, `MaxwellianElectrons`, `KappaElectrons`, `MaxwellianEmission`, `BinnedEmission`, `EmissionSpectrum`, `lambertian_emission` |
-| **固定入射モデル診断・求解** | `classify_branch`, `BranchCriterion`, `turning_field_difference`, `solve_finite_column`, `FiniteColumnSolution`, `solve_presheath`, `PresheathSolution`, `OuterWellSeed`, `replacement_targets` |
+| **遠方固定モデル・横流れモデルの入力** | `FixedReservoir`, `MaxwellianElectrons`, `KappaElectrons`, `MaxwellianEmission`, `BinnedEmission`, `EmissionSpectrum`, `lambertian_emission` |
+| **遠方固定モデル診断・求解** | `classify_branch`, `BranchCriterion`, `turning_field_difference`, `solve_finite_column`, `FiniteColumnSolution`, `solve_presheath`, `PresheathSolution`, `OuterWellSeed`, `replacement_targets` |
 | **定常の仮定の検査** | `steady_outflow_above`, `SteadyOutflow`, `steady_inflow_balance`, `InflowBalance`, `steady_density_lower_bound`, `steady_ion_reflection_bound`, `IonReflectionBound`, `valley_density_upper_bound`, `similarity_drop_lower_bound` |
 | **時間依存の平面** | `solve_connection`, `KineticWind`, `ConnectionOptions`, `ConnectionSolution`, `EnergyBarriers`, `KineticEnergyBudget` |
 | **斜め磁場と三次元の幾何** | `solve_magnetized_connection`, `GyrotropicWind`, `GyrotropicElectrons`, `LambertianSpectrum`, `MagnetizedOptions`, `MagnetizedSolution`, `ReturnResponse`, `reconstruct_column_voltage`, `ColumnVoltage`, `trace_magnetic_connection`, `MagneticConnection`, `BallisticSource`, `ElectronProjection`, `trace_electron_orbit`, `ElectronCrossing`, `SheathTransit`, `PlanarExterior`, `ExteriorFlight`, `maxwellian_gyro_escape`, `GyroEscape`, `linear_spherical_response`, `SphericalResponse`, `planar_charge_mode`, `spherical_charge_mode`, `ModeField` |
 | **共通補助関数** | `ion_density_ratio`, `ion_critical_potential` |
 
+<a id="deprecated-names"></a>
+
+### 非推奨の名前
+
+版 0.6 までの横流れモデル（当時の名前は定常接続モデル）の名前は、今も `from sheath_model import ...` で使えます。使うと `DeprecationWarning` が出て、新しい名前と同じオブジェクトが返ります。将来の版で削除するので、新しい名前に置き換えてください。`__all__` には入れていません。
+
+| 非推奨の名前 | 新しい名前 |
+| --- | --- |
+| `solve_steady_layer` | `solve_crossflow_layer` |
+| `solve_steady_exterior` | `solve_crossflow_exterior` |
+| `solve_steady_sphere` | `solve_crossflow_sphere` |
+| `solve_steady_disk` | `solve_crossflow_disk` |
+| `solve_steady_at_wall` | `solve_crossflow_at_wall` |
+| `SteadyExterior` | `CrossflowExterior` |
+| `SteadySheath` | `CrossflowSheath` |
+| `SteadyProfile` | `CrossflowProfile` |
+| `SteadyWallState` | `CrossflowWallState` |
+| `STEADY_DEFAULT_RADIUS_M` | `CROSSFLOW_DEFAULT_RADIUS_M` |
+| `STEADY_DEFAULT_TRANSVERSE_SPEED_MPS` | `CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS` |
+| `STEADY_DEFAULT_SOLAR_COSINE` | `CROSSFLOW_DEFAULT_SOLAR_COSINE` |
+
 ---
 
 <a id="steady-connection"></a>
 
-## Part 1：定常接続モデル（既定）
+## Part 1：横流れモデル（既定）
 
-日照面の上の定常シースを、磁化された外側を通して太陽風へつなぐモデルです（物理と仮定は [物理モデル：定常接続モデル](model/steady/index.md#steady-connection)）。壁から準中性の端までの内層は `solve_steady_layer` が解き、`solve_steady_exterior` は端から風までの非線形の外側（高さ ÷ 経過時間だけで決まる電位）を、`solve_steady_sphere` / `solve_steady_disk` は球の昼側・円板の幾何で、端から遠方までの外側を加えます。`solve_steady_at_wall` は、零電流解の外側を固定したまま、壁電位を指定した内層を解きます。同じ物理・既定値の Fortran 版は [Fortran API 第 9 節](fortran-api.md#steady-connection) です。
+日照面の上の定常シースを、磁化された外側を通して太陽風へつなぐモデルです（物理と仮定は [物理モデル：横流れモデル](model/steady/index.md#steady-connection)）。壁から準中性の端までの内層は `solve_crossflow_layer` が解き、`solve_crossflow_exterior` は端から風までの非線形の外側（高さ ÷ 経過時間だけで決まる電位）を、`solve_crossflow_sphere` / `solve_crossflow_disk` は球の昼側・円板の幾何で、端から遠方までの外側を加えます。`solve_crossflow_at_wall` は、零電流解の外側を固定したまま、壁電位を指定した内層を解きます。同じ物理・既定値の Fortran 版は [Fortran API 第 9 節](fortran-api.md#steady-connection) です。
 
 ### 計算例
 
 ```python
 from scipy.constants import elementary_charge
 from sheath_model import (
-    FixedReservoir, MaxwellianElectrons, MaxwellianEmission, solve_steady_layer, solve_steady_sphere,
+    FixedReservoir, MaxwellianElectrons, MaxwellianEmission, solve_crossflow_layer, solve_crossflow_sphere,
 )
 
 wind = FixedReservoir(
@@ -72,11 +93,11 @@ wind = FixedReservoir(
 )
 emission = MaxwellianEmission(flux_m2_s=36e-6 / elementary_charge, temperature_ev=2.2)
 
-layer = solve_steady_layer(wind, emission)        # 端の条件は既定の "nonlinear"
+layer = solve_crossflow_layer(wind, emission)        # 端の条件は既定の "nonlinear"
 print(f"Type {layer.branch}: wall {layer.wall_potential_v:.3f} V, valley {layer.minimum_potential_v:.3f} V "
       f"at {layer.minimum_height_m:.2f} m, edge {layer.edge_potential_v:.3f} V")
 
-sheath = solve_steady_sphere(wind, emission)      # 月の半径・横流れ 330.9 km/s・太陽天頂角 45°
+sheath = solve_crossflow_sphere(wind, emission)      # 月の半径・横流れ 330.9 km/s・太陽天頂角 45°
 profile = sheath.profile_at([0.0, sheath.layer.minimum_height_m, 100.0, 1e5, 1e7])
 print(sheath.layer.exterior, profile.potential_v)
 ```
@@ -89,7 +110,7 @@ print(sheath.layer.exterior, profile.potential_v)
 import dataclasses
 
 cold = dataclasses.replace(wind, electrons=(MaxwellianElectrons(20e6, 3.0, 400e3),))
-cold_layer = solve_steady_layer(cold, emission)
+cold_layer = solve_crossflow_layer(cold, emission)
 print(f"Type {cold_layer.branch}: wall {cold_layer.wall_potential_v:.3f} V, "
       f"edge {cold_layer.edge_potential_v:.3f} V, "
       f"returned {100 * cold_layer.returned_flux_m2_s / cold_layer.escaping_flux_m2_s:.2f} % "
@@ -98,17 +119,17 @@ print(f"Type {cold_layer.branch}: wall {cold_layer.wall_potential_v:.3f} V, "
 
 壁 9.744 V、端 0.194 V で、内層を出た放出電子の 0.90 % が外側から戻ってきます。戻ってきた電子は、端に入る電子のうち 84.2 km/s より遅い部分です（[Type B](model/steady/inner-layer.md#steady-type-b)）。この条件では `exterior="linear"`（球・円板の既定）はエラーになります。
 
-端より外の電位は `solve_steady_exterior` が、球・円板の上の電位は `exterior="nonlinear"` を指定した `solve_steady_sphere` / `solve_steady_disk` が返します。
+端より外の電位は `solve_crossflow_exterior` が、球・円板の上の電位は `exterior="nonlinear"` を指定した `solve_crossflow_sphere` / `solve_crossflow_disk` が返します。
 
 ```python
-from sheath_model import solve_steady_exterior
+from sheath_model import solve_crossflow_exterior
 
-exterior = solve_steady_exterior(cold, emission)
+exterior = solve_crossflow_exterior(cold, emission)
 print(f"lowest {exterior.minimum_potential_v:.4f} V at {exterior.minimum_speed_mps / 1e3:.0f} km/s, errors "
       f"{exterior.density_error:.1e}, {1e3 * exterior.pressure_error_v:.2f} mV, {exterior.edge_mismatch:.1e}, "
       f"returned below {exterior.returned_speed_mps / 1e3:.1f} km/s")
 
-sheath = solve_steady_sphere(cold, emission, exterior="nonlinear")
+sheath = solve_crossflow_sphere(cold, emission, exterior="nonlinear")
 print(sheath.profile_at([0.0, 100.0, 1e5, 1e6, 1e7, 1e8]).potential_v)
 ```
 
@@ -116,7 +137,7 @@ print(sheath.profile_at([0.0, 100.0, 1e5, 1e6, 1e7, 1e8]).potential_v)
 
 ### 入力
 
-風と放出は固定入射モデルと共通の型です（[入力クラス](#fixed-inputs)）。
+風と放出は遠方固定モデルと共通の型です（[入力クラス](#fixed-inputs)）。
 
 - `reservoir`：`FixedReservoir`。電子は `MaxwellianElectrons` の和に限り（$`\kappa`$ 分布は不可）、遠方で中性かつ電流 0（電子密度の和 $`=`$ `ion_density_m3`、電子の内向き流束の和 $`=`$ イオンの流束、どちらも相対 $`10^{-12}`$ 以内）が必要です。イオンは高マッハ数として密度一定で扱います。
 - `emission`：正の外向き流束を持つ `MaxwellianEmission` か `BinnedEmission`。表面の実面積あたりで、照射角による減衰を含めた量を与えます（関数の中で余弦を掛けません）。全運動エネルギーのスペクトルは `lambertian_emission` で法線エネルギーへ写します。
@@ -125,27 +146,27 @@ print(sheath.profile_at([0.0, 100.0, 1e5, 1e6, 1e7, 1e8]).potential_v)
 
 | 関数 | 動作と引数 |
 | --- | --- |
-| `solve_steady_layer(reservoir, emission, *, exterior="nonlinear") -> InnerLayer` | 壁から準中性の端までの零電流の内層。`exterior` は端に入ってくる電子の条件（[端の条件](model/steady/inner-layer.md#steady-edge-condition)）で、`"nonlinear"`（既定）は端に入る風の電子の軌道を未擾乱の風までたどり、天体の幾何も横流れの速さも含まない。`"linear"` は外側の定常な線形応答。形（Type A：内層の中に谷、Type C：壁が最低、Type B：壁が最高）は [形の判定](model/steady/inner-layer.md#steady-branch-decision) の順に解き、Type B は `"nonlinear"` だけにある |
-| `solve_steady_exterior(reservoir, emission) -> SteadyExterior` | 非線形の条件の内層と、それに続く非線形の外側（[非線形の外側](model/steady/exterior.md#steady-nonlinear-exterior)）。端から未擾乱の風までの電位を、高さ ÷ 経過時間の関数として返す。`emission` は `MaxwellianEmission` に限る。幾何を取らない |
-| `solve_steady_sphere(reservoir, emission, *, radius_m=STEADY_DEFAULT_RADIUS_M, transverse_speed_mps=STEADY_DEFAULT_TRANSVERSE_SPEED_MPS, solar_cosine=STEADY_DEFAULT_SOLAR_COSINE, exterior="linear") -> SteadySheath` | 半径 `radius_m` [m] の球の昼側。`transverse_speed_mps` [m/s] は磁場に垂直な風の速さ（$`\mathbf E\times\mathbf B`$ ドリフト）、`solar_cosine` は代表地点の太陽天頂角の余弦 $`0 < \mu \le 1`$。磁場を代表地点の法線に取り、その面へ投影した太陽の方向を風上とする。`exterior` は内層の端の条件と、それに続く外側：`"linear"`（既定）は線形のモードの和、`"nonlinear"` は非線形の外側を日照面で平均したもの（`MaxwellianEmission` に限る。[日照面の投影](model/steady/exterior.md#steady-projection)） |
-| `solve_steady_disk(reservoir, emission, *, radius_m=STEADY_DEFAULT_RADIUS_M, transverse_speed_mps=STEADY_DEFAULT_TRANSVERSE_SPEED_MPS, exterior="linear") -> SteadySheath` | 半径 `radius_m` の一様な円板。外側は円板の面平均。`exterior` は球と同じ |
+| `solve_crossflow_layer(reservoir, emission, *, exterior="nonlinear") -> InnerLayer` | 壁から準中性の端までの零電流の内層。`exterior` は端に入ってくる電子の条件（[端の条件](model/steady/inner-layer.md#steady-edge-condition)）で、`"nonlinear"`（既定）は端に入る風の電子の軌道を未擾乱の風までたどり、天体の幾何も横流れの速さも含まない。`"linear"` は外側の定常な線形応答。形（Type A：内層の中に谷、Type C：壁が最低、Type B：壁が最高）は [形の判定](model/steady/inner-layer.md#steady-branch-decision) の順に解き、Type B は `"nonlinear"` だけにある |
+| `solve_crossflow_exterior(reservoir, emission) -> CrossflowExterior` | 非線形の条件の内層と、それに続く非線形の外側（[非線形の外側](model/steady/exterior.md#steady-nonlinear-exterior)）。端から未擾乱の風までの電位を、高さ ÷ 経過時間の関数として返す。`emission` は `MaxwellianEmission` に限る。幾何を取らない |
+| `solve_crossflow_sphere(reservoir, emission, *, radius_m=CROSSFLOW_DEFAULT_RADIUS_M, transverse_speed_mps=CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS, solar_cosine=CROSSFLOW_DEFAULT_SOLAR_COSINE, exterior="linear") -> CrossflowSheath` | 半径 `radius_m` [m] の球の昼側。`transverse_speed_mps` [m/s] は磁場に垂直な風の速さ（$`\mathbf E\times\mathbf B`$ ドリフト）、`solar_cosine` は代表地点の太陽天頂角の余弦 $`0 < \mu \le 1`$。磁場を代表地点の法線に取り、その面へ投影した太陽の方向を風上とする。`exterior` は内層の端の条件と、それに続く外側：`"linear"`（既定）は線形のモードの和、`"nonlinear"` は非線形の外側を日照面で平均したもの（`MaxwellianEmission` に限る。[日照面の投影](model/steady/exterior.md#steady-projection)） |
+| `solve_crossflow_disk(reservoir, emission, *, radius_m=CROSSFLOW_DEFAULT_RADIUS_M, transverse_speed_mps=CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS, exterior="linear") -> CrossflowSheath` | 半径 `radius_m` の一様な円板。外側は円板の面平均。`exterior` は球と同じ |
 
 半径と横流れの速さは正の有限値です。球・円板の既定値の定数は次のとおりです（理由は [既定の幾何](model/steady/index.md#steady-defaults)。風の速さとコーン角から横流れ・太陽天頂角・法線ドリフトをそろえる方法は [風の向きとコーン角](model/steady/index.md#steady-cone-angle)）。
 
 | 定数 | 値 |
 | --- | --- |
-| `STEADY_DEFAULT_RADIUS_M` | `1737.4e3`（月の半径） |
-| `STEADY_DEFAULT_TRANSVERSE_SPEED_MPS` | `468e3 * sqrt(0.5)` ≈ 330.9 km/s（468 km/s の風が 45° の磁場を横切る $`\mathbf E\times\mathbf B`$ ドリフト） |
-| `STEADY_DEFAULT_SOLAR_COSINE` | cos 45° ≈ `0.7071`（横流れと同じ配置で、磁場が法線になる地点の太陽天頂角 45°） |
+| `CROSSFLOW_DEFAULT_RADIUS_M` | `1737.4e3`（月の半径） |
+| `CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS` | `468e3 * sqrt(0.5)` ≈ 330.9 km/s（468 km/s の風が 45° の磁場を横切る $`\mathbf E\times\mathbf B`$ ドリフト） |
+| `CROSSFLOW_DEFAULT_SOLAR_COSINE` | cos 45° ≈ `0.7071`（横流れと同じ配置で、磁場が法線になる地点の太陽天頂角 45°） |
 
 ### 内層の結果（`InnerLayer`）
 
-`solve_steady_layer` の戻り値で、球・円板の解では `SteadySheath.layer`、非線形の外側の解では `SteadyExterior.layer` です。電位は遠方の風を 0 V とし、速度はすべて壁へ向かう向きを正とする大きさです。
+`solve_crossflow_layer` の戻り値で、球・円板の解では `CrossflowSheath.layer`、非線形の外側の解では `CrossflowExterior.layer` です。電位は遠方の風を 0 V とし、速度はすべて壁へ向かう向きを正とする大きさです。
 
 | 属性 | 単位・意味 |
 | --- | --- |
 | `exterior`, `branch` | 解いた端の条件（`"nonlinear"` / `"linear"`）と、電位の形（`"A"`：内層の中に谷、`"B"`：壁が最高で壁から端へ単調に下がる、`"C"`：壁が最低で壁から単調に上がる）。`"B"` は `"nonlinear"` だけ（[Type B](model/steady/inner-layer.md#steady-type-b)）。A と B の境のすぐ近くでは、戻る流束が 0 の `"B"`（谷が端に重なる境界の層）を返す |
-| `wall_potential_v`, `minimum_potential_v`, `edge_potential_v` | 壁、内層の最低点（谷）、端の電位 [V]。Type C では最低点 $`=`$ 壁、Type B では最低点 $`=`$ 端。内層の中の最低点で、外側を含む最低点とは限らず（外側の最低点は `SteadyExterior.minimum_potential_v`）、遠方の風の 0 V より高いこともある |
+| `wall_potential_v`, `minimum_potential_v`, `edge_potential_v` | 壁、内層の最低点（谷）、端の電位 [V]。Type C では最低点 $`=`$ 壁、Type B では最低点 $`=`$ 端。内層の中の最低点で、外側を含む最低点とは限らず（外側の最低点は `CrossflowExterior.minimum_potential_v`）、遠方の風の 0 V より高いこともある |
 | `minimum_height_m` | 壁から最低点までの距離 [m]。Type C では 0、Type B ではプロファイルの最後の高さ |
 | `escaping_flux_m2_s` | 最低点を越えて内層を出る放出電子の数流束 [m⁻² s⁻¹]。Type C では全放出。Type B では、外側から戻る分を引く前の値 |
 | `returned_flux_m2_s`, `returned_speed_mps` | Type B で、外側から端へ戻ってくる放出電子の数流束 [m⁻² s⁻¹] と、その速さの上限 $`c v_0`$ [m/s]。端に入る電子のうち、これより遅いものが戻ってきた放出電子、速いものが風の電子。Type A・C と、境界の層の `"B"` では 0 |
@@ -156,9 +177,9 @@ print(sheath.profile_at([0.0, 100.0, 1e5, 1e6, 1e7, 1e8]).potential_v)
 | `z_m`, `potential_v`, `electric_field_v_m` | 壁から端の手前までの非等間隔の高さ [m]、電位 [V]、外向き電場 [V/m]。壁・谷を含み、最後の点は端との差が谷と端の差の $`10^{-4}`$（Type B では壁と端の差の $`10^{-3}`$）の高さ |
 | `electron_density_m3`, `emitted_electron_density_m3` | 同じ高さでの全電子密度と、そのうち壁から出た電子の密度 [m⁻³] |
 
-### 非線形の外側の結果（`SteadyExterior`）
+### 非線形の外側の結果（`CrossflowExterior`）
 
-`solve_steady_exterior` の戻り値で、`exterior="nonlinear"` の球・円板の解では `SteadySheath.similarity` です。
+`solve_crossflow_exterior` の戻り値で、`exterior="nonlinear"` の球・円板の解では `CrossflowSheath.similarity` です。
 
 | 属性 | 単位・意味 |
 | --- | --- |
@@ -172,41 +193,41 @@ print(sheath.profile_at([0.0, 100.0, 1e5, 1e6, 1e7, 1e8]).potential_v)
 
 誤差の 3 つは最小二乗で残った残差で、解ごとに確かめます。`density_error` が $`5 \times 10^{-3}`$、`pressure_error_v` が風の温度の $`10^{-2}`$ を超える解は返さず、`ArithmeticError` になります。最小二乗の反復は電位が動かなくなったところで終わり、そこが残差の最小である保証はありません。
 
-### 球・円板の結果（`SteadySheath`）
+### 球・円板の結果（`CrossflowSheath`）
 
 | 属性・メソッド | 単位・意味 |
 | --- | --- |
 | `radius_m`, `transverse_speed_mps`, `solar_cosine` | 解いた幾何。円板では `solar_cosine` は `None` |
 | `layer` | 内層（`InnerLayer`。`exterior` は球・円板に指定した端の条件）。壁・谷・端の電位は幾何に依らない |
-| `similarity` | `exterior="nonlinear"` で解いたときの非線形の外側（`SteadyExterior`）。`"linear"` では `None` |
+| `similarity` | `exterior="nonlinear"` で解いたときの非線形の外側（`CrossflowExterior`）。`"linear"` では `None` |
 | `outward_speed_mps`, `outward_weights_mps`, `outward_vdf_s_m4` | 端で外へ出る分布の求積の速さ [m/s]（正）、重み [m/s]、分布 [s m⁻⁴]。$`\sum`$ 重み × 分布が外向きの電子の密度。`"nonlinear"` では長さ 0 |
 | `mode_voltage_v` | 外へ出るモードごとの符号付き電圧 [V]（求積の重みを含む）。和が端の電位。`"nonlinear"` では、非線形の外側の折れ線の各区間を 4 点の Gauss 求積で速さごとに分けた電圧 |
 | `mode_reach_m` | 各モードが日照面の上に届く高さの上限 [m]（[投影幅 $`L_s`$](model/steady/exterior.md#steady-projection)） |
 | `potential_integral_vm` | 外側の電位を端から無限遠まで高さで積分した値 [V m]（内層を除く） |
 | `field_bounds_v_m` | 全ての高さでの外側の電場の下限と上限 [V/m]（[外側の検査](model/steady/exterior.md#steady-checks)） |
 | `distribution_fraction_lower_bound` | 全ての高さで外側の分布 $`\ge \alpha\,[P F_d + (1-P) M]`$ となる $`\alpha`$。負なら判定保留。`"nonlinear"` では NaN |
-| `profile_at(z_m) -> SteadyProfile` | 壁からの高さ `z_m` [m]（有限・非負・厳密に増加する 1 次元配列、1 点以上）での、内層と外側を合成した電位と電場（[壁から遠方までの電位](model/steady/exterior.md#steady-composite)） |
+| `profile_at(z_m) -> CrossflowProfile` | 壁からの高さ `z_m` [m]（有限・非負・厳密に増加する 1 次元配列、1 点以上）での、内層と外側を合成した電位と電場（[壁から遠方までの電位](model/steady/exterior.md#steady-composite)） |
 | `exterior_voltage_at(height_m) -> float` | 端から磁場に沿って測った高さ `height_m` [m]（有限・非負）での外側の電位 [V]。計算量は速度点数に比例 |
 | `exterior_at(height_m) -> ExteriorPlane` | 同じ高さでの外側の電位・電場・電子分布。計算量は速度点数の二乗に比例。分布が有意に負になると `ArithmeticError`。`"nonlinear"` の解では `ValueError`（電位は `exterior_voltage_at` と `profile_at` で得る） |
 
 `exterior_at(0)` は内層と外側の共通の極限（端）で、壁の値ではありません。壁から一本の曲線が欲しいときは `profile_at` を使います。
 
-**`SteadyProfile`**：`z_m`、`potential_v`、`electric_field_v_m`（入力した高さでの値）と、隣り合う高さの間ごとの `cell_charge_c_m3`（一次元の Gauss の法則による電荷密度 [C/m³]）、`cell_electron_density_m3`（一定のイオン密度から電荷を引いた電子密度 [m⁻³]）。後の 2 つは要素数が 1 少なく、三次元の横方向の微分は含みません。
+**`CrossflowProfile`**：`z_m`、`potential_v`、`electric_field_v_m`（入力した高さでの値）と、隣り合う高さの間ごとの `cell_charge_c_m3`（一次元の Gauss の法則による電荷密度 [C/m³]）、`cell_electron_density_m3`（一定のイオン密度から電荷を引いた電子密度 [m⁻³]）。後の 2 つは要素数が 1 少なく、三次元の横方向の微分は含みません。
 
 **`ExteriorPlane`**：`potential_v` [V]、`field_v_m`（外向き [V/m]。背景の対流電場を除く）、`inward_vdf_s_m4`（`layer.inward_speed_mps` での分布）、`outward_vdf_s_m4`（`outward_speed_mps` での分布）、`mismatch_fraction`（未擾乱の風との分布の差の絶対値の積分を、風の密度の 2 倍で割った量）。
 
 <a id="steady-at-wall"></a>
 
-### 壁電位を指定した解（`solve_steady_at_wall`）
+### 壁電位を指定した解（`solve_crossflow_at_wall`）
 
-零電流解は壁電位を 1 つに決めます。`solve_steady_at_wall` は、零電流解の外側（端に入ってくる電子の分布と端の電位）を固定したまま、指定した壁電位で内層だけを解き、壁の電流を出力にします（仮定・式・適用範囲は [壁電位を指定した解](model/steady/at-wall.md#steady-at-wall)）。外側が応答する時間（天体の半径 ÷ 横流れの速さ。月で約 5 s）より十分短い時間にだけ成り立つ状態で、電流が 0 でなければ定常接続モデルの定常解ではありません。
+零電流解は壁電位を 1 つに決めます。`solve_crossflow_at_wall` は、零電流解の外側（端に入ってくる電子の分布と端の電位）を固定したまま、指定した壁電位で内層だけを解き、壁の電流を出力にします（仮定・式・適用範囲は [壁電位を指定した解](model/steady/at-wall.md#steady-at-wall)）。外側が応答する時間（天体の半径 ÷ 横流れの速さ。月で約 5 s）より十分短い時間にだけ成り立つ状態で、電流が 0 でなければ横流れモデルの定常解ではありません。
 
 | 関数 | 動作と引数 |
 | --- | --- |
-| `solve_steady_at_wall(reservoir, emission, wall_potential_v, *, layer=None) -> tuple[SteadyWallState, ...]` | 壁電位 `wall_potential_v` [V]（有限）での内層。`layer` は外側を固定する零電流解の `InnerLayer`（どちらの端の条件で解いたものでも、`SteadySheath.layer` でもよい）で、省略すると同じ `reservoir` と `emission` を既定の端の条件で解く。Type B の零電流解は固定できず、`ValueError`。谷の深さの走査で見つかった Type A（谷の浅い順）、続いて Type C を返し、内層がなければ空のタプル。有限の走査なので根を見落とすことがある |
-| `edge_inward_table(layer, electron_mass_kg) -> (edges, flux)` | 端に入ってくる電子を、全エネルギー $`E = K - \phi`$（$`K`$ は電位 $`\phi`$ の位置での法線運動エネルギー）の bin 境界 `edges` [eV] と bin ごとの数流束 `flux` [m⁻² s⁻¹] の表にする。先頭の境界は端の $`-\phi_d`$ で、谷を越える障壁は bin の境界になる。`solve_steady_at_wall` が固定する表で、結合の条件の `exterior_inward_*`（[定常接続モデルの面の条件](coupling.md#steady-coupling)）と同じもの |
+| `solve_crossflow_at_wall(reservoir, emission, wall_potential_v, *, layer=None) -> tuple[CrossflowWallState, ...]` | 壁電位 `wall_potential_v` [V]（有限）での内層。`layer` は外側を固定する零電流解の `InnerLayer`（どちらの端の条件で解いたものでも、`CrossflowSheath.layer` でもよい）で、省略すると同じ `reservoir` と `emission` を既定の端の条件で解く。Type B の零電流解は固定できず、`ValueError`。谷の深さの走査で見つかった Type A（谷の浅い順）、続いて Type C を返し、内層がなければ空のタプル。有限の走査なので根を見落とすことがある |
+| `edge_inward_table(layer, electron_mass_kg) -> (edges, flux)` | 端に入ってくる電子を、全エネルギー $`E = K - \phi`$（$`K`$ は電位 $`\phi`$ の位置での法線運動エネルギー）の bin 境界 `edges` [eV] と bin ごとの数流束 `flux` [m⁻² s⁻¹] の表にする。先頭の境界は端の $`-\phi_d`$ で、谷を越える障壁は bin の境界になる。`solve_crossflow_at_wall` が固定する表で、結合の条件の `exterior_inward_*`（[横流れモデルの面の条件](coupling.md#steady-coupling)）と同じもの |
 
-`SteadyWallState` の属性：
+`CrossflowWallState` の属性：
 
 | 属性 | 単位・意味 |
 | --- | --- |
@@ -221,9 +242,9 @@ print(sheath.profile_at([0.0, 100.0, 1e5, 1e6, 1e7, 1e8]).potential_v)
 上の計算例の零電流解（壁 3.912 V）の外側を固定し、壁を 2 V 下げる例です。
 
 ```python
-from sheath_model import solve_steady_at_wall
+from sheath_model import solve_crossflow_at_wall
 
-for state in solve_steady_at_wall(wind, emission, layer.wall_potential_v - 2.0, layer=layer):
+for state in solve_crossflow_at_wall(wind, emission, layer.wall_potential_v - 2.0, layer=layer):
     print(f"Type {state.branch}: valley {state.minimum_potential_v:.3f} V, top {state.top_potential_v:.3f} V, "
           f"field {state.wall_field_v_m:.3f} V/m, J {1e6 * state.net_current_a_m2:+.3f} uA/m^2")
 ```
@@ -232,7 +253,7 @@ Type A が 1 つ返り、谷 −5.951 V、上端 −4.737 V（中性）、壁の
 
 ### 投影の重み
 
-別に求めた、高さ ÷ 経過時間だけで決まる平面の解（区分一定の速度の区間ごとの値）を、日照面の投影で平均するための重みです。`solve_steady_exterior` の非線形の外側は、`exterior="nonlinear"` の球・円板が同じ投影で平均するので、この重みを使う必要はありません。
+別に求めた、高さ ÷ 経過時間だけで決まる平面の解（区分一定の速度の区間ごとの値）を、日照面の投影で平均するための重みです。`solve_crossflow_exterior` の非線形の外側は、`exterior="nonlinear"` の球・円板が同じ投影で平均するので、この重みを使う必要はありません。
 
 | 関数 | 動作 |
 | --- | --- |
@@ -243,7 +264,7 @@ Type A が 1 つ返り、谷 −5.951 V、上端 −4.737 V（中性）、壁の
 
 ### 例外
 
-引数の型・範囲の不正（電流を持つ風、$`\kappa`$ 成分、正でない放出、`"nonlinear"`・`"linear"` 以外の `exterior`、非線形の外側に渡した bin 源の放出、範囲外の幾何や高さ、有限でない壁電位、`solve_steady_at_wall` に渡した Type B の内層、`"nonlinear"` の球・円板の解での `exterior_at`）は `ValueError` です。内層の零電流解が見つからない、求積の次数で結果が変わる、外へ出るモードが端の分布やエネルギー流束を再現しない、といった場合は `ArithmeticError` です。非線形の外側に渡した bin 源の放出は、内層を解く前に調べます。内層の解が見つからないときの文は、最初に棄却された候補の理由です。受理した内層の電位がイオンの流入を止めるときは、ほかの候補を試さずに `inner voltages block the assumed ion beam` です。反復がどの形にも届かなければ `no resolved layer from the edge conditions`、Type A・C の候補で端に入る軌道が風から直接来ていなければ `the incident branch folds or contains returning orbits`、Type B の戻ってきた電子の条件の残差が許容値を超えれば `no layer with returned emitted electrons from the edge conditions` などになります。非線形の外側の最小二乗が終わらないか、誤差が許容値を超えると `no similarity profile of the exterior from this layer` です。`solve_steady_at_wall` は、指定した壁電位に内層がないとき例外を送出せず、空のタプルを返します。
+引数の型・範囲の不正（電流を持つ風、$`\kappa`$ 成分、正でない放出、`"nonlinear"`・`"linear"` 以外の `exterior`、非線形の外側に渡した bin 源の放出、範囲外の幾何や高さ、有限でない壁電位、`solve_crossflow_at_wall` に渡した Type B の内層、`"nonlinear"` の球・円板の解での `exterior_at`）は `ValueError` です。内層の零電流解が見つからない、求積の次数で結果が変わる、外へ出るモードが端の分布やエネルギー流束を再現しない、といった場合は `ArithmeticError` です。非線形の外側に渡した bin 源の放出は、内層を解く前に調べます。内層の解が見つからないときの文は、最初に棄却された候補の理由です。受理した内層の電位がイオンの流入を止めるときは、ほかの候補を試さずに `inner voltages block the assumed ion beam` です。反復がどの形にも届かなければ `no resolved layer from the edge conditions`、Type A・C の候補で端に入る軌道が風から直接来ていなければ `the incident branch folds or contains returning orbits`、Type B の戻ってきた電子の条件の残差が許容値を超えれば `no layer with returned emitted electrons from the edge conditions` などになります。非線形の外側の最小二乗が終わらないか、誤差が許容値を超えると `no similarity profile of the exterior from this layer` です。`solve_crossflow_at_wall` は、指定した壁電位に内層がないとき例外を送出せず、空のタプルを返します。
 
 ---
 
@@ -428,9 +449,9 @@ Fortran が保存した bin スペクトルの記録も読み込めますが、P
 
 <a id="fixed-reservoir"></a>
 
-## Part 3：遠方の電子分布を固定するモデル
+## Part 3：遠方固定モデル
 
-遠方 0 V のリザーバーで全速度域の電子分布と密度を固定するモデル群です（物理モデルと模式図は [物理モデル：固定入射モデル](model/fixed/index.md#fixed-reservoir) を参照してください）。
+遠方 0 V のリザーバーで全速度域の電子分布と密度を固定するモデル群です（物理モデルと模式図は [物理モデル：遠方固定モデル](model/fixed/index.md#fixed-reservoir) を参照してください）。
 
 - 入射速度は壁向き（$`-z`$ 向き）を正、温度は eV、放出は外向き数流束 [m⁻² s⁻¹] で指定します。
 - 有限箱では 0 V の上端からの入射分を用い、外側領域付きモデルでは遠方で全電子密度 $`=`$ イオン密度（準中性）である必要があります。
@@ -468,7 +489,7 @@ print("presheath:", outer.branch, f"phi_band={outer.band_potential_v:.3f} V, phi
 
 ### 入力クラス
 
-定常接続モデルと補助計算もこの入力を使います。
+横流れモデルと補助計算もこの入力を使います。
 
 | クラス | 属性と制約 |
 | --- | --- |
@@ -610,7 +631,7 @@ solution = solve_connection(reservoir, emission, end_omega_pe_t=t, options=Conne
 
 ## Part 5：斜め磁場と三次元の幾何
 
-定常接続モデルの仮定（法線に平行な磁場、日照面で一様な内層）を外して調べる計算です（使い分けは [斜め磁場と三次元の幾何](model/steady/geometry.md#steady-geometry)）。位置・速度・磁場は天体中心の直交座標の 3 成分 [m、m/s、T] です。Fortran 版は [Fortran API 第 11 節](fortran-api.md#steady-geometry) です。
+横流れモデルの仮定（法線に平行な磁場、日照面で一様な内層）を外して調べる計算です（使い分けは [斜め磁場と三次元の幾何](model/steady/geometry.md#steady-geometry)）。位置・速度・磁場は天体中心の直交座標の 3 成分 [m、m/s、T] です。Fortran 版は [Fortran API 第 11 節](fortran-api.md#steady-geometry) です。
 
 ### 斜めの磁場の平面
 

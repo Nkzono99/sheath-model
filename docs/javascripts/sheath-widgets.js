@@ -4,7 +4,7 @@
  * A Markdown page places <div class="sm-widget" data-widget="NAME"></div>; this script fills it.
  * GitHub shows the empty element as nothing, so the same Markdown serves both places.
  *
- *   steady-populations Steady connected model, inner layer of Type A/B/C: particles moving in the solved
+ *   steady-populations Cross-flow model, inner layer of Type A/B/C: particles moving in the solved
  *                      potential and the local normal velocity distribution at a chosen height
  *                      (examples/steady_populations_data.py).
  *   zhao-populations   The same view for the Zhao model Type A/B/C.
@@ -348,7 +348,7 @@
   }
 
   /**
-   * Inner layer of the steady connected model (data from examples/steady_populations_data.py): the potential
+   * Inner layer of the cross-flow model (data from examples/steady_populations_data.py): the potential
    * from the wall and the local electron distributions, per sqrt(eV) and absolute density [m^-3].
    * An electron entering at the edge keeps w^2 - phi and carries the tabulated edge distribution; an emitted
    * one keeps the same energy from the wall half Maxwellian. Either is present at a height where no lower
@@ -1658,7 +1658,7 @@
   const EXPLORER = {
     fixed: {
       file: "figures/data/explorer_fixed.json",
-      title: "放出電流と電子温度で型がどう変わるか（固定入射モデル・外側領域付き）",
+      title: "放出電流と電子温度で型がどう変わるか（遠方固定モデル・外側領域付き）",
       names: {
         A: ["A", "谷がシースの中（壁と準中性域の間）"],
         B_out: ["B_out", "谷が外側の領域（準中性域より遠方）"],

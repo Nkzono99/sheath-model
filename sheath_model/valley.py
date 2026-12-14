@@ -1,4 +1,4 @@
-"""Inner layer of the steady connected model: a floating Debye layer under constant ion density.
+"""Inner layer of the cross-flow model: a floating Debye layer under constant ion density.
 
 At constant ion density, quasineutrality transports the Cauchy transform
 of the electron distribution along the same characteristics as f. This
@@ -20,10 +20,10 @@ from .branch import BinnedEmission, FixedReservoir, MaxwellianEmission, _check_c
 
 @dataclass(frozen=True)
 class InnerLayer:
-    """Floating Debye layer of the steady connected model, voltages relative to the unperturbed wind.
+    """Floating Debye layer of the cross-flow model, voltages relative to the unperturbed wind.
 
     exterior is the edge condition the layer was solved with, "nonlinear" or
-    "linear" (solve_steady_layer).
+    "linear" (solve_crossflow_layer).
     branch is "A" (the lowest potential is a minimum inside the layer, at
     minimum_height_m), "C" (the potential rises from the wall:
     minimum_height_m is zero, minimum_potential_v equals wall_potential_v
@@ -975,9 +975,9 @@ class _Returned:
         return z, e["edge"] + .5*(h*h)[::2], (h*root)[::2], (nw + photo)[::2], photo[::2]
 
 
-def solve_steady_layer(reservoir: FixedReservoir, emission: MaxwellianEmission | BinnedEmission, *,
-                       exterior: str = "nonlinear") -> InnerLayer:
-    """Zero-current inner layer of the steady connected model: wall, minimum and edge potentials.
+def solve_crossflow_layer(reservoir: FixedReservoir, emission: MaxwellianEmission | BinnedEmission, *,
+                          exterior: str = "nonlinear") -> InnerLayer:
+    """Zero-current inner layer of the cross-flow model: wall, minimum and edge potentials.
 
     Assumes the field is normal or negligible, constant ion density, a
     quasineutral exterior and a locally stationary Debye layer. The Poisson
@@ -993,8 +993,8 @@ def solve_steady_layer(reservoir: FixedReservoir, emission: MaxwellianEmission |
     returned, related to their outgoing speed by the same two invariants.
 
     "linear": the steady linear response of the exterior to the edge
-    perturbation, without incoming modes. solve_steady_sphere and
-    solve_steady_disk build their exterior on this layer.
+    perturbation, without incoming modes. solve_crossflow_sphere and
+    solve_crossflow_disk build their exterior on this layer.
 
     Raises ValueError for inputs outside the model and ArithmeticError when
     no layer is found or the root fails a physical test. A root does not

@@ -1,4 +1,4 @@
-"""Exterior of the steady connected model above a layer of the nonlinear edge condition.
+"""Exterior of the cross-flow model above a layer of the nonlinear edge condition.
 
 The collisionless, quasineutral potential is taken to depend only on height
 over elapsed time. Write xi = z/t and y = (inward speed) + xi, in units of
@@ -21,7 +21,7 @@ import math
 import numpy as np
 
 from .branch import BinnedEmission, FixedReservoir, MaxwellianEmission
-from .valley import InnerLayer, _Valley, _nodes, solve_steady_layer
+from .valley import InnerLayer, _Valley, _nodes, solve_crossflow_layer
 
 _ORDER = 12
 _FINE = np.array([1.e-5, 1.e-4, 1.e-3, 1.e-2])
@@ -45,7 +45,7 @@ _EPS = np.finfo(float).eps
 
 
 @dataclass(frozen=True)
-class SteadyExterior:
+class CrossflowExterior:
     """Similarity profile of the exterior above a layer of the nonlinear edge condition.
 
     speed_mps are the knots of height over elapsed time, from the edge (zero)
@@ -606,7 +606,7 @@ def _fit(sim, phi, weight):
     return potentials(e), converged
 
 
-def _exterior_of_layer(model, layer) -> SteadyExterior:
+def _exterior_of_layer(model, layer) -> CrossflowExterior:
     """The exterior above a layer of the nonlinear edge condition solved with model."""
     if not isinstance(model.source, MaxwellianEmission):
         raise ValueError("the exterior profile requires a Maxwellian emission")
@@ -676,20 +676,20 @@ def _exterior_of_layer(model, layer) -> SteadyExterior:
     if not math.isfinite(mismatch):
         raise failure
     k = int(np.argmin(phi))
-    return SteadyExterior(layer, xi*model.v0, phi*model.temp, float(phi[k]*model.temp), float(xi[k]*model.v0),
-                          _returned_limit(sim, phi)*model.v0, density_error, pressure_error*model.temp,
-                          float(mismatch))
+    return CrossflowExterior(layer, xi*model.v0, phi*model.temp, float(phi[k]*model.temp), float(xi[k]*model.v0),
+                             _returned_limit(sim, phi)*model.v0, density_error, pressure_error*model.temp,
+                             float(mismatch))
 
 
-def solve_steady_exterior(reservoir: FixedReservoir, emission: MaxwellianEmission) -> SteadyExterior:
+def solve_crossflow_exterior(reservoir: FixedReservoir, emission: MaxwellianEmission) -> CrossflowExterior:
     """Layer of the nonlinear edge condition and the similarity profile of the exterior above it.
 
     The emission must be Maxwellian (ValueError otherwise). A profile is
     returned when the fit has ended, n_e/n_0 - 1 stays within 5e-3 at
     the knots and phi - (P - P_far) within 1e-2 T_e; otherwise
-    ArithmeticError is raised. Errors of solve_steady_layer pass unchanged.
+    ArithmeticError is raised. Errors of solve_crossflow_layer pass unchanged.
     """
     if isinstance(emission, BinnedEmission) or not isinstance(emission, MaxwellianEmission):
         raise ValueError("the exterior profile requires a Maxwellian emission")
-    layer = solve_steady_layer(reservoir, emission)
+    layer = solve_crossflow_layer(reservoir, emission)
     return _exterior_of_layer(_Valley(reservoir, emission, _ORDER, linear_exterior=False), layer)

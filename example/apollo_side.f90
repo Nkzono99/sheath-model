@@ -37,7 +37,7 @@ contains
       if (status /= SHEATH_OK) error stop trim(message)
       print '(a,f4.1,a,f9.6)', 'Drop >= ', drop, ' V requires n_i/n0 <= ', cap/n
     end do
-    call solve_steady_layer(wind, v, status, message)
+    call solve_crossflow_layer(wind, v, status, message)
     if (status /= SHEATH_OK) error stop trim(message)
     print '(a,f11.6)', 'Estimated wall vs wind [V]    ', v%wall_potential_v
     print '(a,f11.6)', 'Estimated wall vs edge [V]    ', v%wall_potential_v - v%edge_potential_v

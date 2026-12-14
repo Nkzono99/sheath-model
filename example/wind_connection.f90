@@ -118,7 +118,7 @@ program wind_connection
   end block
   ! An estimate for a separated inner minimum and uniform ion density.
   ! Neither constraint is needed for the time evolution.
-  call solve_steady_layer(wind, valley, status, message)
+  call solve_crossflow_layer(wind, valley, status, message)
   if (status == SHEATH_OK) then
     print '(a,f12.6)', 'Steady layer edge vs wind [V]   ', valley%edge_potential_v
     print '(a,f12.6)', 'Steady layer wall vs wind [V]   ', valley%wall_potential_v
@@ -259,17 +259,17 @@ contains
 
   subroutine projected(sphere)
     logical, intent(in) :: sphere
-    type(steady_profile) :: column
-    type(steady_sheath) :: d
+    type(crossflow_profile) :: column
+    type(crossflow_sheath) :: d
     type(exterior_plane) :: p
     real(dp), parameter :: distances(*) = [0._dp, 100.e3_dp/radius, 1._dp, 2._dp, 4._dp, 10._dp, 20._dp, 40._dp]
     integer :: k
     real(dp) :: fraction, above
     if (sphere) then
-      call solve_steady_sphere(wind, d, status, message, radius, norm2(line%convection_mps), site(1))
+      call solve_crossflow_sphere(wind, d, status, message, radius, norm2(line%convection_mps), site(1))
       print '(a)', 'Steady spherical dayside, linear projected exterior.'
     else
-      call solve_steady_disk(wind, d, status, message, radius, norm2(line%convection_mps))
+      call solve_crossflow_disk(wind, d, status, message, radius, norm2(line%convection_mps))
       print '(a)', 'Steady disk, linear exterior.'
     end if
     call ok()

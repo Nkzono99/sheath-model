@@ -92,7 +92,7 @@ def structure(data, output):
     wall, valley, edge = data["wall_potential_v"], data["minimum_potential_v"], data["edge_potential_v"]
 
     fig = plt.figure(figsize=(WIDTH, 7.6), facecolor="white")
-    fig.text(0.055, 0.945, "無衝突シースと準中性の外側領域（固定入射モデルの A 解）", size=17, weight="bold", color=INK)
+    fig.text(0.055, 0.945, "無衝突シースと準中性の外側領域（遠方固定モデルの A 解）", size=17, weight="bold", color=INK)
     fig.text(0.055, 0.905, "太陽高度 60°、太陽風 8.7 cm⁻³・12 eV、電子ドリフト 1000 km/s、滞在時間に比例する置換",
              size=10.5, color=MUTED)
     grid = fig.add_gridspec(2, 2, left=0.075, right=0.975, top=0.83, bottom=0.085, width_ratios=[1, 1.55],

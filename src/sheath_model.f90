@@ -1,9 +1,9 @@
 ! SPDX-License-Identifier: MIT
 !> Sheaths above an electron-emitting surface in a flowing plasma.
-!! The steady connected model (default) joins the sheath over a sunlit sphere or disk to the
-!! solar wind through a magnetized exterior with transverse flow. The fixed-reservoir model holds
-!! the far electron distribution fixed (finite 0 V column or replacement outer region); the Zhao
-!! model solves J=0, prescribed E_H, and static potentials with fixed-entry or solar inputs.
+!! The cross-flow model (default) joins the sheath over a sunlit sphere or disk to the solar wind
+!! through a magnetized exterior, whose flow across the field carries the disturbance off the sunlit
+!! face. The fixed-reservoir model holds the far electron distribution fixed (finite 0 V column or
+!! replacement outer region); the Zhao model solves J=0, prescribed E_H, and static potentials with fixed-entry or solar inputs.
 !! Further tools check the steady assumptions (necessary conditions, a time-dependent plane) and
 !! handle oblique fields and three-dimensional geometry.
 !! Matching conditions describe any of the outer models on a simulator's boundary plane.
@@ -46,12 +46,23 @@ module sheath_model
   use sheath_model_modes, only: mode_field, planar_charge_mode, spherical_charge_mode
   use sheath_model_momentum, only: column_voltage, reconstruct_column_voltage
   use sheath_model_projected, only: projection_weights, disk_projection_weights, sphere_projection_weights
-  use sheath_model_projected, only: steady_sheath, steady_profile, exterior_plane, solve_steady_disk, solve_steady_sphere
-  use sheath_model_steady_exterior, only: steady_exterior, solve_steady_exterior
-  use sheath_model_projected, only: STEADY_DEFAULT_RADIUS_M, STEADY_DEFAULT_TRANSVERSE_SPEED_MPS, &
-      STEADY_DEFAULT_SOLAR_COSINE
-  use sheath_model_valley, only: inner_layer, solve_steady_layer, similarity_drop_lower_bound
-  use sheath_model_frozen, only: steady_wall_state, solve_steady_at_wall, edge_inward_table
+  use sheath_model_projected, only: crossflow_sheath, crossflow_profile, exterior_plane, solve_crossflow_disk, &
+      solve_crossflow_sphere
+  use sheath_model_steady_exterior, only: crossflow_exterior, solve_crossflow_exterior
+  use sheath_model_projected, only: CROSSFLOW_DEFAULT_RADIUS_M, CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS, &
+      CROSSFLOW_DEFAULT_SOLAR_COSINE
+  use sheath_model_valley, only: inner_layer, solve_crossflow_layer, similarity_drop_lower_bound
+  use sheath_model_frozen, only: crossflow_wall_state, solve_crossflow_at_wall, edge_inward_table
+  ! Deprecated names of the cross-flow model (formerly the steady connected model), to be removed in a later release.
+  use sheath_model_projected, only: steady_sheath => crossflow_sheath, steady_profile => crossflow_profile, &
+      solve_steady_disk => solve_crossflow_disk, solve_steady_sphere => solve_crossflow_sphere, &
+      STEADY_DEFAULT_RADIUS_M => CROSSFLOW_DEFAULT_RADIUS_M, &
+      STEADY_DEFAULT_TRANSVERSE_SPEED_MPS => CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS, &
+      STEADY_DEFAULT_SOLAR_COSINE => CROSSFLOW_DEFAULT_SOLAR_COSINE
+  use sheath_model_steady_exterior, only: steady_exterior => crossflow_exterior, &
+      solve_steady_exterior => solve_crossflow_exterior
+  use sheath_model_valley, only: solve_steady_layer => solve_crossflow_layer
+  use sheath_model_frozen, only: steady_wall_state => crossflow_wall_state, solve_steady_at_wall => solve_crossflow_at_wall
   use sheath_model_geometry, only: magnetic_connection, ballistic_source, electron_projection, trace_magnetic_connection, &
       electron_crossing, trace_electron_orbit, sheath_transit
   use sheath_model_exterior, only: planar_exterior, exterior_flight
@@ -96,11 +107,14 @@ module sheath_model
   public :: mode_field, planar_charge_mode, spherical_charge_mode
   public :: column_voltage, reconstruct_column_voltage
   public :: projection_weights, disk_projection_weights, sphere_projection_weights
-  public :: steady_sheath, steady_profile, exterior_plane, solve_steady_disk, solve_steady_sphere
-  public :: steady_exterior, solve_steady_exterior
+  public :: crossflow_sheath, crossflow_profile, exterior_plane, solve_crossflow_disk, solve_crossflow_sphere
+  public :: crossflow_exterior, solve_crossflow_exterior
+  public :: CROSSFLOW_DEFAULT_RADIUS_M, CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS, CROSSFLOW_DEFAULT_SOLAR_COSINE
+  public :: inner_layer, solve_crossflow_layer, similarity_drop_lower_bound
+  public :: crossflow_wall_state, solve_crossflow_at_wall, edge_inward_table
+  public :: steady_sheath, steady_profile, solve_steady_disk, solve_steady_sphere, steady_exterior, solve_steady_exterior
   public :: STEADY_DEFAULT_RADIUS_M, STEADY_DEFAULT_TRANSVERSE_SPEED_MPS, STEADY_DEFAULT_SOLAR_COSINE
-  public :: inner_layer, solve_steady_layer, similarity_drop_lower_bound
-  public :: steady_wall_state, solve_steady_at_wall, edge_inward_table
+  public :: solve_steady_layer, steady_wall_state, solve_steady_at_wall
   public :: magnetic_connection, ballistic_source, electron_projection, trace_magnetic_connection
   public :: electron_crossing, trace_electron_orbit, sheath_transit
   public :: spherical_response, linear_spherical_response

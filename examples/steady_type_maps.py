@@ -1,9 +1,9 @@
-"""Map the type of the steady connected model over solar elevation, emission strength and electron temperature.
+"""Map the type of the cross-flow model over solar elevation, emission strength and electron temperature.
 
-Every grid point is solved by ``solve_steady_layer`` with both edge conditions (nonlinear, the default, and linear),
-and by ``solve_steady_exterior`` for the similarity exterior above the nonlinear layer. The grids and inputs are those
-of ``presheath_type_maps.py`` with the electron drift equal to the normal ion speed (the steady connected model needs
-a wind without current): 8.7 cm^-3, cold ions at 468 km/s sin(alpha), 2.2 eV emission of density r n_i sin(alpha).
+Every grid point is solved by ``solve_crossflow_layer`` with both edge conditions (nonlinear, the default, and
+linear), and by ``solve_crossflow_exterior`` for the nonlinear exterior above the nonlinear layer. The grids and
+inputs are those of ``presheath_type_maps.py`` with the electron drift equal to the normal ion speed (the cross-flow
+model needs a wind without current): 8.7 cm^-3, cold ions at 468 km/s sin(alpha), 2.2 eV emission of density r n_i sin(alpha).
 The results go to ``docs/figures/data/steady_type_maps.csv`` and the figure to ``docs/figures/steady_type_maps.png``.
 Pass ``--reuse`` to redraw from the stored CSV. The labels need a Japanese font (BIZ UDPGothic, Noto Sans JP, ...).
 """
@@ -25,7 +25,7 @@ from matplotlib.patches import Patch
 import numpy as np
 
 from sheath_model import (
-    FixedReservoir, MaxwellianElectrons, MaxwellianEmission, solve_steady_exterior, solve_steady_layer,
+    FixedReservoir, MaxwellianElectrons, MaxwellianEmission, solve_crossflow_exterior, solve_crossflow_layer,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -82,7 +82,7 @@ def solve_point(task):
     row = dict.fromkeys(COLUMNS, "")
     row.update(family=family, x=f"{x:.10g}", y=f"{y:.10g}")
     try:
-        layer = solve_steady_layer(wind, emission)
+        layer = solve_crossflow_layer(wind, emission)
         row.update(nonlinear=layer.branch, returned=int(layer.returned_flux_m2_s > 0),
                    wall_v=f"{layer.wall_potential_v:.6g}", minimum_v=f"{layer.minimum_potential_v:.6g}",
                    edge_v=f"{layer.edge_potential_v:.6g}", ion_density_change=f"{layer.ion_density_change:.3g}")
@@ -90,14 +90,14 @@ def solve_point(task):
         row["nonlinear_error"] = str(error)
     if row["nonlinear"]:
         try:
-            exterior = solve_steady_exterior(wind, emission)
+            exterior = solve_crossflow_exterior(wind, emission)
             row.update(exterior=1, density_error=f"{exterior.density_error:.3g}",
                        pressure_error_v=f"{exterior.pressure_error_v:.3g}",
                        exterior_minimum_v=f"{exterior.minimum_potential_v:.6g}")
         except ArithmeticError as error:
             row.update(exterior=0, exterior_error=str(error))
     try:
-        layer = solve_steady_layer(wind, emission, exterior="linear")
+        layer = solve_crossflow_layer(wind, emission, exterior="linear")
         row.update(linear=layer.branch, linear_wall_v=f"{layer.wall_potential_v:.6g}",
                    linear_minimum_v=f"{layer.minimum_potential_v:.6g}", linear_edge_v=f"{layer.edge_potential_v:.6g}")
     except ArithmeticError as error:
@@ -139,9 +139,9 @@ def draw(rows, output):
     table = {(row["family"], float(row["x"]), float(row["y"])): row for row in rows}
     fig, axes = plt.subplots(3, 2, figsize=(12.4, 14.2))
     fig.subplots_adjust(left=0.07, right=0.985, top=0.9, bottom=0.125, hspace=0.34, wspace=0.16)
-    fig.text(0.07, 0.968, "定常接続モデル：内層の零電流解の形", size=17, weight="bold", color=INK)
-    fig.text(0.07, 0.932, "各格子点で solve_steady_layer が返した解（受理された最初の解）。"
-             "× は非線形の外側（solve_steady_exterior）が返らない点\n"
+    fig.text(0.07, 0.968, "横流れモデル：内層の零電流解の形", size=17, weight="bold", color=INK)
+    fig.text(0.07, 0.932, "各格子点で solve_crossflow_layer が返した解（受理された最初の解）。"
+             "× は非線形の外側（solve_crossflow_exterior）が返らない点\n"
              "$n_i$ = 8.7 cm$^{-3}$、冷たいイオン、468 km/s の太陽風（法線成分 sin α、電子も同じ速さ）、"
              "2.2 eV の放出（密度 $r\\,n_i \\sin\\alpha$）", size=10.5, color=MUTED, linespacing=1.5)
     seen = Counter()

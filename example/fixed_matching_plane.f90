@@ -1,7 +1,7 @@
 ! SPDX-License-Identifier: MIT
 !> Couple a simulator's top plane to a fixed-reservoir outer sheath: plane conditions, an outflow source,
-!! an outer update, and a checkpoint round trip. Pass the closure as the argument: steady (default),
-!! steady_linear, presheath or finite_column.
+!! an outer update, and a checkpoint round trip. Pass the closure as the argument: crossflow (default),
+!! crossflow_linear, presheath or finite_column.
 !! The outflow histogram is synthetic here; a simulator accumulates it from the electrons that cross its
 !! matching plane outward during a window.
 program fixed_matching_plane
@@ -22,11 +22,11 @@ program fixed_matching_plane
   character(len=1024) :: message
   character(len=16) :: closure
 
-  closure = 'steady'
+  closure = 'crossflow'
   if (command_argument_count() > 0) call get_command_argument(1, closure)
 
   ! Far reservoir at 0 V: a drifting Maxwellian (12 eV, 400 km/s toward the plane) and supersonic warm ions.
-  ! The steady closures need a neutral wind without current: the electron drift equals the ion speed.
+  ! The cross-flow closures need a neutral wind without current: the electron drift equals the ion speed.
   reservoir%electrons = [maxwellian_electrons(20e6_dp, 12.0_dp, 400e3_dp)]
   reservoir%ion_density_m3 = 20e6_dp
   reservoir%ion_entry_speed_mps = 400e3_dp

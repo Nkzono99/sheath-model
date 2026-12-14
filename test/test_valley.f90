@@ -5,7 +5,7 @@ program test_valley
   implicit none
   type(fixed_reservoir_input) :: wind
   type(inner_layer) :: s
-  type(steady_wall_state), allocatable :: states(:)
+  type(crossflow_wall_state), allocatable :: states(:)
   integer(i32) :: status
   character(len=256) :: message
   real(dp), parameter :: qe = 1.602176634e-19_dp, c = sqrt(0.75_dp), n = 8.7e6_dp
@@ -40,7 +40,7 @@ program test_valley
   wind%ion_entry_speed_mps = 468.e3_dp*c
   wind%electrons = [maxwellian_electrons(n, 12.0_dp, wind%ion_entry_speed_mps)]
   wind%emission = maxwellian_emission(64.e6_dp*c, 2.2_dp)
-  call solve_steady_layer(wind, s, status, message)
+  call solve_crossflow_layer(wind, s, status, message)
   if (status /= SHEATH_OK) then
     print *, trim(message)
     error stop 'steady layer'
@@ -83,7 +83,7 @@ program test_valley
   edge = [(real(i, dp), i=0, 100)]
   bins = first*(exp(-edge(:100)/2.2_dp) - exp(-edge(2:)/2.2_dp))
   wind%emission = binned_emission(edge, bins)
-  call solve_steady_layer(wind, s, status, message)
+  call solve_crossflow_layer(wind, s, status, message)
   if (status /= SHEATH_OK) error stop 'binned valley'
   if (.not. s%similarity_minimum_excluded) error stop 'binned similarity critical velocity'
   if (abs(s%wall_potential_v + 0.369348622_dp) > 1.e-5_dp) error stop 'binned wall voltage'
@@ -91,12 +91,12 @@ program test_valley
   bins = first*(exp(-.6_dp*edge(:100)/2.2_dp) - exp(-.6_dp*edge(2:)/2.2_dp))
   bins(11) = 1.5_dp*bins(11)
   wind%emission = binned_emission(.6_dp*edge, bins)
-  call solve_steady_layer(wind, s, status, message)
+  call solve_crossflow_layer(wind, s, status, message)
   if (status /= SHEATH_OK) error stop 'nonmonotone emitted distribution'
   if (s%similarity_minimum_excluded) error stop 'inconclusive upturn'
   if (abs(s%wall_potential_v + 0.242197935_dp) > 1.e-5_dp) error stop 'wall with spectral bump'
   wind%emission = maxwellian_emission(0.0_dp, 2.2_dp)
-  call solve_steady_layer(wind, s, status, message)
+  call solve_crossflow_layer(wind, s, status, message)
   if (status /= SHEATH_INVALID_ARGUMENT) error stop 'no source for inner valley'
 
   ! The local floor of the layer can be above the undisturbed wind.
@@ -107,7 +107,7 @@ program test_valley
   bins = 8.e-6_dp/qe*(0.92_dp*(exp(-edge(:100)/0.8_dp) - exp(-edge(2:)/0.8_dp)) &
       + 0.08_dp*(exp(-edge(:100)/12) - exp(-edge(2:)/12)))
   wind%emission = binned_emission(edge, bins)
-  call solve_steady_layer(wind, s, status, message)
+  call solve_crossflow_layer(wind, s, status, message)
   if (status /= SHEATH_OK) error stop 'positive local minimum'
   if (s%similarity_minimum_excluded) error stop 'inconclusive hot tail'
   if (abs(s%minimum_potential_v - 0.216998396_dp) > 1.e-6_dp) error stop 'positive floor'
@@ -115,16 +115,16 @@ program test_valley
   if (abs(s%wall_potential_v - 2.913330267_dp) > 1.e-6_dp) error stop 'positive wall'
 
   ! A cold wind: the layer falls from the wall and the exterior returns the slowest emitted electrons (B). Values
-  ! of sheath_model.solve_steady_layer. The linear exterior has no such layer and must not return a valley.
+  ! of sheath_model.solve_crossflow_layer. The linear exterior has no such layer and must not return a valley.
   wind%ion_density_m3 = 20.e6_dp
   wind%ion_entry_speed_mps = 400.e3_dp
   wind%ion_temperature_ev = 10.0_dp
   wind%electrons = [maxwellian_electrons(20.e6_dp, 3.0_dp, 400.e3_dp)]
   wind%emission = maxwellian_emission(1.0_dp, 2.2_dp)
   wind%emission = wind%emission%with_outward_flux(36.e-6_dp/qe, wind%electron_mass_kg)
-  call solve_steady_layer(wind, s, status, message, exterior='linear')
+  call solve_crossflow_layer(wind, s, status, message, exterior='linear')
   if (status == SHEATH_OK) error stop 'unresolved inner minimum'
-  call solve_steady_layer(wind, s, status, message)
+  call solve_crossflow_layer(wind, s, status, message)
   if (status /= SHEATH_OK) error stop 'falling layer'
   if (s%branch /= 'B' .or. s%exterior /= 'nonlinear' .or. s%similarity_minimum_excluded) error stop 'falling layer labels'
   if (abs(s%wall_potential_v - 9.743734486_dp) > 1.e-6_dp) error stop 'falling wall'
@@ -149,12 +149,12 @@ program test_valley
       - 1) > 1.e-7_dp) error stop 'falling layer current'
   if (s%wind_inward_speed_mps(i + 1) >= 0) error stop 'slowest wind orbit was overtaken'
   ! The charge at its edge has no slope in the potential: no layer at a prescribed wall is defined on it.
-  call solve_steady_at_wall(wind, s, s%wall_potential_v - 1.0_dp, states, status, message)
+  call solve_crossflow_at_wall(wind, s, s%wall_potential_v - 1.0_dp, states, status, message)
   if (status /= SHEATH_INVALID_ARGUMENT .or. size(states) /= 0) error stop 'a falling layer is not frozen'
 
   ! Just above the transition the valley lies 0.4 mV below the edge, reached from a start with a shallow valley.
   wind%electrons = [maxwellian_electrons(20.e6_dp, 4.5_dp, 400.e3_dp)]
-  call solve_steady_layer(wind, s, status, message)
+  call solve_crossflow_layer(wind, s, status, message)
   if (status /= SHEATH_OK .or. s%branch /= 'A') error stop 'shallow valley'
   if (s%returned_flux_m2_s /= 0 .or. s%returned_speed_mps /= 0) error stop 'no returned electrons in A'
   if (abs(s%wall_potential_v - 8.751450110_dp) > 1.e-6_dp) error stop 'shallow valley wall'
@@ -162,7 +162,7 @@ program test_valley
   ! Next to the transition neither the valley nor returned electrons are resolved: the marginal layer stands for
   ! the root, as a falling layer without returned electrons.
   wind%electrons = [maxwellian_electrons(20.e6_dp, 4.4_dp, 400.e3_dp)]
-  call solve_steady_layer(wind, s, status, message)
+  call solve_crossflow_layer(wind, s, status, message)
   if (status /= SHEATH_OK .or. s%branch /= 'B') error stop 'marginal layer'
   if (s%returned_flux_m2_s /= 0 .or. s%returned_speed_mps /= 0) error stop 'nothing returns in the marginal layer'
   if (any(ieee_is_nan(s%wind_inward_speed_mps))) error stop 'marginal layer has wind nodes only'
@@ -176,19 +176,19 @@ program test_valley
   wind%electrons = [maxwellian_electrons(20.e6_dp, 3.0_dp, 3.e4_dp)]
   wind%ion_entry_speed_mps = 3.e4_dp
   wind%ion_temperature_ev = 0.5_dp
-  call solve_steady_layer(wind, s, status, message)
+  call solve_crossflow_layer(wind, s, status, message)
   if (status /= SHEATH_NO_PHYSICAL_SOLUTION .or. index(message, 'ion beam') == 0) error stop 'blocked ion beam'
-  call solve_steady_layer(wind, s, status, message, exterior='linear')
+  call solve_crossflow_layer(wind, s, status, message, exterior='linear')
   if (status /= SHEATH_NO_PHYSICAL_SOLUTION .or. index(message, 'ion beam') == 0) error stop 'blocked ion beam, linear'
   wind%ion_entry_speed_mps = 400.e3_dp
   wind%ion_temperature_ev = 10.0_dp
 
   ! Weak emission: the layer rises from the wall under the same edge condition. Values of
-  ! sheath_model.solve_steady_layer; the incident electrons are the wind Maxwellian at their wind speeds.
+  ! sheath_model.solve_crossflow_layer; the incident electrons are the wind Maxwellian at their wind speeds.
   wind%electrons = [maxwellian_electrons(20.e6_dp, 12.0_dp, 400.e3_dp)]
   wind%emission = maxwellian_emission(1.0_dp, 2.2_dp)
   wind%emission = wind%emission%with_outward_flux(0.4e-6_dp/qe, wind%electron_mass_kg)
-  call solve_steady_layer(wind, s, status, message)
+  call solve_crossflow_layer(wind, s, status, message)
   if (status /= SHEATH_OK) error stop 'rising layer'
   if (s%branch /= 'C' .or. s%exterior /= 'nonlinear') error stop 'rising layer labels'
   if (s%minimum_height_m /= 0 .or. s%minimum_potential_v /= s%wall_potential_v) error stop 'wall is the minimum'
@@ -207,11 +207,11 @@ program test_valley
     expected = exp(-0.5_dp*(s%wind_inward_speed_mps(i)/v0 - d)**2)/sqrt(2*acos(-1.0_dp))
     if (abs(s%inward_vdf_s_m4(i)*v0/20.e6_dp - expected) > 1.e-11_dp*expected) error stop 'rising incident orbit'
   end do
-  call solve_steady_layer(wind, s, status, message, exterior='linear')
+  call solve_crossflow_layer(wind, s, status, message, exterior='linear')
   if (status /= SHEATH_OK .or. s%branch /= 'C' .or. s%exterior /= 'linear') error stop 'linear rising layer'
   if (abs(s%wall_potential_v + 7.435612646293678_dp) > 1.e-6_dp) error stop 'linear rising wall'
   if (abs(s%edge_potential_v + 2.4914746126385197_dp) > 1.e-6_dp) error stop 'linear rising edge'
-  call solve_steady_layer(wind, s, status, message, exterior='other')
+  call solve_crossflow_layer(wind, s, status, message, exterior='other')
   if (status /= SHEATH_INVALID_ARGUMENT) error stop 'unknown edge condition'
 
   ! Rounded Wind mixtures with a narrow, fast third component.
@@ -259,7 +259,7 @@ contains
     wind%ion_temperature_ev = 13.0_dp
     wind%emission = maxwellian_emission(1.0_dp, 1.47_dp)
     wind%emission = wind%emission%with_outward_flux(current*1.e-6_dp/qe, wind%electron_mass_kg)
-    call solve_steady_layer(wind, s, status, message)
+    call solve_crossflow_layer(wind, s, status, message)
     if (status /= SHEATH_OK) error stop 'narrow beam'
     if (abs(s%wall_potential_v - wall) > 1.e-5_dp) error stop 'beam wall voltage'
     if (abs(s%edge_potential_v - expected_edge) > 1.e-5_dp) error stop 'beam edge voltage'

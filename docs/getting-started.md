@@ -17,7 +17,7 @@
 
 ### 最初の計算を実行する
 
-リポジトリ直下で、既定の [定常接続モデル](model/steady/index.md#steady-connection) の実行例 `steady_sphere` を動かします。
+リポジトリ直下で、既定の [横流れモデル](model/steady/index.md#steady-connection) の実行例 `steady_sphere` を動かします。
 
 ```bash
 fpm run --example steady_sphere
@@ -32,7 +32,7 @@ potential [V] at 0 m, valley, 100 m, 100 km, 10^4 km:    3.787   -4.511   -4.004
 
 壁は正で、9.55 m の高さに電位の谷（Type A）があり、その上の準中性の端は約 −4 V です。高さ 100 km でも端の電位に近く、月半径の程度の高さ（10⁴ km で −0.43 V）にかけて遠方の 0 V へ戻ります。ソースコードは [example/steady_sphere.f90](../example/steady_sphere.f90)、呼び出しの詳細は [Fortran API 第 9 節](fortran-api.md#steady-connection) です。
 
-球の解は、既定では内層（壁から準中性の端まで）も外側も、線形の端の条件（外側の応答を風のまわりで線形化したもの）で解きます。内層だけを解く `solve_steady_layer` は、既定では端に入る電子を未擾乱の風までたどる非線形の条件を使い、同じ入力で壁 3.912 V、谷 −4.324 V、端 −3.603 V を返します（[端の条件](model/steady/inner-layer.md#steady-edge-condition)。実行例 `steady_wall_scan` の最初の行）。球と円板も `exterior = 'nonlinear'` を指定すると、この内層と、それに続く非線形の外側（高さ ÷ 経過時間だけで決まる電位）で解きます。風が冷たく、壁が最高電位になる条件（Type B）はこちらでだけ解けます（実行例 `steady_cold_wind`、[非線形の外側](model/steady/exterior.md#steady-nonlinear-exterior)）。[粒子シミュレータとの結合](coupling.md#steady-coupling) の既定の外部解もこの内層です。
+球の解は、既定では内層（壁から準中性の端まで）も外側も、線形の端の条件（外側の応答を風のまわりで線形化したもの）で解きます。内層だけを解く `solve_crossflow_layer` は、既定では端に入る電子を未擾乱の風までたどる非線形の条件を使い、同じ入力で壁 3.912 V、谷 −4.324 V、端 −3.603 V を返します（[端の条件](model/steady/inner-layer.md#steady-edge-condition)。実行例 `steady_wall_scan` の最初の行）。球と円板も `exterior = 'nonlinear'` を指定すると、この内層と、それに続く非線形の外側（高さ ÷ 経過時間だけで決まる電位）で解きます。風が冷たく、壁が最高電位になる条件（Type B）はこちらでだけ解けます（実行例 `steady_cold_wind`、[非線形の外側](model/steady/exterior.md#steady-nonlinear-exterior)）。[粒子シミュレータとの結合](coupling.md#steady-coupling) の既定の外部解もこの内層です。
 
 #### Zhao モデルの計算
 
@@ -143,11 +143,11 @@ python -m pip install -e '.[plot]'
 
 ### 最小限のコード例
 
-Fortran の `steady_sphere` と同じ条件を定常接続モデルで解く例です（結果も同じです）。
+Fortran の `steady_sphere` と同じ条件を横流れモデルで解く例です（結果も同じです）。
 
 ```python
 from scipy.constants import elementary_charge
-from sheath_model import FixedReservoir, MaxwellianElectrons, MaxwellianEmission, solve_steady_sphere
+from sheath_model import FixedReservoir, MaxwellianElectrons, MaxwellianEmission, solve_crossflow_sphere
 
 wind = FixedReservoir(
     (MaxwellianElectrons(density_m3=20e6, temperature_ev=12.0, drift_mps=400e3),),
@@ -156,7 +156,7 @@ wind = FixedReservoir(
     ion_temperature_ev=10.0,
 )
 emission = MaxwellianEmission(flux_m2_s=36e-6 / elementary_charge, temperature_ev=2.2)
-sheath = solve_steady_sphere(wind, emission)     # 半径・横流れ・太陽天頂角は既定
+sheath = solve_crossflow_sphere(wind, emission)     # 半径・横流れ・太陽天頂角は既定
 layer = sheath.layer
 print(f"wall {layer.wall_potential_v:.3f} V, valley {layer.minimum_potential_v:.3f} V, edge {layer.edge_potential_v:.3f} V")
 print(sheath.profile_at([0.0, 100.0, 1e5, 1e7]).potential_v)
@@ -164,7 +164,7 @@ print(sheath.profile_at([0.0, 100.0, 1e5, 1e7]).potential_v)
 
 - 遠方の風は電子が Maxwell 分布の和で、中性かつ電流 0（電子のドリフトの流束がイオンの流束に等しい）である必要があります。
 - 放出の流束は表面の実面積あたりで、太陽天頂角による減衰を含めて与えます。`solar_cosine`（既定 cos 45°）は外側の幾何だけを変えます（[既定の幾何](model/steady/index.md#steady-defaults)）。
-- 内層だけを解くには `solve_steady_layer(wind, emission)` を使います。端の条件は引数 `exterior` で選び、既定の `"nonlinear"` では壁 3.912 V、谷 −4.324 V、端 −3.603 V、`sheath.layer` と同じ `"linear"` では壁 3.787 V、谷 −4.511 V、端 −4.005 V です。
+- 内層だけを解くには `solve_crossflow_layer(wind, emission)` を使います。端の条件は引数 `exterior` で選び、既定の `"nonlinear"` では壁 3.912 V、谷 −4.324 V、端 −3.603 V、`sheath.layer` と同じ `"linear"` では壁 3.787 V、谷 −4.511 V、端 −4.005 V です。
 - 返る量と関数の一覧は [Python API Part 1](python-api.md#steady-connection) です。
 
 #### Zhao モデルの計算
@@ -193,7 +193,7 @@ print(f"J_net   = {fluxes['J_net_Apm2']:.3e} A/m^2")
 ```
 
 - 入口速度や放出源を直接指定したい場合は [`FixedEntryParams`](python-api.md#fixedentryparams) を使います。
-- 遠方の電子分布を固定したい場合は [固定入射モデルの計算例](python-api.md#fixed-reservoir) を参照してください（Fortran 版は [`fixed_reservoir_solver`](fortran-api.md#fixed-reservoir)）。
+- 遠方の電子分布を固定したい場合は [遠方固定モデルの計算例](python-api.md#fixed-reservoir) を参照してください（Fortran 版は [`fixed_reservoir_solver`](fortran-api.md#fixed-reservoir)）。
 - コマンドラインから手軽に試すこともできます：
 
   ```bash

@@ -5,7 +5,7 @@
 !! to the wind through a magnetized exterior with transverse flow (sheath_model_valley); the others close it with a
 !! finite 0 V column or with a quasi-neutral outer region with electron replacement. The solve_* procedures find
 !! zero-current roots; the *_at_wall procedures prescribe the wall potential and leave the wall current free. For the
-!! steady closures that is solve_steady_at_wall (sheath_model_frozen), which freezes the exterior of a root.
+!! cross-flow closures that is solve_crossflow_at_wall (sheath_model_frozen), which freezes the exterior of a root.
 module sheath_model_fixed_reservoir
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   use sheath_model_constants, only: dp, i32
@@ -21,11 +21,12 @@ module sheath_model_fixed_reservoir
   private
   public :: fixed_reservoir_solver, presheath_branch_order
 
-  !> Closure and numerical settings. closure is 'steady' (default: the inner layer of the steady connected model,
-  !! solve_steady_layer with the nonlinear edge condition), 'steady_linear' (the same layer with the linear
+  !> Closure and numerical settings. closure is 'crossflow' (default: the inner layer of the cross-flow model,
+  !! solve_crossflow_layer with the nonlinear edge condition), 'crossflow_linear' (the same layer with the linear
   !! exterior), 'presheath' (quasi-neutral outer region with electron replacement) or 'finite_column' (0 V top at
-  !! height_m with a free top field). The steady layers do not depend on the size of the body or on the transverse
-  !! flow, and the steady closures have no numerical settings here. The numerical settings have the
+  !! height_m with a free top field). 'steady' and 'steady_linear' are deprecated names of
+  !! the first two. The cross-flow layers do not depend on the size of the body or on the transverse
+  !! flow, and the cross-flow closures have no numerical settings here. The numerical settings have the
   !! defaults of the Python keywords: points/order of solve_finite_column, nodes/order/far_tau of solve_presheath,
   !! and ratio_tolerance/scan_points of classify_branch. presheath_nodes counts the outer collocation nodes: of the
   !! B_out turning region between the valley and a fold edge, or of the whole outer profile for A with a positive
@@ -40,7 +41,7 @@ module sheath_model_fixed_reservoir
   !! above 0 V over a valley at or below 0 V. It also puts the outer profile of A and C on presheath_nodes nodes, and
   !! continues a fold-edge B_out on presheath_nodes - 1 more beyond the valley.
   type :: fixed_reservoir_solver
-    character(len=13) :: closure = 'steady'
+    character(len=16) :: closure = 'crossflow'
     real(dp) :: height_m = 0.0_dp
     integer :: column_points = 2049
     integer :: column_order = 80

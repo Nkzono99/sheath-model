@@ -1,4 +1,4 @@
-"""Solve and draw the three inner layers that the home page shows for the steady connected model.
+"""Solve and draw the three inner layers that the home page shows for the cross-flow model.
 
 The wind is the one of the documentation examples (20 cm^-3, 400 km/s, protons of 10 eV) and the emission
 a 2.2 eV half Maxwellian:
@@ -26,7 +26,7 @@ from plot_schematics import BLUE, GRID, INK, MUTED, ORANGE, save
 import matplotlib.pyplot as plt
 import numpy as np
 
-from sheath_model import FixedReservoir, MaxwellianElectrons, MaxwellianEmission, solve_steady_layer
+from sheath_model import FixedReservoir, MaxwellianElectrons, MaxwellianEmission, solve_crossflow_layer
 
 QE = 1.602176634e-19
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,7 +44,7 @@ def solve(branch, electron_ev, current_ua, exterior):
     wind = FixedReservoir((MaxwellianElectrons(WIND["density_m3"], electron_ev, WIND["speed_mps"]),),
                           WIND["density_m3"], WIND["speed_mps"], WIND["ion_temperature_ev"])
     flux = current_ua * 1e-6 / QE
-    layer = solve_steady_layer(wind, MaxwellianEmission(flux, EMISSION_T), exterior=exterior)
+    layer = solve_crossflow_layer(wind, MaxwellianEmission(flux, EMISSION_T), exterior=exterior)
     if layer.branch != branch:
         raise RuntimeError(f"expected Type {branch}, found {layer.branch}")
     returned = np.isnan(layer.wind_inward_speed_mps)
@@ -77,7 +77,7 @@ def draw(payload, directory):
     density = payload["wind"]["density_m3"]
     fig, axes = plt.subplots(2, 3, figsize=(11.8, 6.6), sharex=True, gridspec_kw={"height_ratios": (1.25, 1)})
     fig.subplots_adjust(left=0.07, right=0.975, top=0.81, bottom=0.10, wspace=0.24, hspace=0.14)
-    heading(fig, "定常接続モデルの内層：Type A / B / C", y=0.94)
+    heading(fig, "横流れモデルの内層：Type A / B / C", y=0.94)
     for (upper, lower), layer in zip(axes.T, payload["layers"]):
         z = np.array(layer["z_m"])
         wall, low, edge = layer["wall_potential_v"], layer["minimum_potential_v"], layer["edge_potential_v"]
