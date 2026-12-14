@@ -1,11 +1,13 @@
 [build-system]
-requires = ["setuptools>=68", "wheel", "fpm>=0.12"]
+requires = ["setuptools>=77.0.3", "wheel", "fpm>=0.12"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "sheath_model"
 version = "0.6.0"
-description = "Python solver for the Zhao et al. lunar photoelectron sheath model"
+description = "Cross-flow, fixed-reservoir and Zhao models of plasma sheaths"
+license = "MIT AND Apache-2.0"
+license-files = ["LICENSE", "NOTICE", "LICENSES/*.txt"]
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
