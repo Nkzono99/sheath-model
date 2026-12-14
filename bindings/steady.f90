@@ -193,7 +193,9 @@ contains
   ! params(:, i): six wind scalars, component count and bin count.
   ! Append one temperature and flux for Maxwellians (nb=0), otherwise
   ! nb+1 energy edges and nb fluxes in the same order as the cases.
-  subroutine sm_crossflow_exteriors(error, n, params, electrons, energy, flux, send) bind(c)
+  ! A distinct symbol prevents mixing this layout with the former
+  ! thermal-only entry point in a stale editable installation.
+  subroutine sm_crossflow_exteriors_packed(error, n, params, electrons, energy, flux, send) bind(c)
     type(error_info), intent(out) :: error
     integer(c_int), value :: n
     real(c_double), intent(in) :: params(8, n), electrons(4, *), energy(*), flux(*)

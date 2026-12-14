@@ -57,7 +57,12 @@ def _library():
 @lru_cache(maxsize=None)
 def bind(name, *types):
     """Bind a Fortran subroutine lazily, keeping imports independent of the build."""
-    fn = getattr(_library(), name)
+    lib = _library()
+    try:
+        fn = getattr(lib, name)
+    except AttributeError as exc:
+        raise ImportError(f"The Fortran library lacks {name}. Rebuild with "
+                          "'python -m pip install -e .' and restart Python.") from exc
     fn.argtypes = types
     fn.restype = None
     return fn
@@ -198,7 +203,7 @@ def crossflow_exteriors(cases):
             raise ValueError(f"cases[{i}]: {exc}") from exc
     if not params:
         return ()
-    fn = bind("sm_crossflow_exteriors", error_ptr, ct.c_int, vec, vec, vec, vec, _Sink)
+    fn = bind("sm_crossflow_exteriors_packed", error_ptr, ct.c_int, vec, vec, vec, vec, _Sink)
     return _collect(fn, len(params), vector(np.ravel(params)), vector(np.concatenate(components)),
                     vector(np.concatenate(energies)), vector(np.concatenate(fluxes)))["cases"]
 
