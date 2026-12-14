@@ -24,8 +24,9 @@ import numpy as np
 from sheath_model import (
     ConnectionOptions, FixedReservoir, GyrotropicElectrons, GyrotropicWind, KineticWind,
     LambertianSpectrum, MagnetizedOptions, MaxwellianEmission, solve_magnetized_connection,
-    solve_steady_layer, lambertian_emission, similarity_drop_lower_bound,
-    solve_connection, solve_steady_disk, solve_steady_sphere, steady_density_lower_bound, steady_ion_reflection_bound,
+    solve_crossflow_layer, lambertian_emission, similarity_drop_lower_bound,
+    solve_connection, solve_crossflow_disk, solve_crossflow_sphere, steady_density_lower_bound,
+    steady_ion_reflection_bound,
     trace_electron_orbit, trace_magnetic_connection,
 )
 
@@ -153,11 +154,11 @@ def projected(emission_model, sample, sphere):
     wind, emission, line = wind_case(emission_model, sample)
     flow = np.linalg.norm(line.convection_mps)
     if sphere:
-        s = solve_steady_sphere(wind, emission, radius_m=RADIUS_M, transverse_speed_mps=flow,
-                                solar_cosine=line.normal[0])
+        s = solve_crossflow_sphere(wind, emission, radius_m=RADIUS_M, transverse_speed_mps=flow,
+                                   solar_cosine=line.normal[0])
         print("Steady spherical dayside, linear projected exterior.")
     else:
-        s = solve_steady_disk(wind, emission, radius_m=RADIUS_M, transverse_speed_mps=flow)
+        s = solve_crossflow_disk(wind, emission, radius_m=RADIUS_M, transverse_speed_mps=flow)
         print("Steady disk, linear exterior.")
     layer = s.layer
     print(f"Wind date                       {sample.date:>13s}")
@@ -242,7 +243,7 @@ def main():
     # An asymptotic estimate assuming a separated minimum and uniform
     # ion density. The time evolution below makes neither assumption.
     try:
-        valley = solve_steady_layer(wind, emission)
+        valley = solve_crossflow_layer(wind, emission)
     except ArithmeticError:
         print("Steady inner layer unresolved")
     else:

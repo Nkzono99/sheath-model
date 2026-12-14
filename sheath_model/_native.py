@@ -110,7 +110,7 @@ def _collect(func, *args, owner=None):
 
 
 class Projected:
-    """Own one Fortran steady_sheath, including the private linear response arrays."""
+    """Own one Fortran crossflow_sheath, including the private linear response arrays."""
 
     def __init__(self):
         self._ptr = ct.c_void_p()

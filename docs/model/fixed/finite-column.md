@@ -238,7 +238,7 @@ monotone solution up to 6.632 m
 | 引数の制約 | `height_m > 0`、`points >= 129`、`order >= 24`、正の外向き流束を持つ `MaxwellianEmission` か `BinnedEmission`（違えば `ValueError`） | 同じ制約（[ソルバー](../../fortran-api.md#fixed-reservoir-solver)） |
 | 壁電位を指定した解 | — | `solver%solve_finite_column_at_wall(...)`（[壁電位を指定した解](at-wall.md#fixed-reservoir-at-wall)） |
 
-`order` は軌道積分の求積次数です。格子の取り方、長さの積分、谷の深さの探索の詳細は [数値解法](../../numerics.md#根の探索) にあります。シミュレータの上端面への接続は [固定入射モデルを外部解にする](../../coupling.md#fixed-reservoir-coupling) を参照してください。
+`order` は軌道積分の求積次数です。格子の取り方、長さの積分、谷の深さの探索の詳細は [数値解法](../../numerics.md#根の探索) にあります。シミュレータの上端面への接続は [遠方固定モデルを外部解にする](../../coupling.md#fixed-reservoir-coupling) を参照してください。
 
 ## 関連する頁
 
@@ -247,4 +247,4 @@ monotone solution up to 6.632 m
 - 遠方まで解く閉じ方 → [外側領域付きモデル](presheath.md#presheath)、[枝](branches.md#presheath-branches)
 - 壁電位を与えて解く → [壁電位を指定した解](at-wall.md#fixed-reservoir-at-wall)
 - 箱の中の構造と、閉じ方による違いの読み方 → [仮定と解釈 7.5 節](../../interpretation.md#上の閉じ方)、[7.7 節](../../interpretation.md#閉じ方による違い)
-- モデルの位置づけ → [固定入射モデル](index.md#fixed-reservoir)
+- モデルの位置づけ → [遠方固定モデル](index.md#fixed-reservoir)

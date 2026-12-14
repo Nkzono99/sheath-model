@@ -43,7 +43,7 @@ def model_families(output):
     fig.subplots_adjust(left=0.065, right=0.97, top=0.73, bottom=0.18, wspace=0.22)
     heading(fig, "Type A で比べる二つのモデルの未知数")
 
-    for axis, title in ((zhao, "Zhao モデル"), (fixed, "固定入射モデル（外側領域付きの例）")):
+    for axis, title in ((zhao, "Zhao モデル"), (fixed, "遠方固定モデル（外側領域付きの例）")):
         potential_axis(axis)
         panel_title(axis, title)
         axis.text(1, -0.07, "遠方", transform=axis.get_xaxis_transform(), ha="right", va="top",

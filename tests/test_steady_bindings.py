@@ -10,7 +10,7 @@ import numpy as np
 
 from sheath_model import (
     FixedReservoir, MaxwellianElectrons, MaxwellianEmission, disk_projection_weights,
-    edge_inward_table, solve_steady_disk,
+    edge_inward_table, solve_crossflow_disk,
 )
 from sheath_model._constants import ME, QE
 
@@ -19,7 +19,7 @@ class SteadyBindingsTests(unittest.TestCase):
     def test_projected_solution_lifetime(self):
         wind = FixedReservoir((MaxwellianElectrons(20.e6, 12., 400.e3),), 20.e6, 400.e3, 10.)
         source = MaxwellianEmission(36.e-6 / QE, 2.2)
-        disk = solve_steady_disk(wind, source)
+        disk = solve_crossflow_disk(wind, source)
         owner = weakref.ref(disk._solution)
         layer = disk.layer
         heights = np.arange(20., dtype=np.float32)[::2]

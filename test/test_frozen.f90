@@ -11,7 +11,7 @@ program test_frozen
   type(fixed_reservoir_solver) :: solver
   type(inner_layer) :: root, linear
   type(inner_layer) :: empty
-  type(steady_wall_state), allocatable :: states(:)
+  type(crossflow_wall_state), allocatable :: states(:)
   type(fixed_reservoir_matching_conditions) :: zero
   type(fixed_reservoir_matching_conditions), allocatable :: candidates(:), direct(:)
   type(outer_well_seed) :: seed
@@ -29,7 +29,7 @@ program test_frozen
   wind%emission = maxwellian_flux(36e-6_dp/qe, 2.2_dp)
   ion_current = qe*wind%ion_density_m3*wind%ion_entry_speed_mps
 
-  call solve_steady_layer(wind, root, status, message)
+  call solve_crossflow_layer(wind, root, status, message)
   call ok('root')
   call check(root%exterior == 'nonlinear' .and. root%branch == 'A', 'default layer is nonlinear, A')
   wall = root%wall_potential_v
@@ -39,7 +39,7 @@ program test_frozen
       'ascending, nonnegative table')
 
   ! At its own wall the frozen layer is the root, up to the binning of the edge distribution.
-  call solve_steady_at_wall(wind, root, wall, states, status, message)
+  call solve_crossflow_at_wall(wind, root, wall, states, status, message)
   call ok('root wall')
   call check(size(states) == 1, 'one state at the root wall')
   call check(states(1)%branch == 'A', 'root wall is A')
@@ -50,8 +50,8 @@ program test_frozen
   call check(abs(states(1)%net_current_a_m2) < 3e-4_dp*ion_current, 'no current at the root wall')
   call check(abs(states(1)%top_charge_excess) < 3e-4_dp, 'neutral edge at the root wall')
 
-  ! A lowered wall ends below the frozen edge at a neutral top; values of sheath_model.solve_steady_at_wall.
-  call solve_steady_at_wall(wind, root, wall - 2.0_dp, states, status, message)
+  ! A lowered wall ends below the frozen edge at a neutral top; values of sheath_model.solve_crossflow_at_wall.
+  call solve_crossflow_at_wall(wind, root, wall - 2.0_dp, states, status, message)
   call ok('lowered wall')
   call check(size(states) == 1, 'one lowered state')
   call check(states(1)%branch == 'A', 'lowered A')
@@ -63,7 +63,7 @@ program test_frozen
   call check(states(1)%top_potential_v < root%edge_potential_v, 'lowered top is below the frozen edge')
 
   ! A raised wall keeps the frozen edge, which the layer leaves slightly ion rich.
-  call solve_steady_at_wall(wind, root, wall + 0.3_dp, states, status, message)
+  call solve_crossflow_at_wall(wind, root, wall + 0.3_dp, states, status, message)
   call ok('raised wall')
   call check(size(states) == 1, 'one raised state')
   call close_to(states(1)%minimum_potential_v, -4.086766595697781_dp, 1e-8_dp, 'raised valley')
@@ -75,7 +75,7 @@ program test_frozen
   ! Fluxes from the table and the source; the current grows with the wall potential.
   previous = -huge(1.0_dp)
   do i = 1, size(offsets)
-    call solve_steady_at_wall(wind, root, wall + offsets(i), states, status, message)
+    call solve_crossflow_at_wall(wind, root, wall + offsets(i), states, status, message)
     call ok('scan')
     call check(size(states) == 1, 'one state on the scan')
     call near(states(1)%inward_flux_m2_s, above(edges, flux, -states(1)%minimum_potential_v), 1e-12_dp, 'inward flux')
@@ -89,7 +89,7 @@ program test_frozen
   end do
 
   ! Above the root the valley merges into the frozen edge: no layer 1.3 V up.
-  call solve_steady_at_wall(wind, root, wall + 1.3_dp, states, status, message)
+  call solve_crossflow_at_wall(wind, root, wall + 1.3_dp, states, status, message)
   call check(status == SHEATH_NO_PHYSICAL_SOLUTION .and. size(states) == 0, 'no layer above the merged valley')
 
   ! matching_states_at: the candidate is the frozen layer and carries the root's table, with or without the root.
@@ -100,7 +100,7 @@ program test_frozen
   call matching_states_at(wind, solver, wall - 2.0_dp, direct, status, message)
   call ok('candidates from a solved root')
   call check(size(candidates) == 1 .and. size(direct) == 1, 'one candidate')
-  call check(candidates(1)%valid .and. trim(candidates(1)%closure) == 'steady' .and. &
+  call check(candidates(1)%valid .and. trim(candidates(1)%closure) == 'crossflow' .and. &
       trim(candidates(1)%branch) == 'A', 'steady A candidate')
   call near(candidates(1)%plane_potential_v, wall - 2.0_dp, 1e-14_dp, 'candidate plane')
   call near(candidates(1)%plane_field_v_m, 8.041312884207436_dp, 1e-9_dp, 'candidate field')
@@ -119,44 +119,44 @@ program test_frozen
 
   ! Rejections.
   call matching_states_at(wind, solver, wall, candidates, status, message, seed=seed)
-  call check(status == SHEATH_INVALID_ARGUMENT, 'steady closures take no seed')
-  solver%closure = 'steady_linear'
+  call check(status == SHEATH_INVALID_ARGUMENT, 'cross-flow closures take no seed')
+  solver%closure = 'crossflow_linear'
   call matching_states_at(wind, solver, wall, candidates, status, message, frozen=zero)
   call check(status == SHEATH_INVALID_ARGUMENT, 'root of the other steady closure')
   ! The linear exterior has its own root; its conditions name the closure and can be frozen there.
-  call solve_steady_layer(wind, linear, status, message, exterior='linear')
+  call solve_crossflow_layer(wind, linear, status, message, exterior='linear')
   call ok('linear root')
   call check(linear%exterior == 'linear' .and. wall - linear%wall_potential_v > 0.1_dp, 'linear root lies lower')
   call evaluate_matching_conditions(wind, linear, zero, status, message)
   call ok('linear root conditions')
-  call check(trim(zero%closure) == 'steady_linear', 'linear closure name')
+  call check(trim(zero%closure) == 'crossflow_linear', 'linear closure name')
   call matching_states_at(wind, solver, linear%wall_potential_v, candidates, status, message, frozen=zero)
   call ok('candidates of the linear root')
   call check(size(candidates) == 1, 'one linear candidate')
   call check(abs(candidates(1)%net_current_a_m2) < 3e-4_dp*ion_current, 'no current at the linear root wall')
-  call solve_steady_layer(wind, linear, status, message, exterior='frozen')
+  call solve_crossflow_layer(wind, linear, status, message, exterior='frozen')
   call check(status == SHEATH_INVALID_ARGUMENT, 'unknown edge condition')
   solver%closure = 'presheath'
   call matching_states_at(wind, solver, wall, candidates, status, message, frozen=zero)
   call check(status == SHEATH_INVALID_ARGUMENT, 'presheath freezes no exterior')
-  solver%closure = 'steady'
+  solver%closure = 'crossflow'
   call evaluate_matching_conditions(wind, root, zero, status, message)
   call ok('root conditions again')
   zero%valid = .false.
   call matching_states_at(wind, solver, wall, candidates, status, message, frozen=zero)
   call check(status == SHEATH_INVALID_ARGUMENT, 'invalid root conditions')
-  call solve_steady_at_wall(wind, root, ieee_value(1.0_dp, ieee_quiet_nan), states, status, message)
+  call solve_crossflow_at_wall(wind, root, ieee_value(1.0_dp, ieee_quiet_nan), states, status, message)
   call check(status == SHEATH_INVALID_ARGUMENT .and. size(states) == 0, 'non-finite wall')
-  call solve_steady_at_wall(wind, empty, wall, states, status, message)
+  call solve_crossflow_at_wall(wind, empty, wall, states, status, message)
   call check(status == SHEATH_INVALID_ARGUMENT .and. size(states) == 0, 'unsolved layer')
 
   ! Weak emission: the potential rises from the wall, every emitted electron escapes.
   wind%emission = maxwellian_flux(0.4e-6_dp/qe, 2.2_dp)
-  call solve_steady_layer(wind, root, status, message)
+  call solve_crossflow_layer(wind, root, status, message)
   call ok('C root')
   call check(root%branch == 'C', 'weak emission is C')
   wall = root%wall_potential_v
-  call solve_steady_at_wall(wind, root, wall - 1.0_dp, states, status, message)
+  call solve_crossflow_at_wall(wind, root, wall - 1.0_dp, states, status, message)
   call ok('lowered C')
   call check(size(states) == 1, 'one lowered C state')
   call check(states(1)%branch == 'C' .and. states(1)%minimum_potential_v == states(1)%wall_potential_v, 'lowered C')
@@ -164,14 +164,14 @@ program test_frozen
   call near(states(1)%wall_field_v_m, -0.9089454537669517_dp, 1e-9_dp, 'lowered C field')
   call near(states(1)%net_current_a_m2, -1.1458762250082248e-07_dp, 1e-7_dp, 'lowered C current')
   call near(states(1)%escaping_flux_m2_s, 0.4e-6_dp/qe, 1e-12_dp, 'all emission escapes')
-  call solve_steady_at_wall(wind, root, wall + 2.0_dp, states, status, message)
+  call solve_crossflow_at_wall(wind, root, wall + 2.0_dp, states, status, message)
   call ok('raised C')
   call check(size(states) == 1, 'one raised C state')
   call check(states(1)%branch == 'C' .and. states(1)%top_potential_v == root%edge_potential_v, 'raised C')
   call near(states(1)%top_charge_excess, -0.050627667985383984_dp, 1e-6_dp, 'raised C excess')
   call near(states(1)%wall_field_v_m, -0.6067930248748596_dp, 1e-9_dp, 'raised C field')
   call near(states(1)%net_current_a_m2, 2.5214525900145467e-07_dp, 1e-7_dp, 'raised C current')
-  call solve_steady_at_wall(wind, root, root%edge_potential_v + 0.5_dp, states, status, message)
+  call solve_crossflow_at_wall(wind, root, root%edge_potential_v + 0.5_dp, states, status, message)
   call check(status == SHEATH_NO_PHYSICAL_SOLUTION .and. size(states) == 0, 'a wall above the edge is not the lowest')
 
   ! Next to the transition between the layers with a valley and with returned electrons, the slowest nodes are
@@ -190,12 +190,12 @@ program test_frozen
     shifted%electrons(0) = maxwellian_electrons(14e6_dp, 12.0_dp, 400e3_dp)
     shifted%electrons(1) = maxwellian_electrons(6e6_dp, 9.0_dp, 400e3_dp)
     wind%electrons = [shifted%electrons(0), shifted%electrons(1)]
-    call solve_steady_layer(wind, warm, status, message)
+    call solve_crossflow_layer(wind, warm, status, message)
     call ok('layer of two components')
-    call solve_steady_at_wall(wind, warm, warm%wall_potential_v - 1.0_dp, states, status, message)
+    call solve_crossflow_at_wall(wind, warm, warm%wall_potential_v - 1.0_dp, states, status, message)
     call ok('two components')
     previous = states(1)%net_current_a_m2
-    call solve_steady_at_wall(shifted, warm, warm%wall_potential_v - 1.0_dp, states, status, message)
+    call solve_crossflow_at_wall(shifted, warm, warm%wall_potential_v - 1.0_dp, states, status, message)
     call ok('two components from index zero')
     call check(size(states) == 1 .and. states(1)%net_current_a_m2 == previous, 'index of the first component')
   end block
@@ -221,7 +221,7 @@ contains
     type(inner_layer) :: layer
     real(dp) :: total
     wind%electrons = [maxwellian_electrons(20e6_dp, temperature, 400e3_dp)]
-    call solve_steady_layer(wind, layer, status, message)
+    call solve_crossflow_layer(wind, layer, status, message)
     call ok('layer next to the transition')
     call check(layer%branch == 'B' .and. (layer%returned_speed_mps > 0.0_dp .eqv. returned), 'kind of the layer')
     call edge_inward_table(layer, me, edges, flux)

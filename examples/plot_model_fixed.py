@@ -361,7 +361,7 @@ def binned_reconstruction(output):
         style(axis)
         axis.grid(False)
     handles = [Line2D([], [], color=BLUE, lw=1.8, label="bin 内で $g$ を一定とした形（Zhao モデルの bin 源）"),
-               Line2D([], [], color=ORANGE, lw=2.2, label="連続な再構成（固定入射モデル、BinnedEmission）"),
+               Line2D([], [], color=ORANGE, lw=2.2, label="連続な再構成（遠方固定モデル、BinnedEmission）"),
                Line2D([], [], color=INK, lw=1.0, ls="--", label="bin を作った元のスペクトル（2.2 eV が 70%、8 eV が 30%）"),
                Line2D([], [], color=INK, marker="o", ls="", ms=5.5, mec="white", label="bin 端での $G$（入力から決まる値）")]
     fig.legend(handles=handles, loc="lower left", bbox_to_anchor=(0.075, 0.0), frameon=False, fontsize=10, ncols=2,

@@ -76,7 +76,7 @@ contains
   end subroutine
 
   subroutine send_exterior(e, send)
-    type(steady_exterior), intent(in) :: e
+    type(crossflow_exterior), intent(in) :: e
     procedure(sink) :: send
     call send('exterior'//c_null_char, 6, [e%minimum_potential_v, e%minimum_speed_mps, e%returned_speed_mps, &
         e%density_error, e%pressure_error_v, e%edge_mismatch])
@@ -94,9 +94,9 @@ contains
     procedure(sink) :: send
     type(c_ptr), intent(out) :: owner
     type(fixed_reservoir_input) :: input
-    type(steady_sheath), pointer :: s
+    type(crossflow_sheath), pointer :: s
     type(inner_layer) :: layer
-    type(steady_exterior) :: exterior
+    type(crossflow_exterior) :: exterior
     integer(i32) :: status
     character(256) :: message
     character(9) :: condition
@@ -106,10 +106,10 @@ contains
     condition = merge('linear   ', 'nonlinear', linear)
     select case (kind)
     case ('L')
-      call solve_steady_layer(input, layer, status, message, condition)
+      call solve_crossflow_layer(input, layer, status, message, condition)
       if (status == SHEATH_OK) call send_layer(layer, send)
     case ('E')
-      call solve_steady_exterior(input, exterior, status, message)
+      call solve_crossflow_exterior(input, exterior, status, message)
       if (status == SHEATH_OK) then
         call send_layer(exterior%layer, send)
         call send_exterior(exterior, send)
@@ -117,9 +117,9 @@ contains
     case ('D', 'S')
       allocate (s)
       if (kind == 'D') then
-        call solve_steady_disk(input, s, status, message, radius, flow, condition)
+        call solve_crossflow_disk(input, s, status, message, radius, flow, condition)
       else
-        call solve_steady_sphere(input, s, status, message, radius, flow, mu, condition)
+        call solve_crossflow_sphere(input, s, status, message, radius, flow, mu, condition)
       end if
       if (status == SHEATH_OK) then
         owner = c_loc(s)
@@ -143,7 +143,7 @@ contains
 
   subroutine sm_release(owner) bind(c)
     type(c_ptr), value :: owner
-    type(steady_sheath), pointer :: s
+    type(crossflow_sheath), pointer :: s
     if (.not. c_associated(owner)) return
     call c_f_pointer(owner, s)
     deallocate (s)
@@ -155,8 +155,8 @@ contains
     integer(c_int), value :: n
     real(c_double), intent(in) :: z(n)
     real(c_double), intent(out) :: potential(n), field(n), charge(n - 1), density(n - 1)
-    type(steady_sheath), pointer :: s
-    type(steady_profile) :: p
+    type(crossflow_sheath), pointer :: s
+    type(crossflow_profile) :: p
     integer(i32) :: status
     character(256) :: message
     call c_f_pointer(owner, s)
@@ -174,7 +174,7 @@ contains
     type(c_ptr), value :: owner
     real(c_double), value :: height
     real(c_double), intent(out) :: voltage
-    type(steady_sheath), pointer :: s
+    type(crossflow_sheath), pointer :: s
     integer(i32) :: status
     character(256) :: message
     call c_f_pointer(owner, s)
@@ -187,7 +187,7 @@ contains
     type(c_ptr), value :: owner
     real(c_double), value :: height
     procedure(sink) :: send
-    type(steady_sheath), pointer :: s
+    type(crossflow_sheath), pointer :: s
     type(exterior_plane) :: p
     integer(i32) :: status
     character(256) :: message
@@ -258,7 +258,7 @@ contains
     procedure(sink) :: send
     type(fixed_reservoir_input) :: input
     type(inner_layer) :: layer
-    type(steady_wall_state), allocatable :: states(:)
+    type(crossflow_wall_state), allocatable :: states(:)
     integer(i32) :: status
     integer :: i
     character(256) :: message
@@ -267,7 +267,7 @@ contains
     layer%speed_weights_mps = weights
     layer%inward_vdf_s_m4 = vdf
     layer%edge_potential_v = edge
-    call solve_steady_at_wall(input, layer, wall, states, status, message)
+    call solve_crossflow_at_wall(input, layer, wall, states, status, message)
     ! No frozen solution is represented by the empty tuple in Python.
     if (status == SHEATH_NO_PHYSICAL_SOLUTION) status = SHEATH_OK
     call finish(error, status, message)

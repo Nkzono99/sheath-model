@@ -16,19 +16,19 @@ import numpy as np
 
 from . import _native
 from .branch import BinnedEmission, FixedReservoir, MaxwellianEmission
-from .steady_exterior import SteadyExterior, _exterior
+from .steady_exterior import CrossflowExterior, _exterior
 from .valley import InnerLayer, _layer
 
 #: Defaults of the steady geometry: the lunar radius [m], and a 468 km/s solar wind from the Sun at 45
 #: degrees to the field (a typical Parker angle at 1 au). Its E cross B drift is 468 km/s sin 45 [m/s], and
 #: the point whose normal is along the field sees the Sun 45 degrees from the zenith (cosine).
-STEADY_DEFAULT_RADIUS_M = 1737.4e3
-STEADY_DEFAULT_TRANSVERSE_SPEED_MPS = 468e3 * math.sqrt(.5)
-STEADY_DEFAULT_SOLAR_COSINE = math.sqrt(.5)
+CROSSFLOW_DEFAULT_RADIUS_M = 1737.4e3
+CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS = 468e3 * math.sqrt(.5)
+CROSSFLOW_DEFAULT_SOLAR_COSINE = math.sqrt(.5)
 
 
 @dataclass(frozen=True)
-class SteadyProfile:
+class CrossflowProfile:
     """Wall-based composite column on the supplied z grid.
 
     Electric field is positive outward. Cell averages (length len(z_m)-1)
@@ -62,7 +62,7 @@ class ExteriorPlane:
 
 
 @dataclass(frozen=True)
-class SteadySheath:
+class CrossflowSheath:
     """Steady one-dimensional reduction, with both sides of the matching exposed.
 
     Use profile_at for the field and potential from the material wall
@@ -96,7 +96,7 @@ class SteadySheath:
     transverse_speed_mps: float
     solar_cosine: float | None
     layer: InnerLayer
-    similarity: SteadyExterior | None
+    similarity: CrossflowExterior | None
     outward_speed_mps: np.ndarray
     outward_weights_mps: np.ndarray
     outward_vdf_s_m4: np.ndarray
@@ -107,7 +107,7 @@ class SteadySheath:
     distribution_fraction_lower_bound: float
     _solution: _native.Projected = field(repr=False)
 
-    def profile_at(self, z_m) -> SteadyProfile:
+    def profile_at(self, z_m) -> CrossflowProfile:
         """Evaluate the matched profile on increasing heights above the wall [m].
 
         Add the two expansions and subtract their common potential once.
@@ -118,7 +118,7 @@ class SteadySheath:
         z = _native.vector(np.array(z_m, dtype=float, ndmin=1))
         if not len(z):
             raise ValueError("require at least one height")
-        return SteadyProfile(*self._solution.profile(z))
+        return CrossflowProfile(*self._solution.profile(z))
 
     def exterior_voltage_at(self, height_m: float) -> float:
         """Exterior potential [V] relative to the wind, measured from the sheath edge."""
@@ -157,7 +157,7 @@ def sphere_projection_weights(speed_edges_mps, height_m: float, *, radius_m: flo
                               transverse_speed_mps: float, solar_cosine: float) -> ProjectionWeights:
     """Project similarity fronts across a sphere's illuminated cap.
 
-    This uses the same incidence and flow geometry as solve_steady_sphere.
+    This uses the same incidence and flow geometry as solve_crossflow_sphere.
     Applying planar similarity profiles on the curved cap is an approximation.
     """
     if not 0 < solar_cosine <= 1:
@@ -165,10 +165,10 @@ def sphere_projection_weights(speed_edges_mps, height_m: float, *, radius_m: flo
     return ProjectionWeights(*_native.weights(speed_edges_mps, height_m, radius_m, transverse_speed_mps, solar_cosine))
 
 
-def solve_steady_disk(reservoir: FixedReservoir, emission: MaxwellianEmission | BinnedEmission, *,
-                      radius_m: float = STEADY_DEFAULT_RADIUS_M,
-                      transverse_speed_mps: float = STEADY_DEFAULT_TRANSVERSE_SPEED_MPS,
-                      exterior: str = "linear") -> SteadySheath:
+def solve_crossflow_disk(reservoir: FixedReservoir, emission: MaxwellianEmission | BinnedEmission, *,
+                         radius_m: float = CROSSFLOW_DEFAULT_RADIUS_M,
+                         transverse_speed_mps: float = CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS,
+                         exterior: str = "linear") -> CrossflowSheath:
     """Solve the steady sheath over a uniformly illuminated disk.
 
     The field is normal to the disk. Electron components give the
@@ -178,7 +178,7 @@ def solve_steady_disk(reservoir: FixedReservoir, emission: MaxwellianEmission | 
     high Mach wind, a thin Debye layer and a magnetized exterior, both
     layer thickness and electron gyroradius small compared with radius_m.
     The projected exterior is the disk-area average in this limit.
-    The geometry defaults to the STEADY_DEFAULT_* values.
+    The geometry defaults to the CROSSFLOW_DEFAULT_* values.
 
     exterior is "linear" or "nonlinear": the edge condition of the layer
     and the exterior that goes with it. The nonlinear one requires a
@@ -187,11 +187,11 @@ def solve_steady_disk(reservoir: FixedReservoir, emission: MaxwellianEmission | 
     return _solve(reservoir, emission, radius_m, transverse_speed_mps, None, exterior)
 
 
-def solve_steady_sphere(reservoir: FixedReservoir, emission: MaxwellianEmission | BinnedEmission, *,
-                        radius_m: float = STEADY_DEFAULT_RADIUS_M,
-                        transverse_speed_mps: float = STEADY_DEFAULT_TRANSVERSE_SPEED_MPS,
-                        solar_cosine: float = STEADY_DEFAULT_SOLAR_COSINE,
-                        exterior: str = "linear") -> SteadySheath:
+def solve_crossflow_sphere(reservoir: FixedReservoir, emission: MaxwellianEmission | BinnedEmission, *,
+                           radius_m: float = CROSSFLOW_DEFAULT_RADIUS_M,
+                           transverse_speed_mps: float = CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS,
+                           solar_cosine: float = CROSSFLOW_DEFAULT_SOLAR_COSINE,
+                           exterior: str = "linear") -> CrossflowSheath:
     """Reduce the illuminated part of a sphere to a steady sheath column.
 
     Use the same parallel wind and surface emission convention as for a
@@ -204,9 +204,9 @@ def solve_steady_sphere(reservoir: FixedReservoir, emission: MaxwellianEmission 
     translated along the field. This keeps curvature and the terminator,
     while neglecting variations of the local sheath and nightside sources.
     Heights are measured along the field, not along every radial normal.
-    The geometry defaults to the STEADY_DEFAULT_* values (lunar radius,
+    The geometry defaults to the CROSSFLOW_DEFAULT_* values (lunar radius,
     330.9 km/s, Sun 45 degrees from the zenith: one wind from the Sun at 45
-    degrees to the field); exterior is as for solve_steady_disk. A wind
+    degrees to the field); exterior is as for solve_crossflow_disk. A wind
     from the Sun at speed V and angle theta to the field has the transverse
     speed V sin(theta), the normal speed V cos(theta) and solar_cosine
     cos(theta); the three inputs are not tied to each other here.
@@ -222,6 +222,6 @@ def _solve(reservoir, emission, radius_m, transverse_speed_mps, solar_cosine, ex
     layer = _layer(data, exterior)
     similarity = _exterior(data, layer) if exterior == "nonlinear" else None
     integral, low, high, bound = data["projection"].tolist()
-    return SteadySheath(radius_m, transverse_speed_mps, solar_cosine, layer, similarity, data["outward_speed_mps"],
+    return CrossflowSheath(radius_m, transverse_speed_mps, solar_cosine, layer, similarity, data["outward_speed_mps"],
                         data["outward_weights_mps"], data["outward_vdf_s_m4"], data["mode_voltage_v"],
                         data["mode_reach_m"], integral, (low, high), bound, solution)

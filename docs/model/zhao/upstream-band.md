@@ -161,5 +161,5 @@ for options in (SearchOptions(upstream_band_tolerance=0.5), SearchOptions(upstre
 - [背景電子](background-electrons.md#背景電子)：反射集団の密度と、分離形との違い
 - [物理解の判定条件](admissibility.md#物理解の判定)：$`E^2 \ge 0`$ の判定と、この条件の位置づけ
 - [仮定と解釈](../../interpretation.md#zhao-の読み方)：ドリフトのある条件で 2 つのモデルを比べるときの注意
-- [固定入射モデル](../fixed/index.md#fixed-reservoir)：ドリフトがあっても Type A を返すモデル
+- [遠方固定モデル](../fixed/index.md#fixed-reservoir)：ドリフトがあっても Type A を返すモデル
 - [数値解法と検証](../../numerics.md#検証)：上流の帯の受理の検査と独立検証の記録

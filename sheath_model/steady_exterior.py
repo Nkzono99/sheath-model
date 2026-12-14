@@ -1,4 +1,4 @@
-"""Exterior of the steady connected model above a layer of the nonlinear edge condition.
+"""Exterior of the cross-flow model above a layer of the nonlinear edge condition.
 
 The collisionless, quasineutral potential is taken to depend only on height
 over elapsed time. Write xi = z/t and y = (inward speed) + xi, in units of
@@ -25,7 +25,7 @@ from .valley import InnerLayer, _layer
 
 
 @dataclass(frozen=True)
-class SteadyExterior:
+class CrossflowExterior:
     """Similarity profile of the exterior above a layer of the nonlinear edge condition.
 
     speed_mps are the knots of height over elapsed time, from the edge (zero)
@@ -64,16 +64,16 @@ class SteadyExterior:
 
 
 def _exterior(data, layer):
-    return SteadyExterior(layer, data["speed_mps"], data["exterior_v"], *data["exterior"].tolist())
+    return CrossflowExterior(layer, data["speed_mps"], data["exterior_v"], *data["exterior"].tolist())
 
 
-def solve_steady_exterior(reservoir: FixedReservoir, emission: MaxwellianEmission) -> SteadyExterior:
+def solve_crossflow_exterior(reservoir: FixedReservoir, emission: MaxwellianEmission) -> CrossflowExterior:
     """Layer of the nonlinear edge condition and the similarity profile of the exterior above it.
 
     The emission must be Maxwellian (ValueError otherwise). A profile is
     returned when the fit has ended, n_e/n_0 - 1 stays within 5e-3 at
     the knots and phi - (P - P_far) within 1e-2 T_e; otherwise
-    ArithmeticError is raised. Errors of solve_steady_layer pass unchanged.
+    ArithmeticError is raised. Errors of solve_crossflow_layer pass unchanged.
     """
     data, _ = _native.solve(reservoir, emission, b"E", "nonlinear")
     return _exterior(data, _layer(data, "nonlinear"))

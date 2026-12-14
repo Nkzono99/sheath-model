@@ -1,4 +1,4 @@
-"""Inner layers of the steady connected model at a prescribed wall potential.
+"""Inner layers of the cross-flow model at a prescribed wall potential.
 
 The exterior is frozen at a zero-current root: the electrons entering at the sheath
 edge keep that root's distribution in E = K - phi (K the normal energy where the
@@ -11,11 +11,11 @@ import math
 
 from . import _native
 from .branch import BinnedEmission, FixedReservoir, MaxwellianEmission
-from .valley import InnerLayer, solve_steady_layer
+from .valley import InnerLayer, solve_crossflow_layer
 
 
 @dataclass(frozen=True)
-class SteadyWallState:
+class CrossflowWallState:
     """Inner layer at a prescribed wall potential under a frozen exterior.
 
     Voltages are relative to the unperturbed wind. branch is "A" (the lowest
@@ -63,13 +63,14 @@ def edge_inward_table(layer: InnerLayer, electron_mass_kg: float):
     return _native.table(layer, electron_mass_kg)
 
 
-def solve_steady_at_wall(reservoir: FixedReservoir, emission: MaxwellianEmission | BinnedEmission,
-                         wall_potential_v: float, *, layer: InnerLayer | None = None) -> tuple[SteadyWallState, ...]:
+def solve_crossflow_at_wall(reservoir: FixedReservoir, emission: MaxwellianEmission | BinnedEmission,
+                            wall_potential_v: float, *,
+                            layer: InnerLayer | None = None) -> tuple[CrossflowWallState, ...]:
     """Inner layers at a prescribed wall potential [V] with the exterior frozen.
 
     layer is the inner layer of the zero-current root whose exterior is kept, from
-    solve_steady_layer with either edge condition (or the layer of
-    solve_steady_sphere or solve_steady_disk); by default it is solved for the same
+    solve_crossflow_layer with either edge condition (or the layer of
+    solve_crossflow_sphere or solve_crossflow_disk); by default it is solved for the same
     reservoir and emission with the nonlinear edge condition. Its
     incoming edge distribution is binned by edge_inward_table and kept fixed in
     E = K - phi, and the ions keep their far density. The Poisson first integral
@@ -84,11 +85,11 @@ def solve_steady_at_wall(reservoir: FixedReservoir, emission: MaxwellianEmission
     layer at another wall potential.
     The exterior answers the changed outflow only over the transit
     time of the body, so these states describe times much shorter than that; they
-    are not steady states of the connected model unless the current vanishes.
+    are not steady states of the cross-flow model unless the current vanishes.
     """
     if not math.isfinite(wall_potential_v):
         raise ValueError("the prescribed wall potential must be finite")
     if layer is None:
-        layer = solve_steady_layer(reservoir, emission)
+        layer = solve_crossflow_layer(reservoir, emission)
     states = _native.wall(reservoir, emission, layer, wall_potential_v)
-    return tuple(SteadyWallState(chr(int(branch)), *values) for branch, *values in states)
+    return tuple(CrossflowWallState(chr(int(branch)), *values) for branch, *values in states)

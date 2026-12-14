@@ -1,5 +1,5 @@
 ! SPDX-License-Identifier: MIT
-!> Exterior of the steady connected model above a layer of the nonlinear edge condition: the collisionless,
+!> Exterior of the cross-flow model above a layer of the nonlinear edge condition: the collisionless,
 !! quasi-neutral potential that depends only on height over elapsed time.
 !!
 !! Write xi = z/t and y = (inward speed) + xi, in units of sqrt(e T_e/m) and T_e. An electron obeys
@@ -20,7 +20,7 @@ module sheath_model_steady_exterior
   use sheath_model_quadrature, only: gauss_legendre_unit
   implicit none
   private
-  public :: steady_exterior, solve_steady_exterior, exterior_of_layer, similarity_modes
+  public :: crossflow_exterior, solve_crossflow_exterior, exterior_of_layer, similarity_modes
   ! The discretization, for tests of the moments at given knot potentials.
   public :: similarity, similarity_setup, similarity_moments, similarity_fit, cell_step
 
@@ -32,12 +32,12 @@ module sheath_model_steady_exterior
   !! orbits, integrated over the inward speed and divided by the incident density. returned_speed_mps is the
   !! inward speed at the edge below which the electrons come back from the exterior along these orbits, to
   !! compare with that of the layer (zero when the edge is the lowest knot).
-  type :: steady_exterior
+  type :: crossflow_exterior
     type(inner_layer) :: layer
     real(dp), allocatable :: speed_mps(:), potential_v(:)
     real(dp) :: minimum_potential_v = 0.0_dp, minimum_speed_mps = 0.0_dp, returned_speed_mps = 0.0_dp
     real(dp) :: density_error = 0.0_dp, pressure_error_v = 0.0_dp, edge_mismatch = 0.0_dp
-  end type steady_exterior
+  end type crossflow_exterior
 
   !> Discretization. Knots 0..n; low is the knot of the lowest exterior potential: phi falls up to it and rises
   !! above it (0: the edge, for a layer without returned electrons).
@@ -759,7 +759,7 @@ contains
     ok = all(ieee_is_finite(x))
   end subroutine solve_positive
 
-  !> Exterior above the layer of the nonlinear edge condition for this input (solve_steady_layer). The emission
+  !> Exterior above the layer of the nonlinear edge condition for this input (solve_crossflow_layer). The emission
   !! must be Maxwellian.
   !! Above a layer without returned electrons (branches A and C, and B at the transition to A) the potential
   !! is fitted among the profiles that never fall below the edge, as that edge condition assumes; where the
@@ -770,13 +770,13 @@ contains
   !! A profile is returned when the fit has ended, n_e/n_0 - 1 stays within density_limit at the knots and
   !! phi - (P - P_far) within pressure_limit times T_e. The fit is not a proof that a similarity solution
   !! exists, and says nothing about its stability. On failure the result is left without arrays.
-  subroutine solve_steady_exterior(input, result, status, message)
+  subroutine solve_crossflow_exterior(input, result, status, message)
     type(fixed_reservoir_input), intent(in) :: input
-    type(steady_exterior), intent(out) :: result
+    type(crossflow_exterior), intent(out) :: result
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
     type(valley_model) :: m
-    type(steady_exterior) :: blank
+    type(crossflow_exterior) :: blank
 
     status = SHEATH_INVALID_ARGUMENT
     message = 'The exterior profile requires a Maxwellian emission.'
@@ -784,12 +784,12 @@ contains
     call fit_valley(input, .false., m, result%layer, status, message)
     if (status == SHEATH_OK) call exterior_of_layer(m, result, status, message)
     if (status /= SHEATH_OK) result = blank
-  end subroutine solve_steady_exterior
+  end subroutine solve_crossflow_exterior
 
   !> The exterior above result%layer, a layer of the nonlinear edge condition solved with the model m.
   subroutine exterior_of_layer(m, result, status, message)
     type(valley_model), intent(in) :: m
-    type(steady_exterior), intent(inout) :: result
+    type(crossflow_exterior), intent(inout) :: result
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
     ! Knots of height over elapsed time in units of the electron thermal speed. The second set resolves the
@@ -902,7 +902,7 @@ contains
   !! voltages [V]. Each interval between knots gives `order` Gauss nodes that share minus its potential step, so
   !! that the voltages of the fronts that have passed a point add up to the potential there.
   subroutine similarity_modes(profile, order, speed_mps, voltage_v)
-    type(steady_exterior), intent(in) :: profile
+    type(crossflow_exterior), intent(in) :: profile
     integer, intent(in) :: order
     real(dp), allocatable, intent(out) :: speed_mps(:), voltage_v(:)
     real(dp) :: x(order), w(order)
