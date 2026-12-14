@@ -10,6 +10,7 @@
  *   zhao-populations   The same view for the Zhao model Type A/B/C.
  *   branch-ratio       Fixed-reservoir local test: the neutral valley and the phase-space density
  *                      ratio R for a drifting Maxwellian wind and half-Maxwellian emission.
+ *   steady-projection  A mode carried across a sunlit disk, seen from the side and from above.
  *   outer-replacement  Fixed-reservoir A: outgoing electrons replaced along tau at a fixed rate in time or in
  *                      distance (a toggle).
  *   type-explorer      Type over emission current and electron temperature, with the whole potential
@@ -577,7 +578,14 @@
     return best;
   }
 
+  /** Fraction of a uniform disk still covered after translation by shiftR radii. */
+  function diskOverlap(shiftR) {
+    const x = Math.min(1, shiftR / 2);
+    return 2 / Math.PI * (Math.acos(x) - x * Math.sqrt(1 - x * x));
+  }
+
   const physics = {
+    diskOverlap,
     erfcx, erfc, ionDensityRatio, makeReservoir, classifyBranch, makeReplacement, zhaoParts, makeSteadyLayer, UNIT,
     cutCurve, compositeCurve, cLimit, fixedSegments, zhaoLimits, zhaoSegments, nearestC,
   };
@@ -1985,11 +1993,96 @@
     });
   }
 
+  // ----------------------------------------------- widget: steady projection
+
+  async function steadyProjection(root) {
+    // Keep the Markdown illustration if scripting is disabled or setup fails.
+    const panel = document.createDocumentFragment();
+    const head = el("div", { class: "sm-head" }, panel);
+    el("div", { class: "sm-title" }, head, "円板の重なり（s = C）");
+    const controls = el("div", { class: "sm-controls" }, panel);
+    const play = el("button", { type: "button", class: "sm-button sm-play" }, controls, "最初から再生");
+    const height = slider(controls, { label: "高さ h / R", min: 0, max: 2, step: 0.01, value: 1, unit: "", digits: 2 });
+    const views = el("div", { class: "sm-projection" }, panel);
+    const radius = 60;
+    const blue = "var(--sm-bg-in)", orange = "var(--sm-em-out)", green = "var(--sm-bg-out)";
+    function view(title) {
+      const svg = svgEl("svg", { viewBox: "0 0 280 194", class: "sm-chart", role: "img", "aria-label": title }, views);
+      svgEl("text", { x: 140, y: 16, class: "sm-annot sm-strong", "text-anchor": "middle" }, svg, title);
+      return svg;
+    }
+
+    const side = view("横から見た上昇と横流れ");
+    svgEl("rect", { x: 20, y: 35, width: 120, height: 120, fill: blue, opacity: 0.12 }, side);
+    svgEl("path", { d: "M20 155H140", stroke: blue, "stroke-width": 6 }, side);
+    const tracks = svgEl("path", { stroke: orange, "stroke-width": 1.5, "stroke-dasharray": "4 3" }, side);
+    const front = svgEl("path", { d: "M20 155H140", stroke: orange, "stroke-width": 4 }, side);
+    svgEl("text", { x: 80, y: 181, "text-anchor": "middle", class: "sm-annot" }, side, "日照面");
+    const shift = svgEl("text", { x: 261, y: 181, "text-anchor": "end", class: "sm-annot" }, side);
+    const top = view("上から見た重なり");
+    svgEl("circle", { cx: 80, cy: 95, r: radius, fill: blue, "fill-opacity": 0.12, stroke: blue, "stroke-width": 2 }, top);
+    const lens = svgEl("path", { fill: green, opacity: 0.72 }, top);
+    const disk = svgEl("circle", { cy: 95, r: radius, fill: "none", stroke: orange, "stroke-width": 2 }, top);
+    const fraction = svgEl("text", { x: 140, y: 181, "text-anchor": "middle", class: "sm-annot sm-strong" }, top);
+    legend(panel, [
+      { cls: "sm-c-bg-in", label: "日照面" },
+      { cls: "sm-c-em-out", label: "移動した擾乱" },
+      { cls: "sm-c-bg-out", label: "日照面の真上に残る部分" },
+    ]);
+
+    function draw() {
+      const h = height.read();
+      const d = radius * h; // s = C, so horizontal displacement and height are both h in units of R.
+      front.setAttribute("transform", `translate(${d} ${-d})`);
+      tracks.setAttribute("d", [20, 80, 140].map(x => `M${x} 155l${d} ${-d}`).join(""));
+      shift.textContent = `横ずれ ${fmt(h, 2)} R`;
+      disk.setAttribute("cx", 80 + d);
+      const x = 80 + d / 2;
+      const y = Math.sqrt(radius ** 2 - (d / 2) ** 2);
+      const arc = `A${radius} ${radius} 0 0 1`;
+      lens.setAttribute("d", `M${x} ${95 - y} ${arc} ${x} ${95 + y} ${arc} ${x} ${95 - y}Z`);
+      fraction.textContent = `残る割合 ${fmt(100 * diskOverlap(h), 1)} %`;
+      height.input.setAttribute("aria-valuetext", `高さ ${fmt(h, 2)} R、${fraction.textContent}`);
+    }
+
+    let frame = null;
+    let restart = true;
+    let start;
+    function pause() {
+      cancelAnimationFrame(frame);
+      frame = null;
+      restart = height.read() === 2;
+      play.textContent = restart ? "最初から再生" : "再生";
+    }
+    function advance(now) {
+      const h = Math.min(2, (now - start) / 4000);
+      height.set(h);
+      draw();
+      if (h < 2) frame = requestAnimationFrame(advance);
+      else pause();
+    }
+    play.addEventListener("click", () => {
+      if (frame !== null) return pause();
+      if (restart) height.set(0);
+      play.textContent = "一時停止";
+      start = performance.now() - height.read() * 4000;
+      frame = requestAnimationFrame(advance);
+    });
+    height.input.addEventListener("input", () => {
+      pause();
+      height.show();
+      draw();
+    });
+    draw();
+    root.replaceChildren(panel);
+    root.classList.add("sm-ready");
+  }
+
   // ------------------------------------------------------------------ mount
 
   const WIDGETS = {
     "zhao-populations": zhaoPopulations, "steady-populations": steadyPopulations, "branch-ratio": branchRatio,
-    "outer-replacement": outerReplacement, "type-explorer": typeExplorer,
+    "outer-replacement": outerReplacement, "type-explorer": typeExplorer, "steady-projection": steadyProjection,
   };
 
   function mountAll() {

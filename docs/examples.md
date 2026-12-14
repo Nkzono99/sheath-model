@@ -31,7 +31,7 @@
 python examples/plot_schematics.py
 ```
 
-定常接続モデルの模式図は、Matplotlib と日本語フォントを使い、次のコマンドで再生成できます（[examples/plot_model_steady.py](../examples/plot_model_steady.py)）。
+定常接続モデルの構成の模式図は、Matplotlib と日本語フォントを使い、次のコマンドで再生成できます（[examples/plot_model_steady.py](../examples/plot_model_steady.py)）。
 
 ```bash
 python examples/plot_model_steady.py --only schematic
@@ -345,15 +345,23 @@ python examples/branch_explorer_data.py --workers 8
 
 <a id="steady-figures"></a>
 
-定常接続モデルの 5 枚は、太陽風 20 cm⁻³・400 km/s（イオン 10 eV）と 2.2 eV の放出で描いています。最初の 3 枚は風の電子 12 eV での球・円板の解（`solve_steady_sphere` / `solve_steady_disk`。既定の線形の端の条件）と投影の式、4 枚めは風の電子温度を変えた非線形の外側（`solve_steady_exterior`）です。 5 枚めは、内層だけを `solve_steady_layer` で解いた 3 つの形です（Type A・C は線形の端の条件、Type B は非線形の端の条件）。
+定常接続モデルの図のうち、電位・軌道・端の分布・壁電流・密度の下限の計算では、太陽風 20 cm⁻³・400 km/s（イオン 10 eV）と 2.2 eV の放出を使います。内層と外側をつなぐ図と 3 つの形を比べる図は模式図です。内層の 3 つの形の図は、内層だけを `solve_steady_layer` で解いたものです（Type A・C は線形の端の条件、Type B は非線形の端の条件）。円板の重なりと磁力線の図では幾何だけを計算します。
 
 | 図 | 内容 | 頁 | 作図 |
 | --- | --- | --- | --- |
+| [壁・端・遠方](figures/steady_overview.png) | Type A の電位と電子が端を横切る向きの模式図 | [物理モデル](model/index.md#steady-overview) | `plot_model_steady.py --only overview` |
 | [定常接続モデルの電位](figures/steady_structure.png) | 放出 36 µA/m²（Type A）と 0.4 µA/m²（Type C）の内層と、36 µA/m² の解を球（既定の天頂角 45° と 0°）と円板で壁から遠方まで描いた電位 | [定常接続モデル](model/steady/index.md#steady-connection) | `plot_model_steady.py --only structure` |
+| [内層の最低点](figures/steady_branches.png) | Type A・B・C の最低点と放出電子の折り返しの模式図 | [内層](model/steady/inner-layer.md#最低点と電子の折り返し) | `plot_model_steady.py --only branches` |
+| [内層の 3 つの形](figures/steady_layer_types.png) | Type A（12 eV、36 µA/m²）、Type B（3 eV、36 µA/m²）、Type C（12 eV、0.4 µA/m²）の内層の電位と、電子（合計・風・放出）とイオンの密度。ホームの対話図（粒子の動きと、選んだ高さでの法線速度分布）はこの図と同じ解を使う。データは [steady_populations.json](figures/data/steady_populations.json) | [ホーム](../README.md) | `steady_populations_data.py`（数秒） |
+| [内層の電子の軌道](figures/steady_orbits.png) | Type A の高さと法線速度の関係（風 12 eV、線形の端の条件） | [内層](model/steady/inner-layer.md#steady-edge) | `plot_model_steady.py --only orbits` |
 | [端の電子分布](figures/steady_edge.png) | Type A の端での法線速度分布（壁へ向かう側、跳ね返った風、谷を越えた放出電子）と未擾乱の風 | [内層](model/steady/inner-layer.md#steady-edge) | `plot_model_steady.py --only edge` |
+| [横流れに沿った電位](figures/steady_spread.png) | 風上の縁からの距離に経過時間を対応させた、面平均前の非線形の外側の電位（風 12 eV） | [外側](model/steady/exterior.md#steady-exterior-picture) | `plot_model_steady.py --only spread` |
+| [円板の重なり](figures/steady_projection.png) | 横ずれが半径に等しいときの日照面と擾乱の重なり | [外側](model/steady/exterior.md#steady-projection) | `plot_model_steady.py --only projection` |
 | [日照面の投影と外側の電位](figures/steady_exterior.png) | 1 つの前線（モード）が日照面の上に残る割合（球と円板）と、外側の電位が 0 V へ戻る様子 | [外側](model/steady/exterior.md#steady-projection) | `plot_model_steady.py --only exterior` |
 | [非線形の外側の電位](figures/steady_similarity.png) | 端から風までの電位を高さ ÷ 経過時間の関数として、Type A・C の上（単調に上がる）と Type B の上（いったん下がって戻る）で | [外側](model/steady/exterior.md#steady-nonlinear-exterior) | `plot_model_steady.py --only similarity` |
-| [内層の 3 つの形](figures/steady_layer_types.png) | Type A（12 eV、36 µA/m²）、Type B（3 eV、36 µA/m²）、Type C（12 eV、0.4 µA/m²）の内層の電位と、電子（合計・風・放出）とイオンの密度。ホームの対話図（粒子の動きと、選んだ高さでの法線速度分布）はこの図と同じ解を使う。データは [steady_populations.json](figures/data/steady_populations.json) | [ホーム](../README.md) | `steady_populations_data.py`（数秒） |
+| [外側を固定したときの壁電流](figures/steady_wall.png) | 壁電位を変えたときの上端と谷の電位、壁の電流（風 12 eV、非線形の端の条件） | [壁電位を指定した解](model/steady/at-wall.md#steady-at-wall) | `plot_model_steady.py --only wall` |
+| [遠方の電子密度の下限](figures/steady_bound.png) | 横流れのない定常平面での中性の検査 | [存在の検査と時間発展](model/steady/checks.md#steady-checks-family) | `plot_model_steady.py --only bound` |
+| [磁力線と案内中心](figures/steady_geometry.png) | 同じ観測点から現在の磁力線と案内中心の軌道をたどった交点 | [斜め磁場と三次元の幾何](model/steady/geometry.md#磁力線と軌道) | `plot_model_steady.py --only geometry` |
 | [粒子集団の密度](figures/model_zhao_populations.png) | 60°・無ドリフトの Type A の電位と、5 つの粒子集団の密度 | [Zhao モデル](model/zhao/index.md#zhao-モデル) | `plot_model_zhao.py --only populations` |
 | [背景電子の法線速度分布](figures/model_zhao_electron_vdf.png) | ドリフトのある Type A の境界・極小・上流での分布（自由・反射、分離形） | [背景電子](model/zhao/background-electrons.md#背景電子) | `plot_model_zhao.py --only electron_vdf` |
 | [背景電子の密度](figures/model_zhao_electron_density.png) | 電位に沿った自由・反射の密度（無ドリフトとドリフトあり、分離形） | [背景電子](model/zhao/background-electrons.md#背景電子) | `plot_model_zhao.py --only electron_density` |
@@ -379,7 +387,7 @@ python examples/branch_explorer_data.py --workers 8
 再生成はリポジトリ直下で行います。
 
 ```bash
-python examples/plot_model_steady.py           # 定常接続モデルの 4 枚（約 1 分。非線形の外側の 1 枚が大半）
+python examples/plot_model_steady.py           # 定常接続モデルの 13 枚（構成の模式図を含む。非線形の外側の 1 枚に約 1 分）
 python examples/steady_populations_data.py     # 内層の 3 つの形の図と、ホームの対話図のデータ（--reuse で図だけ）
 python examples/plot_model_zhao.py             # Zhao モデルの 10 枚（約 30 秒）
 python examples/plot_model_fixed.py            # 固定入射モデルの 8 枚（約 7 分）
@@ -440,7 +448,7 @@ python examples/plot_model_outer.py --only wall_scan --wall-scan build/wall_scan
 | [exterior_charge.py](../examples/exterior_charge.py) | Fortran の `exterior_charge` と同じ | [電荷からの電位](model/steady/geometry.md#電荷からの電位) |
 | [exterior_flight.py](../examples/exterior_flight.py) | Fortran の `exterior_flight` と同じ | [斜め磁場と三次元の幾何](python-api.md#steady-geometry) |
 | [spherical_exterior.py](../examples/spherical_exterior.py) | Fortran の `spherical_exterior` と同じ | [球の外側の線形応答](model/steady/geometry.md#球の外側の線形応答) |
-| [plot_model_steady.py](../examples/plot_model_steady.py) | 定常接続モデルの頁の図（模式図、電位の構造、端の電子分布、日照面の投影と外側の電位、非線形の外側の電位）を生成 | [模式図の一覧](#模式図) · [物理モデルの頁の図](#steady-figures) |
+| [plot_model_steady.py](../examples/plot_model_steady.py) | 定常接続モデルの模式図と各頁の計算例を生成 | [模式図の一覧](#模式図) · [物理モデルの頁の図](#steady-figures) |
 | [steady_populations_data.py](../examples/steady_populations_data.py) | 定常接続モデルの内層を Type A・B・C の 3 条件で解き、電位と密度の図（PNG）と、ホームの対話図が読むデータ（JSON：電位、電場、密度、端に入る電子の分布）を生成 | [物理モデルの頁の図](#steady-figures) |
 | [steady_type_maps.py](../examples/steady_type_maps.py) | 定常接続モデルの内層を 2 つの端の条件で、非線形の外側とあわせて格子点ごとに解き、型マップ（PNG）とデータ（CSV）を生成 | [定常接続モデルの型マップ](#steady-maps) |
 | [fixed_entry.py](../examples/fixed_entry.py) | Fortran の `fixed_entry` と同一条件を解き、境界の場と流束を表示 | [導入](getting-started.md#python-で始める) |
