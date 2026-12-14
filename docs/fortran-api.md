@@ -2,7 +2,7 @@
 
 Fortran ライブラリの公開窓口は **`use sheath_model` のみ** です。`src/internal/` 内のモジュールや、このページおよび [粒子シミュレータとの結合](coupling.md) に記載のない型束縛手続きは内部実装であり、予告なく変更されます。
 
-既定のモデルは横流れモデル（[第 9 節](#steady-connection)）です。Zhao モデルは第 1〜7 節、遠方固定モデルは第 8 節、定常の仮定の検査と幾何の補助計算は第 10・11 節にあります。
+既定のモデルは横流れモデル（[第 9 節](#steady-connection)）です。Zhao モデルは第 1〜7 節、遠方固定モデルは第 8 節、定常の仮定の検査と幾何の補助計算は第 10・11 節、希薄波モデルは [第 12 節](#rarefaction-model) にあります。
 
 - 単位・座標・符号・`status` 定数 → [共通の規約](conventions.md)
 - 方程式・Type A/B/C・物理解判定 → [物理モデル](model/index.md)
@@ -22,7 +22,8 @@ Fortran ライブラリの公開窓口は **`use sheath_model` のみ** です�
 10. [横流れモデル（`solve_crossflow_layer` / `solve_crossflow_exterior` / `solve_crossflow_sphere` / `solve_crossflow_disk`）](#steady-connection)
 11. [定常の仮定の検査と時間発展](#steady-tools)
 12. [斜め磁場と三次元の幾何](#steady-geometry)
-13. [補助関数と定数](#補助関数と定数)
+13. [希薄波モデル（`solve_rarefaction_sheath` / `solve_rarefaction_at_wall`）](#rarefaction-model)
+14. [補助関数と定数](#補助関数と定数)
 
 ---
 
@@ -38,6 +39,7 @@ Fortran ライブラリの公開窓口は **`use sheath_model` のみ** です�
 | **解マップ** | [`sheath_equilibrium_atlas`](#解マップと-continuation)、`sheath_field_atlas`、`sheath_atlas_options`、`sheath_atlas_point` |
 | **遠方固定モデル** | [`fixed_reservoir_input`](#fixed-reservoir-input)、`reservoir_electrons`、`maxwellian_electrons`、`kappa_electrons`、[`fixed_reservoir_solver`](#fixed-reservoir-solver)、[`fixed_branch_criterion`](#fixed-reservoir-results)、`finite_column_result`、`presheath_result`、`outer_well_seed` |
 | **横流れモデル** | [`solve_crossflow_layer`、`solve_crossflow_exterior`、`solve_crossflow_sphere`、`solve_crossflow_disk`](#steady-connection)、`inner_layer`、`crossflow_exterior`、`crossflow_sheath`、`crossflow_profile`、`exterior_plane`、[`solve_crossflow_at_wall`](#steady-at-wall)、`crossflow_wall_state`、`edge_inward_table`、`disk_projection_weights`、`sphere_projection_weights`、`projection_weights`、`CROSSFLOW_DEFAULT_RADIUS_M`、`CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS`、`CROSSFLOW_DEFAULT_SOLAR_COSINE` |
+| **希薄波モデル** | [`solve_rarefaction_sheath`、`solve_rarefaction_at_wall`](#rarefaction-model)、`rarefaction_sheath_profile`、`rarefaction_input`、`rarefaction_sheath`、`rarefaction_profile` |
 | **定常の仮定の検査・時間依存の平面** | [`steady_outflow_above`](#steady-tools)、`steady_outflow`、`steady_inflow_balance`、`inflow_balance`、`steady_density_lower_bound`、`steady_ion_reflection_bound`、`ion_reflection_bound`、`valley_density_upper_bound`、`similarity_drop_lower_bound`、`solve_connection`、`kinetic_wind_input`、`connection_options`、`connection_result`、`energy_barriers`、`kinetic_energy_budget` |
 | **斜め磁場と三次元の幾何** | [`solve_magnetized_connection`](#steady-geometry)、`gyrotropic_wind`、`gyrotropic_electrons`、`lambertian_spectrum`、`magnetized_options`、`magnetized_result`、`return_response`、`reconstruct_column_voltage`、`column_voltage`、`trace_magnetic_connection`、`magnetic_connection`、`ballistic_source`、`electron_projection`、`trace_electron_orbit`、`electron_crossing`、`sheath_transit`、`planar_exterior`、`exterior_flight`、`maxwellian_gyro_escape`、`gyro_escape`、`linear_spherical_response`、`spherical_response`、`planar_charge_mode`、`spherical_charge_mode`、`mode_field` |
 | **シミュレータ結合** | `sheath_matching_conditions`、`fixed_reservoir_matching_conditions`、`evaluate_matching_conditions`、`sheath_matching_iteration`、`fixed_reservoir_matching_iteration`、`matching_states_at`、`select_combined_matching_conditions`、`plane_electron_access_energy_ev`、`plane_ion_access_energy_ev`、`plane_electron_escape_threshold_ev`、`plane_ion_escape_threshold_ev`、`plane_electron_reflection_threshold_ev`、`plane_electron_inward_flux_m2_s`、`log_energy_edges`、`log_energy_bin_count`、`log_energy_bin`、`energy_bin`、`observed_outflow_source`、`LOG_ENERGY_DEFAULT_*`（詳細は [結合 API](coupling.md)）。結合の総称名は Zhao モデルと遠方固定モデル（横流れモデルの閉じ方を含む）の両方の型を受け付ける |
@@ -565,7 +567,7 @@ end program fixed_reservoir_example
 
 | 成分 | 既定値 | 制約・意味 |
 | --- | --- | --- |
-| `closure` | `'crossflow'` | 結合 API が外部解に使う閉じ方（16 文字）：`'crossflow'`（横流れモデルの内層。端の条件は `'nonlinear'`）、`'crossflow_linear'`（同じ内層で端の条件が `'linear'`。どちらも [第 9 節](#steady-connection) の `solve_crossflow_layer`）、`'presheath'`（外側領域付き）、`'finite_column'`（有限箱）。横流れモデルの閉じ方は天体の幾何にも横流れの速さにも依らず、このソルバーに数値設定を持たない。求解メソッドは閉じ方を問わず呼べる |
+| `closure` | `'crossflow'` | 結合 API が外部解に使う閉じ方（16 文字）：`'crossflow'`（横流れモデルの内層。端の条件は `'nonlinear'`）、`'crossflow_linear'`（同じ内層で端の条件が `'linear'`。どちらも [第 9 節](#steady-connection) の `solve_crossflow_layer`）、`'rarefaction'`（希薄波モデル。[第 12 節](#rarefaction-model) の `solve_rarefaction_sheath`）、`'presheath'`（外側領域付き）、`'finite_column'`（有限箱）。横流れモデルの閉じ方は天体の幾何にも横流れの速さにも依らず、横流れモデルと希薄波モデルの閉じ方はこのソルバーに数値設定を持たない。求解メソッドは閉じ方を問わず呼べる |
 | `height_m` | `0.0` | 有限箱の高さ $`H`$ [m]。有限箱の求解では正が必要 |
 | `column_points`, `column_order` | `2049`, `80` | 有限箱の電位点数（129 以上）と求積次数（24 以上） |
 | `presheath_nodes`, `presheath_order`, `far_tau` | `33`, `96`, `16.0` | 外側領域の collocation 節点数（9 以上の奇数。fold 端の `B_out` では折り返し領域の、谷が正の `A`・`B_nw`・正則な端の `B_out` では外側全体の節点。数を保存する置換では `A` と `C` の外側もこの点数で、fold 端の `B_out` は谷の先をさらに `presheath_nodes - 1` 点で解く）、軌道積分の求積次数（24 以上）、外側を解く距離 $`\tau`$ の上限（1〜50） |
@@ -773,9 +775,64 @@ end program steady_sphere
 
 ---
 
+<a id="rarefaction-model"></a>
+
+## 12. 希薄波モデル（`solve_rarefaction_sheath` / `solve_rarefaction_at_wall`）
+
+イオンの法線速さが音速より遅い面と、面から遠ざかる面（低い太陽、夜側）で、負に帯電した壁の電位と、その上のシース・イオンの希薄波を求めます（物理と仮定は [物理モデル：希薄波モデル](model/rarefaction/index.md#rarefaction-model)）。Python の同名の関数と同じ計算で、結果の成分名と意味は Python の `RarefactionSheath`（[Python API Part 6](python-api.md#rarefaction-model)）と同じです。結合の閉じ方 `'rarefaction'` は [粒子シミュレータとの結合](coupling.md#rarefaction-coupling) にあります。
+
+明暗境界の面（法線速さ 0、放出なし）を解く例です。太陽高度を変えた表、シースのプロファイル、壁電位を指定した解は、実行例 [rarefaction_wall](../example/rarefaction_wall.f90) にあります（`fpm run --example rarefaction_wall`）。
+
+```fortran
+program rarefaction_terminator
+  use sheath_model
+  implicit none
+  type(rarefaction_input) :: wind
+  type(rarefaction_sheath) :: sheath
+  integer(i32) :: status
+  character(len=512) :: message
+
+  wind%electrons = [maxwellian_electrons(8.7e6_dp, 12.0_dp)]   ! 法線ドリフトなし
+  wind%ion_speed_mps = 0.0_dp                                   ! 壁向きが正。負でもよい
+  call solve_rarefaction_sheath(wind, sheath, status, message)
+  if (status /= SHEATH_OK) error stop trim(message)
+  print '(2f9.3,es11.3)', sheath%wall_potential_v, sheath%edge_potential_v, sheath%ion_flux_m2_s
+  ! -46.133  -11.908  1.082E+11
+end program rarefaction_terminator
+```
+
+### 入力（`rarefaction_input`）
+
+| 成分 | 既定値 | 制約・意味 |
+| --- | --- | --- |
+| `electrons(:)` | 未確保 | 未擾乱のプラズマの電子成分（`reservoir_electrons`）。`maxwellian_electrons(density_m3, temperature_ev)` で作り、1 成分以上が必要。法線ドリフトは 0 に限り、$`\kappa`$ 成分は不可。イオンの密度は電子の密度の和 |
+| `emission` | 放出なし | 壁の放出源（[放出源](#放出源)）。`maxwellian_emission` か `binned_emission`。bin 源は bin の中で法線エネルギーあたりの流束が一様として扱う。外向きの流束で与えるときは `with_outward_flux` を使う |
+| `ion_speed_mps` | `0.0` | 未擾乱のイオンの法線速さ [m/s]。壁向きが正で、0 でも負でもよい（有限） |
+| `ion_temperature_ev`, `ion_pressure_factor` | `0.0`, `1.0` | イオンの温度 [eV]（非負）と圧力の係数 $`\gamma`$（正）。圧力の係数 $`\gamma T_i`$ は一定 |
+| `ion_mass_kg`, `electron_mass_kg` | 陽子、電子 | 質量 [kg]（正） |
+
+### 求解
+
+| 呼び出し | 動作 |
+| --- | --- |
+| `call solve_rarefaction_sheath(input, result, status, message)` | 浮いた壁（零電流）の電位と、シースの端・波・流束 → `rarefaction_sheath` |
+| `call solve_rarefaction_at_wall(input, wall_potential_v, result, status, message)` | 壁電位 `wall_potential_v` [V]（有限・負）を指定した解。壁に流れる電流が `result%net_current_a_m2` に入る（[壁電位を指定した解](model/rarefaction/sheath.md#rarefaction-at-wall)） |
+| `call rarefaction_sheath_profile(input, sheath, profile, status, message [, points, closest])` | 解 `sheath` の壁から端へ向かうシース → `rarefaction_profile`。`input` は `sheath` を解いたときと同じものを渡す。`points`（既定 200、2 以上）は点数、`closest`（既定 `1e-3`、0 と 1 の間）は、壁と端の電位差に対して端へどこまで近づくか |
+
+- `status`：入力の不正（ドリフトのある電子成分、$`\kappa`$ 成分、正でない密度・温度・質量、有限でない壁電位、プロファイルの範囲外の引数や未求解の `sheath`）は `SHEATH_INVALID_ARGUMENT`。解がないとき（[解がない条件](model/rarefaction/sheath.md#rarefaction-no-solution)。0 V 以上を指定した壁を含む）は `SHEATH_NO_PHYSICAL_SOLUTION`。壁電位の反復が収束しない、音速点や浮遊電位を挟めないときは `SHEATH_NUMERICAL_FAILURE`。
+- 失敗したときは、`result` の実数成分が NaN、配列が未確保です。
+
+### 結果型
+
+**`rarefaction_sheath`**：`normal_mach`、`wall_potential_v`、`edge_potential_v`、`edge_density_m3`、`edge_speed_mps`、`ion_flux_m2_s`、`electron_flux_m2_s`、`emitted_flux_m2_s`、`net_current_a_m2`、`electron_normalization`、`wall_field_v_m`、`ion_wall_energy_ev`、`edge_debye_length_m` と、波の標本の配列 `wave_speed_mps(:)`、`wave_potential_v(:)`、`wave_density_m3(:)`、`wave_ion_speed_mps(:)`（257 点。先頭がシースの端、最後が波の頭。法線マッハ数が 1 以上では長さ 0）。
+
+**`rarefaction_profile`**：`height_m(:)`、`potential_v(:)`、`electric_field_v_m(:)`（外向きが正）、`electron_density_m3(:)`、`ion_density_m3(:)`。
+
+---
+
 <a id="補助関数と定数"></a>
 
-## 12. 補助関数と定数
+## 13. 補助関数と定数
 
 | 名前 | 内容 |
 | --- | --- |

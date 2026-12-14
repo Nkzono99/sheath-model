@@ -14,8 +14,9 @@
 4. [流出スペクトルから放出源を作る](#流出スペクトルから放出源を作る)
 5. [更新方式 A：零電流での反復と checkpoint](#外部解を更新する)
 6. [更新方式 B：電場と電流を合わせる候補選択](#combined-matching)
-7. [横流れモデル・遠方固定モデルを外部解にする](#fixed-reservoir-coupling)
+7. [横流れモデル・希薄波モデル・遠方固定モデルを外部解にする](#fixed-reservoir-coupling)
    - [横流れモデルの面の条件](#steady-coupling)
+   - [希薄波モデルの面の条件](#rarefaction-coupling)
    - [表面の解から始める](#fixed-init-from-wall)
    - [方式 B（壁電位を指定した候補）](#fixed-combined)
 8. [MPI での運用と利用側の責務](#mpi-での使い方)
@@ -32,7 +33,7 @@
 
 ### 押さえるべき物理的な前提
 
-- **matching plane**（外部モデルの $`z = 0`$）：シミュレータ計算領域の上端面です。外部モデルはこの面を平面境界とみなし、上方を 1 次元シースとして解きます（横流れモデルの面の条件は内層だけで決まり、シースより上の回復を決める日照面の幾何は入りません）。面より下の横方向構造が外部から見て一様とみなせる高さに配置してください。
+- **matching plane**（外部モデルの $`z = 0`$）：シミュレータ計算領域の上端面です。外部モデルはこの面を平面境界とみなし、上方を 1 次元シースとして解きます（横流れモデルの面の条件は内層だけで決まり、シースより上の回復を決める日照面の幾何は入りません。希薄波モデルの面の条件も経過時間に依りません）。面より下の横方向構造が外部から見て一様とみなせる高さに配置してください。
 - **電位基準**：上流（$`z \to \infty`$）が 0 V、面の電位 $`\phi_H`$ が外部根の境界電位です。シミュレータの電位基準が異なる場合は利用側でオフセット換算します。
 - **放出電子の定義（重要）**：外部モデルにとって、**面を外向き（$`+z`$ 向き）に通過する電子は由来を問わずすべて放出電子** です。表面由来の光電子・二次電子だけでなく、**計算領域内で反射して面を外へ抜けた上流電子も含めます**。面より内側で表面へ戻った電子は足し戻しません（[検証記録](../outputs/boundary_validation_20260923/REPORT.md)）。
 - **零電流と粒子種への配分**：$`J_z = 0`$ の外部根では、面へ入る上流電子を外部モデル側で吸収として数え、反射して面を出る電子を放出源に含めます（障壁を越える分が `escape`）。両者を合わせると面の正味電流収支と整合します。外部モデルは電子の由来を区別しないため、`emitted_escape_flux_m2_s` / `emitted_return_flux_m2_s` を各粒子種へどう配分するかは利用側で決めます（追跡で決まる二次電子・反射電子に観測値を充て、残りを光電子に割り当てると窓内でも電荷収支が閉じます）。
@@ -43,10 +44,11 @@
 | 外部モデル | 上流の扱い | 使う型 |
 | --- | --- | --- |
 | **横流れモデル**（既定） | 遠方の風の分布を固定し、シースの端に入ってくる電子を、磁化された準中性の外側を通して遠方の風へつなぐ | 遠方固定モデルと同じ型で、`fixed_reservoir_solver%closure` が既定の `'crossflow'` か `'crossflow_linear'`（[第 7 節](#steady-coupling)） |
+| **希薄波モデル** | イオンの法線速さが音速より遅い面・負の面（低い太陽、夜側）。面は負で、イオンの希薄波が未擾乱のプラズマとシースをつなぐ | 遠方固定モデルと同じ型で、`fixed_reservoir_solver%closure` が `'rarefaction'`（[第 7 節](#rarefaction-coupling)） |
 | **Zhao モデル** | 半無限の準中性上流。背景電子の規格化 $`N_e`$ を未知数として解く | `plasma_input`、`sheath_solver`、`sheath_matching_conditions`、`sheath_matching_iteration` |
 | **遠方固定モデル** | 遠方の電子分布と密度を固定し、面の上に 0 V の上端を置く有限箱、または電子置換のある準中性の外側領域で閉じる | `fixed_reservoir_input`、`fixed_reservoir_solver`、`fixed_reservoir_matching_conditions`、`fixed_reservoir_matching_iteration`（[第 7 節](#fixed-reservoir-coupling)） |
 
-手順・総称名・純関数は共通で、以下の第 2〜6 節は Zhao モデルの型で説明します。横流れモデルと遠方固定モデルでの違いは第 7 節にまとめています。
+手順・総称名・純関数は共通で、以下の第 2〜6 節は Zhao モデルの型で説明します。横流れモデル・希薄波モデル・遠方固定モデルでの違いは第 7 節にまとめています。
 
 ### 2 つの更新方式の選び方
 
@@ -328,14 +330,15 @@ end program combined_matching_example
 
 <a id="fixed-reservoir-coupling"></a>
 
-## 7. 横流れモデル・遠方固定モデルを外部解にする
+## 7. 横流れモデル・希薄波モデル・遠方固定モデルを外部解にする
 
-[横流れモデル](model/steady/index.md#steady-connection) と [遠方固定モデル](model/fixed/index.md#fixed-reservoir) は、遠方の電子分布と密度を固定したまま外部シースを解きます。Zhao モデルのように $`N_e`$ を調整しないため、上流の電子分布を観測値などで決めたい場合に使います。どちらも `fixed_reservoir_*` の型を使い、閉じ方を `fixed_reservoir_solver%closure` で選びます。
+[横流れモデル](model/steady/index.md#steady-connection) と [遠方固定モデル](model/fixed/index.md#fixed-reservoir) は、遠方の電子分布と密度を固定したまま外部シースを解きます。Zhao モデルのように $`N_e`$ を調整しないため、上流の電子分布を観測値などで決めたい場合に使います。[希薄波モデル](model/rarefaction/index.md#rarefaction-model) は、同じ遠方の風で、イオンの法線速さが音速より遅い面と負の面を受け持ちます。どれも `fixed_reservoir_*` の型を使い、閉じ方を `fixed_reservoir_solver%closure` で選びます。
 
 | `closure` | 外部モデル | 枝 |
 | --- | --- | --- |
 | `'crossflow'`（既定） | 横流れモデルの内層。端に入ってくる電子の軌道を未擾乱の風までたどる（`solve_crossflow_layer` の `exterior = 'nonlinear'`。[端の条件](model/steady/inner-layer.md#steady-edge-condition)） | `A` / `B` / `C` |
 | `'crossflow_linear'` | 同じ内層で、端の条件を外側の定常な線形応答にしたもの（`exterior = 'linear'`。`solve_crossflow_sphere` / `solve_crossflow_disk` の内層と同じ） | `A` / `C` |
+| `'rarefaction'` | 希薄波モデル。イオンの希薄波の下のシースに面を置く（`solve_rarefaction_sheath`。[希薄波モデルの面の条件](#rarefaction-coupling)） | `C` |
 | `'presheath'` | 無衝突シースの外に電子置換のある準中性の外側領域。置換則は `presheath_replacement`（[置換則](model/fixed/replacement.md#置換則)）。数を保存する置換（`'conserving'`）は零電流の面の解だけを持ち、方式 B の候補の列挙（`matching_states_at`）では `SHEATH_INVALID_ARGUMENT` | `A` / `B_out` / `B_nw` / `C` |
 | `'finite_column'` | 面から高さ `height_m` に 0 V の上端を置く有限箱 | `A` / `B` / `C` |
 
@@ -348,16 +351,16 @@ fpm run --example fixed_matching_plane
 fpm run --example fixed_matching_plane -- presheath
 ```
 
-既定の閉じ方では、最初の面の解は Type A（面電位 3.912 V、$`E(H^+) = 8.07`$ V/m、経路の最低電位 −4.324 V）で、流束を 9 割・温度を 2.0 eV にした流出で更新すると面電位は 2.855 V になります。`crossflow_linear` を渡すと最初の面電位は 3.787 V です。
+既定の閉じ方では、最初の面の解は Type A（面電位 3.912 V、$`E(H^+) = 8.07`$ V/m、経路の最低電位 −4.324 V）で、流束を 9 割・温度を 2.0 eV にした流出で更新すると面電位は 2.855 V になります。`crossflow_linear` を渡すと最初の面電位は 3.787 V です。希薄波モデルの閉じ方の例は別の実行例 [example/rarefaction_matching_plane.f90](../example/rarefaction_matching_plane.f90) にあります（[希薄波モデルの面の条件](#rarefaction-coupling)）。
 
 ### Zhao モデルとの対応
 
-| 役割 | Zhao モデル | 横流れモデル・遠方固定モデル |
+| 役割 | Zhao モデル | 横流れモデル・希薄波モデル・遠方固定モデル |
 | --- | --- | --- |
 | 上流と放出源 | `plasma_input` | `fixed_reservoir_input`（[Fortran API](fortran-api.md#fixed-reservoir-input)） |
 | 数値設定 | `sheath_solver` | `fixed_reservoir_solver`（`closure` で閉じ方を選ぶ） |
 | 面上の条件 | `sheath_matching_conditions` | `fixed_reservoir_matching_conditions` |
-| 条件の生成 | `evaluate_matching_conditions(input, root, ...)` | 同じ総称名。`root` は `inner_layer`（`solve_crossflow_layer` の結果。閉じ方の名前は `exterior` が `'nonlinear'` なら `'crossflow'`、`'linear'` なら `'crossflow_linear'`）、`finite_column_result`、`presheath_result` のどれか |
+| 条件の生成 | `evaluate_matching_conditions(input, root, ...)` | 同じ総称名。`root` は `inner_layer`（`solve_crossflow_layer` の結果。閉じ方の名前は `exterior` が `'nonlinear'` なら `'crossflow'`、`'linear'` なら `'crossflow_linear'`）、`finite_column_result`、`presheath_result` のどれか。希薄波モデルでは `input` が `rarefaction_input`、`root` が `rarefaction_sheath` |
 | 方式 A | `sheath_matching_iteration` | `fixed_reservoir_matching_iteration`（型束縛手続きは同じ） |
 | 方式 B | `matching_states_at(input, phi, ...)` | `matching_states_at(reservoir, solver, phi, ...)`。選択は同じ総称名。横流れモデルの閉じ方では、外側を固定する零電流の条件を `frozen` に渡す |
 | 到達・脱出の判定 | `plane_*` の純関数 | 同じ総称名。追加で `plane_electron_reflection_threshold_ev` |
@@ -368,9 +371,10 @@ fpm run --example fixed_matching_plane -- presheath
 
 | 成分 | 単位・意味 |
 | --- | --- |
-| `closure`, `branch` | 閉じ方（`'crossflow'` / `'crossflow_linear'` / `'presheath'` / `'finite_column'`、16 文字）と枝（5 文字） |
-| `electron_path_minimum_v` | 面と遠方の間で電子が越える最低電位 [V]。外側領域付きでは 0 V、外側領域の最低電位、`A`・`B_out` の谷のうち最も低いもの（谷が正の `A` では 0 V）。有限箱では `A` の谷、他は 0 V。横流れモデルでは面と端の間の最低電位（`A` の谷、`B` では端、`C` では面）で、0 V で切らない |
-| `electrons(:)`, `electron_mass_kg` | 遠方の電子成分と電子質量（Zhao モデルの $`N_e`$・温度・ドリフトの代わり） |
+| `closure`, `branch` | 閉じ方（`'crossflow'` / `'crossflow_linear'` / `'rarefaction'` / `'presheath'` / `'finite_column'`、16 文字）と枝（5 文字） |
+| `electron_path_minimum_v` | 面と遠方の間で電子が越える最低電位 [V]。外側領域付きでは 0 V、外側領域の最低電位、`A`・`B_out` の谷のうち最も低いもの（谷が正の `A` では 0 V）。有限箱では `A` の谷、他は 0 V。横流れモデルでは面と端の間の最低電位（`A` の谷、`B` では端、`C` では面）で、0 V で切らない。希薄波モデルでは 0 V（面が最低で、面より上に電子の障壁はない） |
+| `electrons(:)`, `electron_mass_kg` | 遠方の電子成分と電子質量（Zhao モデルの $`N_e`$・温度・ドリフトの代わり）。希薄波モデルでは、ドリフトを 0 にし、密度に倍率（`electron_normalization`）を掛けた成分 |
+| `ion_entry_potential_v` | イオンの流体が入口の密度 `ion_reservoir_density_m3` と速さ `ion_entry_speed_mps` を持つ場所の電位 [V]。希薄波モデルでは波の下端（シースの端）の電位で、密度と速さもその端の値。ほかの閉じ方では 0（遠方） |
 | `electron_reflection_potential_v` | 面を出た電子のうち、そのまま戻る電子の最も低い折り返し電位 [V]（外側領域付きの `A` は谷、`B_out`・`B_nw` は準中性域の端、他は経路の最低電位） |
 | `emitted_reflected_flux_m2_s` | 戻る放出電子 `emitted_return_flux_m2_s` のうち、変化せずに戻る分 [m⁻² s⁻¹] |
 | `exterior_inward_energy_edges_ev(:)`, `exterior_inward_flux_m2_s(:)` | 横流れモデルで、端から壁へ向かう電子の全分布を、遠方の風を 0 V とする全エネルギー $`E = K - \phi`$（$`K`$ はその位置の法線運動エネルギー）の bin 境界 [eV] と bin ごとの数流束 [m⁻² s⁻¹] で表した表。先頭の境界は端の $`-\phi_d`$。`matching_states_at` の候補は、外側を固定した零電流解の表をそのまま持つ。ほかの閉じ方では空（[横流れモデルの面の条件](#steady-coupling)） |
@@ -391,6 +395,35 @@ fpm run --example fixed_matching_plane -- presheath
 - **解けない入力**：`'crossflow'` の Type B は、風が冷たい側に解ける下限があり（[Type B の制約](model/steady/inner-layer.md#steady-type-b)）、`'crossflow_linear'` には Type B がありません。そこでは `SHEATH_NO_PHYSICAL_SOLUTION` か `SHEATH_NUMERICAL_FAILURE` です。遠方の風は中性・電流 0 の Maxwell 成分の和である必要があります（[適用範囲](model/steady/index.md#steady-limits)）。
 - **面電位を指定した候補**：零電流の根は面電位を 1 つに決めます。面電位を指定した候補が要る方式 B では、`matching_states_at` が、零電流解の外側を固定したまま内層だけを指定した電位で解いた状態を返します（[方式 B](#fixed-combined)）。Type B の根の外側は固定できないので、根が `B` になる条件では方式 A（零電流の根への反復）を使います。
 
+<a id="rarefaction-coupling"></a>
+
+### 希薄波モデルの面の条件
+
+閉じ方 `'rarefaction'` は、面を希薄波モデルの壁とみなして解きます（[希薄波モデル](model/rarefaction/index.md#rarefaction-model)）。太陽が低い面や夜側の面で、面の上に来るイオンの法線速さが音速より遅いか負のときに使います。面は負で、枝は `C` だけです。
+
+- **入力**：横流れモデルと同じ `fixed_reservoir_input` です。電子は Maxwell 成分に限り、密度の和がイオンの密度に等しいこと（相対 $`10^{-12}`$ 以内）が必要です。`ion_entry_speed_mps` は符号つきの法線速さで、0 でも負でもかまいません。電子成分の法線ドリフトは受け取りますが使いません（横流れモデルの入力をそのまま渡して、閉じ方の名前だけで切り替えられます）。放出源は、流束が 0 でもかまいません（暗い面）。
+- **入ってくる電子**：条件の `electrons(:)` は、ドリフトなしで密度に倍率を掛けた成分です。局所電位 $`\phi_{\mathrm{loc}}`$ に届くのは遠方のエネルギーが $`-\phi_{\mathrm{loc}}`$ 以上の電子で、到達流束 `plane_electron_inward_flux_m2_s` と注入の標本化は遠方固定モデルと同じ手順です。
+- **出ていく電子**：面が最低電位なので、面を外へ出た電子はすべて抜けます（`plane_electron_escape_threshold_ev` と `plane_electron_reflection_threshold_ev` は 0）。面の下で跳ね返って出てきた風の電子も放出源に入ります（[放出電子の定義](#構成)）。
+- **イオン**：イオンは遠方からではなく、波の下端（シースの端）から来る流体です。条件の `ion_reservoir_density_m3` と `ion_entry_speed_mps` は端の密度と速さ、`ion_entry_potential_v` は端の電位で、流束は `ion_inward_flux_m2_s` です。局所電位 $`\phi_{\mathrm{loc}}`$ の位置でのイオンの法線エネルギーは $`m_i u^2/(2e) + \phi_{\mathrm{entry}} - \phi_{\mathrm{loc}}`$ [eV]（$`u`$ は端の速さ）です。法線速さが負の面でも、面に入るイオンは壁向きです。
+- **面電位を指定した候補**：`matching_states_at` は、指定した面電位での解（[壁電位を指定した解](model/rarefaction/sheath.md#rarefaction-at-wall)）を 1 つ返します。端と波は面電位に追従するので、`seed` と `frozen` は受け付けません（`SHEATH_INVALID_ARGUMENT`）。0 V 以上の面電位と、イオンが面の上で音速に達しない面電位には候補がありません。
+- **解けない入力**：放出が強く、面の前に谷ができる条件（太陽が高い面）は `SHEATH_NO_PHYSICAL_SOLUTION` です。そこは横流れモデルの閉じ方の範囲です。枝に `A` や `B` を指定したとき、$`\kappa`$ 成分、中性でない風は `SHEATH_INVALID_ARGUMENT` です。
+- **横流れモデルとの切り替え**：切り替えの目安は法線マッハ数 1 です（[使い分け](model/rarefaction/index.md#rarefaction-day-night)）。閉じ方が違う状態は checkpoint から読めず、方式 B は前の状態と閉じ方が違う候補を使わないので、切り替えるときは新しい閉じ方で `initialize`（または `initialize_from_wall`）からやり直します。切り替えの点で 2 つのモデルの面電位は一致しません（月の既定の太陽風で約 1 V）。
+
+実行例 [example/rarefaction_matching_plane.f90](../example/rarefaction_matching_plane.f90) は、月の太陽風（8.7 cm⁻³、12 eV、468 km/s）で、夜側 10° の暗い面の条件、観測した流出での更新、太陽高度 2° の表面とその 10 m 上の面を順に出力します。
+
+```bash
+fpm run --example rarefaction_matching_plane
+```
+
+| 場面 | 面電位 [V] | $`E(H^+)`$ [V/m] | イオンの入口の電位 [V] | 面に入るイオン [m⁻² s⁻¹] | 抜ける放出電子 [m⁻² s⁻¹] |
+| --- | --- | --- | --- | --- | --- |
+| 夜側 10°、暗い面 | −74.88 | −0.291 | −40.66 | 9.83 × 10⁹ | 0 |
+| 同じ面、流出 2 × 10¹⁰ m⁻² s⁻¹（12 eV）を観測して更新 | −61.57 | −0.197 | −40.63 | 9.82 × 10⁹ | 2.00 × 10¹⁰ |
+| 太陽高度 2°、表面（光電子あり） | −23.23 | −0.659 | −6.19 | 1.76 × 10¹¹ | 5.54 × 10¹¹ |
+| 同じ表面の 10 m 上の面（`initialize_from_wall`） | −17.70 | −0.453 | −6.19 | 1.76 × 10¹¹ | 9.82 × 10¹¹ |
+
+最後の行では、面の放出源が、表面の光電子に、面を下向きに通って面と表面の間で跳ね返った風の電子を加えたものになるので、抜ける電子が表面より多くなります。
+
 <a id="fixed-reflection"></a>
 
 ### 流出電子の 3 区分
@@ -403,7 +436,7 @@ fpm run --example fixed_matching_plane -- presheath
 | $`K_{\mathrm{refl}} < K < K_{\mathrm{esc}}`$ | 外側領域で折り返して置換される。計算領域から除き（外部モデルが吸収）、代わりに `replaced_return_*` の表のスペクトルで注入する |
 | $`K \ge K_{\mathrm{esc}}`$ | 遠方へ脱出する。計算領域から除く |
 
-置換が起きるのは外側領域付きの谷が正の `A`、`B_out`、`B_nw` だけです。他の枝と横流れモデルでは $`K_{\mathrm{refl}} = K_{\mathrm{esc}}`$ となり、[第 3 節](#粒子の注入反射除去) の 2 区分と同じです。流出の集計（[第 4 節](#流出スペクトルから放出源を作る)）では、除く電子も含めてすべての外向き通過を反射処理の前に数えます。
+置換が起きるのは外側領域付きの谷が正の `A`、`B_out`、`B_nw` だけです。他の枝、横流れモデル、希薄波モデルでは $`K_{\mathrm{refl}} = K_{\mathrm{esc}}`$ となり、[第 3 節](#粒子の注入反射除去) の 2 区分と同じです。流出の集計（[第 4 節](#流出スペクトルから放出源を作る)）では、除く電子も含めてすべての外向き通過を反射処理の前に数えます。
 
 ```fortran
 k_refl = plane_electron_reflection_threshold_ev(plane, phi_loc_v)
@@ -419,7 +452,7 @@ end if
 
 型束縛手続きと失敗時の扱いは [第 5 節](#外部解を更新する) と同じです（`initialize(reservoir, solver, ...)`、`read_state(unit, reservoir, solver, ...)`）。
 
-- **`branch`**：`'auto'`（既定）または閉じ方の枝の 1 つ。明示した枝だけを試します。横流れモデルは放出源ごとに 1 回解き、根の枝を確かめます。
+- **`branch`**：`'auto'`（既定）または閉じ方の枝の 1 つ。明示した枝だけを試します。横流れモデルと希薄波モデルは放出源ごとに 1 回解き、根の枝を確かめます。
 - **初回の試行順（`auto`）**：`initial_order` に枝名を空白区切りで渡せます（例：`'B_out B_nw A C'`）。省略時は、有限箱では `solve_finite_column` の既定の探索（0 V で全放出が脱出するなら `C`、そうでなければ `B` の単調解を試し、箱の高さに届かなければ谷のある `A`）、外側領域では `solve_presheath` の `'auto'` と同じ順（[試す順](model/fixed/branches.md#presheath-branches)）です。
 - **更新**：現在の枝を先頭に、それと連続につながる枝を次に試し、残りを続けます。負の面では `A`（谷が面の上）と `C`（面が最低点）は $`E(H^+) = 0`$ でつながる 1 つの零電流の族なので、負の面の `A` は `C` を、`C` は `A`（外側領域では次に `B_nw`）を 2 番目に試します。fold 端の `B_out` は前回の解の `seed` から解き始め、それで収束しなければ初期値なしで解き直します。
 - **零電流の反復と面の電場**：方式 A は面の電場を使いません。観測窓の放出源が数 % 変わるだけで面の解は `A` と `C` の間を移ります（例では 4 % で面電位が約 0.19 V 動く）。計算領域が緩和する前の窓で更新すると、面の電場が内側と食い違ったまま（例：`C` で $`E(H^+) \approx -0.14`$ V/m に対し $`E(H^-) \approx +0.09`$ V/m）でも、その状態の放出が同じ根を返して反復が留まることがあります。最初の更新は内側の電場が落ち着いてから行うか、電場も合わせる [方式 B](#fixed-combined) を使ってください。
@@ -440,7 +473,7 @@ call outer%initialize_from_wall(reservoir, solver, plane_height_m, status, messa
 | --- | --- |
 | `reservoir` | 遠方の条件と **表面** の放出源（`reservoir%emission`） |
 | `solver` | 面の外部モデルの設定。有限箱の `height_m` は **面より上** の箱の高さで、表面からの解は高さ `plane_height_m + height_m` で解く |
-| `plane_height_m` | 表面から面までの高さ [m]（正）。外側領域付きモデルでは表面の解の無衝突シースの中（`sheath_z_m` の範囲内）、横流れモデルでは内層の中（`layer%z_m` の範囲内）にある必要がある |
+| `plane_height_m` | 表面から面までの高さ [m]（正）。外側領域付きモデルでは表面の解の無衝突シースの中（`sheath_z_m` の範囲内）、横流れモデルでは内層の中（`layer%z_m` の範囲内）、希薄波モデルでは表面のシースの標本（壁と端の電位差の $`10^{-4}`$ 倍まで端に近づく高さ）の中にある必要がある |
 | `initial_order` | 表面からの解の試行順（`initialize` と同じ） |
 | `potential_tolerance_v` | 面の零電流根と表面の解の面電位の許容差 [V]（既定 `1e-3`） |
 
@@ -452,7 +485,7 @@ call outer%initialize_from_wall(reservoir, solver, plane_height_m, status, messa
 | 表面から面までの電位 | 面が見る枝 | 面の放出源 |
 | --- | --- | --- |
 | 面へ単調に下がる（`A` で谷が面より上、`B`、`B_out`、`B_nw`） | 表面の解と同じ枝（`A` は同じ谷） | 降下 $`W - \phi_H`$ を越えた表面の放出電子。Maxwell 源は同じ温度で流束が $`\exp(-(W-\phi_H)/T)`$ 倍、bin 化した源はエネルギーをずらしたもの |
-| 面より低い点を通る（`A` で谷が面より下、`C`） | `C` | 最低点を越えた表面の放出電子と、面を下向きに通過して面より下で折り返した遠方の電子（横流れモデルでは端の分布の表から）。bin 化した源として作る |
+| 面より低い点を通る（`A` で谷が面より下、`C`） | `C` | 最低点を越えた表面の放出電子と、面を下向きに通過して面より下で折り返した遠方の電子（横流れモデルでは端の分布の表から）。bin 化した源として作る。希薄波モデルは常にこの場合で、表面の放出電子はすべて面を越える |
 
 - 成功すると枝の方針は `auto` になり、保持する放出源・根・条件は面の問題のものです。以後の `update`・`write_state`・`read_state` は `initialize` の後と同じに使えます（checkpoint の形式も同じ）。
 - 外側領域と置換されて戻る電子の表（`replaced_return_*`。谷が正の `A`、`B_out`、`B_nw`）は、表面の解と同じものになります。置換された電子は面を下向きに通って表面へ吸収され、面を再び上向きには横切りません。
@@ -463,7 +496,7 @@ call outer%initialize_from_wall(reservoir, solver, plane_height_m, status, messa
 
 ### 方式 B（壁電位を指定した候補）
 
-遠方固定モデル（`'finite_column'` と `'presheath'`）と横流れモデル（`'crossflow'` と `'crossflow_linear'`）でも、各面電位で零電流の条件を外して解いた候補から、[第 6 節](#combined-matching) と同じ目的関数で選びます。候補は、遠方固定モデルでは [壁電位を指定した解](model/fixed/at-wall.md#fixed-reservoir-at-wall)、横流れモデルでは零電流解の外側を固定した内層（[壁電位を指定した解](model/steady/at-wall.md#steady-at-wall)）です。
+遠方固定モデル（`'finite_column'` と `'presheath'`）、横流れモデル（`'crossflow'` と `'crossflow_linear'`）、希薄波モデル（`'rarefaction'`）でも、各面電位で零電流の条件を外して解いた候補から、[第 6 節](#combined-matching) と同じ目的関数で選びます。候補は、遠方固定モデルでは [壁電位を指定した解](model/fixed/at-wall.md#fixed-reservoir-at-wall)、横流れモデルでは零電流解の外側を固定した内層（[壁電位を指定した解](model/steady/at-wall.md#steady-at-wall)）、希薄波モデルでは面電位を指定した解（[壁電位を指定した解](model/rarefaction/sheath.md#rarefaction-at-wall)）です。
 
 ```fortran
 call matching_states_at(reservoir, solver, plane_potential_v, candidates, status, message [, seed, frozen])
@@ -477,8 +510,9 @@ call select_combined_matching_conditions(candidates, previous, inner_field_v_m, 
 | `finite_column` | 面電位が正なら `B`、負なら `C` と、谷の深さの走査で見つかった `A` の全根 |
 | `presheath` | 負なら `C` と `A`、0 V 以上なら `A`・`B_out`（`A` が見つからないときだけ）・`B_nw` |
 | `crossflow`、`crossflow_linear` | 外側を固定した内層：谷の深さの走査で見つかった `A` の全根と、面電位が固定した端の電位より低いときの `C` |
+| `rarefaction` | 面電位が負で、イオンが面の上で音速に達するときの `C` を 1 つ |
 
-- `reservoir` は最新の放出源を `emission` に持つ入力、`solver%closure` が閉じ方を決めます。`seed`（`outer_well_seed`）は外側領域の fold 端の `B_out` を近い谷から継続するときに渡します（ほかの閉じ方では指定不可）。
+- `reservoir` は最新の放出源を `emission` に持つ入力、`solver%closure` が閉じ方を決めます。`seed`（`outer_well_seed`）は外側領域の fold 端の `B_out` を近い谷から継続するときに渡します（ほかの閉じ方では指定不可）。`frozen` は横流れモデルの閉じ方だけで使います（[横流れモデルの候補](#steady-combined)）。
 - 候補がなければ長さ 0 の配列と、`SHEATH_NO_PHYSICAL_SOLUTION` または `SHEATH_NUMERICAL_FAILURE` を返します。有限の走査のため、格子より狭い有効な深さの窓や近接した 2 根は見落とすことがあります（[ソルバーの注意](fortran-api.md#fixed-reservoir-solver)）。
 - `select_combined_matching_conditions` は `previous` と `closure` が異なる候補を使いません。
 - 1 電位あたりの計算時間（release・1 コア）は、有限箱（`column_points = 1025`）で 0.3〜0.5 s、外側領域で枝により 1 s 未満〜約 40 s です（大半は解けない枝の失敗を待つ時間です。[ソルバーの目安](fortran-api.md#fixed-reservoir-solver)）。

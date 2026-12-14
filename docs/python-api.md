@@ -1,14 +1,15 @@
 # Python API リファレンス
 
-Python パッケージ `sheath_model` は、次の **3 つの物理モデル** と補助計算を提供します。数値計算には `ctypes` を通じて共通の Fortran 共有ライブラリを使います。初めに [Python の導入手順](getting-started.md#python-で始める) に従ってインストールしてください。
+Python パッケージ `sheath_model` は、次の **4 つの物理モデル** と補助計算を提供します。数値計算には `ctypes` を通じて共通の Fortran 共有ライブラリを使います。初めに [Python の導入手順](getting-started.md#python-で始める) に従ってインストールしてください。
 
 1. **横流れモデル**（既定）：`solve_crossflow_layer` による内層（壁・谷・端の電位）、`solve_crossflow_exterior` による端から風までの非線形の外側（高さ ÷ 経過時間だけで決まる電位）、`solve_crossflow_sphere` / `solve_crossflow_disk` による球の昼側・円板の上の壁から遠方までの電位、`solve_crossflow_at_wall` による壁電位を指定した内層
 2. **Zhao モデル**（$`J_z = 0`$）：`SheathSolver` による平衡解・プロファイル・局所流束・1 次元速度分布（VDF）・解マップ
 3. **遠方固定モデル（Fixed-Reservoir）**：遠方 0 V の電子分布を固定した分岐判定・有限箱・準中性外側領域付きプロファイル
-4. **補助計算**：定常の仮定の検査と時間依存の平面、斜め磁場と三次元の幾何
+4. **希薄波モデル**：イオンの法線速さが音速より遅い面・負の面（低い太陽、夜側）の壁電位と、イオンの希薄波・シース。`solve_rarefaction_sheath` による浮いた壁、`solve_rarefaction_at_wall` による壁電位を指定した解
+5. **補助計算**：定常の仮定の検査と時間依存の平面、斜め磁場と三次元の幾何
 
 > [!NOTE]
-> Zhao モデルの $`E_H`$ 指定、静的評価、bin 放出源、遠方固定モデルの壁電位指定の解、および粒子シミュレータ結合 API は [Fortran API](fortran-api.md) / [結合 API](coupling.md) で提供しています。
+> Zhao モデルの $`E_H`$ 指定、静的評価、bin 放出源、遠方固定モデルの壁電位指定の解、および粒子シミュレータ結合 API（希薄波モデルの閉じ方を含む）は [Fortran API](fortran-api.md) / [結合 API](coupling.md) で提供しています。
 
 - 物理入力や設定の多くは不変の dataclass です。値を一部だけ変更するときは `dataclasses.replace` が使えます。解はソルバーから取得してください。
 - `SheathSolver` は前回の解を保持せず、異なる入力にそのまま再利用できます。
@@ -34,7 +35,8 @@ Python パッケージ `sheath_model` は、次の **3 つの物理モデル** �
 4. [Part 3：遠方固定モデル](#fixed-reservoir)
 5. [Part 4：定常の仮定の検査と時間発展](#steady-tools)
 6. [Part 5：斜め磁場と三次元の幾何](#steady-geometry)
-7. [Part 6：補助関数とコマンドライン](#補助関数とコマンドライン)
+7. [Part 6：希薄波モデル](#rarefaction-model)
+8. [Part 7：補助関数とコマンドライン](#補助関数とコマンドライン)
 
 ---
 
@@ -51,6 +53,7 @@ Python パッケージ `sheath_model` は、次の **3 つの物理モデル** �
 | **解マップ** | `EquilibriumAtlas`, `AtlasOptions`, `AtlasPoint` |
 | **遠方固定モデル・横流れモデルの入力** | `FixedReservoir`, `MaxwellianElectrons`, `KappaElectrons`, `MaxwellianEmission`, `BinnedEmission`, `EmissionSpectrum`, `lambertian_emission` |
 | **遠方固定モデル診断・求解** | `classify_branch`, `BranchCriterion`, `turning_field_difference`, `solve_finite_column`, `FiniteColumnSolution`, `solve_presheath`, `PresheathSolution`, `OuterWellSeed`, `replacement_targets` |
+| **希薄波モデル** | `solve_rarefaction_sheath`, `solve_rarefaction_at_wall`, `RarefactionWind`, `RarefactionSheath`, `RarefactionProfile` |
 | **定常の仮定の検査** | `steady_outflow_above`, `SteadyOutflow`, `steady_inflow_balance`, `InflowBalance`, `steady_density_lower_bound`, `steady_ion_reflection_bound`, `IonReflectionBound`, `valley_density_upper_bound`, `similarity_drop_lower_bound` |
 | **時間依存の平面** | `solve_connection`, `KineticWind`, `ConnectionOptions`, `ConnectionSolution`, `EnergyBarriers`, `KineticEnergyBudget` |
 | **斜め磁場と三次元の幾何** | `solve_magnetized_connection`, `GyrotropicWind`, `GyrotropicElectrons`, `LambertianSpectrum`, `MagnetizedOptions`, `MagnetizedSolution`, `ReturnResponse`, `reconstruct_column_voltage`, `ColumnVoltage`, `trace_magnetic_connection`, `MagneticConnection`, `BallisticSource`, `ElectronProjection`, `trace_electron_orbit`, `ElectronCrossing`, `SheathTransit`, `PlanarExterior`, `ExteriorFlight`, `maxwellian_gyro_escape`, `GyroEscape`, `linear_spherical_response`, `SphericalResponse`, `planar_charge_mode`, `spherical_charge_mode`, `ModeField` |
@@ -720,9 +723,78 @@ flight = exterior.trace_electron(velocity_mps, launch_time_s, end_time_s=None)  
 
 ---
 
+<a id="rarefaction-model"></a>
+
+## Part 6：希薄波モデル
+
+イオンの法線速さが音速より遅い面と、面から遠ざかる面（低い太陽、夜側）で、負に帯電した壁の電位と、その上のシース・イオンの希薄波を求めます（物理と仮定は [物理モデル：希薄波モデル](model/rarefaction/index.md#rarefaction-model)、横流れモデルとの使い分けは [同じ頁](model/rarefaction/index.md#rarefaction-day-night)）。電位は未擾乱のプラズマを 0 V とします。
+
+### 計算例
+
+月の太陽風（8.7 cm⁻³、12 eV、468 km/s、冷たいイオン）の、太陽高度 2° の面です。2.2 eV の光電子（垂直入射で 64 cm⁻³）を太陽高度の正弦に比例させて放出源にします。
+
+```python
+import math
+from scipy.constants import electron_mass, elementary_charge
+from sheath_model import MaxwellianElectrons, MaxwellianEmission, RarefactionWind, solve_rarefaction_sheath
+
+sine = math.sin(math.radians(2.0))
+wind = RarefactionWind((MaxwellianElectrons(density_m3=8.7e6, temperature_ev=12.0),), ion_speed_mps=468e3 * sine)
+emission = MaxwellianEmission(
+    64e6 * sine * math.sqrt(2 * elementary_charge * 2.2 / electron_mass) / (2 * math.sqrt(math.pi)), 2.2)
+sheath = solve_rarefaction_sheath(wind, emission)
+print(f"Mach {sheath.normal_mach:.3f}: wall {sheath.wall_potential_v:.2f} V, edge {sheath.edge_potential_v:.2f} V, "
+      f"wave head {sheath.wave_speed_mps[-1] / 1e3:.1f} km/s")
+# -> Mach 0.482: wall -23.23 V, edge -6.19 V, wave head 17.5 km/s
+
+profile = sheath.profile(points=5)
+print(profile.height_m.round(1), profile.potential_v.round(2))
+# -> [  0.   47.9 130.2 311.9 737.2] [-23.23  -9.22  -6.73  -6.29  -6.21]
+```
+
+夜側の面は `ion_speed_mps` を負にし、放出源を省きます。太陽高度を変えた例と、壁電位を指定した例は [examples/rarefaction_wall.py](../examples/rarefaction_wall.py) にあります。
+
+### 入力
+
+| クラス | 属性と制約 |
+| --- | --- |
+| `RarefactionWind(electrons, ion_speed_mps, ion_temperature_ev=0.0, ion_pressure_factor=1.0, ion_mass_kg=..., electron_mass_kg=...)` | 未擾乱のプラズマ。`electrons` は `MaxwellianElectrons` の列（1 成分以上、`drift_mps` は 0。$`\kappa`$ 成分は不可）。イオンの密度は電子の密度の和（`wind.ion_density_m3`）。`ion_speed_mps` は未擾乱のイオンの法線速さ [m/s] で、壁向きが正。0 でも負でもよい。`ion_temperature_ev` は非負、`ion_pressure_factor`（イオンの圧力の係数 $`\gamma`$）と質量は正。既定の質量は陽子と電子 |
+| 放出源 `emission` | 省略（`None`）で放出なし。`MaxwellianEmission(flux_m2_s, temperature_ev)` か `BinnedEmission(energy_edges_ev, bin_flux_m2_s)`（[入力クラス](#fixed-inputs)）。壁の実面積あたりの外向きの数流束。bin 源は、bin の中で法線エネルギーあたりの流束が一様として扱い、遠方固定モデルの連続な再構成は使わない。流束が 0 の源は放出なしと同じ |
+
+### 求解関数
+
+| 関数 | 動作 |
+| --- | --- |
+| `solve_rarefaction_sheath(wind, emission=None) -> RarefactionSheath` | 浮いた壁（零電流）の電位と、シースの端・波・流束 |
+| `solve_rarefaction_at_wall(wind, wall_potential_v, emission=None) -> RarefactionSheath` | 壁電位 `wall_potential_v` [V]（負）を指定した解。壁に流れる電流が `net_current_a_m2` に入る（[壁電位を指定した解](model/rarefaction/sheath.md#rarefaction-at-wall)） |
+
+### 結果（`RarefactionSheath`）
+
+| 属性 | 単位・意味 |
+| --- | --- |
+| `wind`, `emission` | 解いた入力（流束 0 の放出源は `None`） |
+| `normal_mach` | 法線マッハ数（未擾乱のイオンの法線速さ ÷ そこでの音速）。1 以上では波ができない |
+| `wall_potential_v`, `edge_potential_v` | 壁電位とシースの端の電位 [V] |
+| `edge_density_m3`, `edge_speed_mps` | 端の密度 [m⁻³] と、端でのイオンの速さ [m/s]（波があるときは端の音速） |
+| `ion_flux_m2_s`, `electron_flux_m2_s`, `emitted_flux_m2_s` | 壁に届くイオン、壁に吸収される風の電子、壁から出て抜ける放出電子の数流束 [m⁻² s⁻¹] |
+| `net_current_a_m2` | 外向き法線に沿う通常の電流 $`e(\Gamma_e - \Gamma_i - \Gamma_{\mathrm{em}})`$ [A/m²]。浮いた壁では 0 |
+| `electron_normalization` | 入力の電子密度に掛かる倍率。未擾乱のプラズマが、吸収されて戻らない電子と抜ける放出電子を含めて中性になるように決まる |
+| `wall_field_v_m` | 壁の外向き電場 [V/m]（負） |
+| `ion_wall_energy_ev` | 壁でのイオン流体の運動エネルギー [eV] |
+| `edge_debye_length_m` | 端の電子の遮蔽で決まる Debye 長 [m]。波の幅（頭の速さ × 経過時間）がこれより十分大きいとき、波を準中性として扱える |
+| `wave_speed_mps`, `wave_potential_v`, `wave_density_m3`, `wave_ion_speed_mps` | 波の標本（257 点）。高さ ÷ 経過時間 [m/s]、電位 [V]、密度 [m⁻³]、イオンの法線速さ [m/s]（壁向きが正）で、先頭が端（0 m/s）、最後が波の頭。最後の点より上は未擾乱のプラズマ。`normal_mach` が 1 以上では空の配列 |
+
+`sheath.profile(points=200, closest=1e-3) -> RarefactionProfile` は、壁から端へ向かうシースを返します。`RarefactionProfile` の属性は `height_m`（壁からの高さ [m]）、`potential_v`、`electric_field_v_m`（外向きが正）、`electron_density_m3`、`ion_density_m3` です。端には有限の高さがないので、点は壁から、壁と端の電位差の `closest` 倍（$`0 <`$ `closest` $`< 1`$）まで近づく所までを、端への電位差が対数で等間隔になるように取ります（[シースの電場](model/rarefaction/sheath.md#rarefaction-sheath-field)）。
+
+### 例外
+
+入力の不正（ドリフトのある電子成分、$`\kappa`$ 成分、正でない密度・温度・質量、`RarefactionWind` でない入力、`profile` の範囲外の引数）は `ValueError` です。解がないとき（放出のある壁の前に谷ができる、壁がプラズマやシースの端より下にならない、放出電子が風の電子を上回る、希薄衝撃波になる。[解がない条件](model/rarefaction/sheath.md#rarefaction-no-solution)）と、数値計算の失敗は `ArithmeticError` で、理由はメッセージに入ります。
+
+---
+
 <a id="補助関数とコマンドライン"></a>
 
-## Part 6：補助関数とコマンドライン
+## Part 7：補助関数とコマンドライン
 
 ### イオン流体補助関数
 

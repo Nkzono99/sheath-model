@@ -2,18 +2,19 @@
 
 電子を放出する平面境界（天体表面や粒子シミュレータの上端面）の上に形成される、**定常プラズマシース**を解くための Fortran ライブラリおよび Python パッケージです。
 
-境界の電位 $`\phi_H`$、電場 $`E_H`$、粒子流束、正味電流、および高さ方向の電位・電場・密度プロファイルを計算します。既定の横流れモデルは、日照面の上の 1 次元シースを、面の上を横切る太陽風の流れを通して遠方の風へつなぎます。
+境界の電位 $`\phi_H`$、電場 $`E_H`$、粒子流束、正味電流、および高さ方向の電位・電場・密度プロファイルを計算します。既定の横流れモデルは、日照面の上の 1 次元シースを、面の上を横切る太陽風の流れを通して遠方の風へつなぎます。太陽が低い面と夜側の面は、希薄波モデルが扱います。
 
 ## できること・モデルの選び方
 
-`sheath-model` には、上流の扱いに応じた **3 つのモデル族** と、粒子シミュレータとの結合があります。
+`sheath-model` には、上流の扱いに応じた **4 つのモデル族** と、粒子シミュレータとの結合があります。
 
 | 用途 | モデルと境界条件 | 得られるもの | 対応言語 | 詳細 |
 | --- | --- | --- | --- | --- |
 | **月の昼側のシースを太陽風までつなぐ**（既定） | **横流れモデル**：遠方の太陽風（電流 0 の Maxwell 分布と高マッハのイオン）を固定し、壁から準中性の端までの内層と、磁化された準中性の外側を、日照面の幾何（球の昼側・円板）でつなぐ | Type A / B / C の零電流解、壁・谷・端の電位、端から風までの外側の電位、壁から月半径の程度の高さまでの電位、端の電子分布 | **Fortran**・**Python**：全機能 | [横流れモデル](docs/model/steady/index.md#steady-connection) |
+| **太陽が低い面・夜側の面の電位を求める** | **希薄波モデル**：イオンの法線速さが音速より遅い、または負の面。負に帯電した壁がイオンを吸い込んでできる希薄波で、未擾乱のプラズマとシースをつなぐ | 壁電位、シースの端の電位・密度、壁に届くイオンの流束、希薄波とシースの電位。<br>・零電流（浮いた壁）<br>・壁電位指定（壁電流が出力）<br>・放出なし、Maxwell・bin 放出源 | **Fortran**・**Python**：全機能 | [希薄波モデル](docs/model/rarefaction/index.md#rarefaction-model) |
 | **準中性の上流へつなぐ標準シースを解く** | **Zhao モデル**：上流（$`z \to \infty`$）で $`\phi = 0`$、$`E = 0`$ の準中性域を仮定し、背景電子の規格化 $`N_e`$ を未知数として解く | Type A / B / C の平衡解・プロファイル・流束・解マップ。<br>・零電流（$`J_z = 0`$）<br>・境界電場指定（$`E_H`$ 指定）<br>・任意電位での静的評価 | **Fortran**：全機能（bin 放出スペクトル含む）<br>**Python**：$`J_z = 0`$（Maxwell 源・VDF 評価含む） | [物理モデル](docs/model/index.md) |
 | **遠方の電子分布を固定して調べる** | **遠方固定モデル**：遠方 0 V の電子分布（複数 Maxwell・$`\kappa`$ 分布）の密度をそのまま固定する | 谷底での分岐判定（Type A / B の境界）、上端 0 V の有限箱解、電子が遠方の分布へ入れ替わる準中性の外側領域付きプロファイル（入れ替わり方は滞在時間比例・距離比例・数を保存する置換から選択、Maxwell・bin 放出源、枝の省略可）。<br>・零電流<br>・壁電位指定（壁電流が出力） | **Fortran**：全機能<br>**Python**：零電流 | [遠方固定モデル](docs/model/fixed/index.md#fixed-reservoir) |
-| **PIC 等の粒子シミュレータと結合する** | **Matching Plane 結合**：計算領域の上端面（$`z = 0`$）を外側のシース（横流れモデル（既定）、Zhao モデル、遠方固定モデル）に接続する | 面の電位・電場・粒子注入／反射条件、流出電子スペクトルからの放出源構築、零電流反復・電場電流の候補選択・checkpoint | **Fortran** | [シミュレータ結合](docs/coupling.md) |
+| **PIC 等の粒子シミュレータと結合する** | **Matching Plane 結合**：計算領域の上端面（$`z = 0`$）を外側のシース（横流れモデル（既定）、希薄波モデル、Zhao モデル、遠方固定モデル）に接続する | 面の電位・電場・粒子注入／反射条件、流出電子スペクトルからの放出源構築、零電流反復・電場電流の候補選択・checkpoint | **Fortran** | [シミュレータ結合](docs/coupling.md) |
 
 ## 横流れモデルの構成と計算例
 
@@ -35,7 +36,7 @@
 
 ### Python
 
-横流れ・Zhao・遠方固定の各モデルと、時間発展・磁場・軌道などの補助計算は、Python から共通の Fortran 共有ライブラリを呼び出します。入力条件を Python で指定し、結果を NumPy 配列で取り出せます。
+横流れ・希薄波・Zhao・遠方固定の各モデルと、時間発展・磁場・軌道などの補助計算は、Python から共通の Fortran 共有ライブラリを呼び出します。入力条件を Python で指定し、結果を NumPy 配列で取り出せます。
 
 Python 3.10 以上を使います。ソースからのインストールには Fortran 2008 コンパイラ（既定は gfortran）が必要です。pip がビルド用の fpm と実行用の NumPy・SciPy を導入します。
 
@@ -57,6 +58,17 @@ print(f"wall {layer.wall_potential_v:.3f} V, valley {layer.minimum_potential_v:.
 # -> wall 3.787 V, valley -4.511 V, edge -4.005 V
 ```
 
+希薄波モデルで、明暗境界の面（イオンの法線速さ 0、放出なし）を解く例です。夜側の面は `ion_speed_mps` を負にします（[希薄波モデル](docs/model/rarefaction/index.md#rarefaction-example)）。
+
+```python
+from sheath_model import MaxwellianElectrons, RarefactionWind, solve_rarefaction_sheath
+
+wind = RarefactionWind((MaxwellianElectrons(density_m3=8.7e6, temperature_ev=12.0),), ion_speed_mps=0.0)
+sheath = solve_rarefaction_sheath(wind)
+print(f"wall {sheath.wall_potential_v:.2f} V, edge {sheath.edge_potential_v:.2f} V")
+# -> wall -46.13 V, edge -11.91 V
+```
+
 Zhao モデルで Type A（太陽高度 60°、無ドリフト）を解く例です（[examples/fixed_entry.py](examples/fixed_entry.py) も同じモデルの例です）。
 
 ```python
@@ -76,6 +88,7 @@ Fortran 2008（submodule 対応）コンパイラと [fpm](https://fpm.fortran-l
 ```bash
 fpm run --example steady_sphere      # 横流れモデル（上の Python 例と同じ条件）
 fpm run --example steady_cold_wind   # 冷たい風の Type B と、端から風までの外側の電位
+fpm run --example rarefaction_wall   # 希薄波モデル（低い太陽、明暗境界、夜側）
 fpm run --example fixed_entry        # Zhao モデル
 ```
 
@@ -97,7 +110,7 @@ sheath-model = { git = "https://github.com/Nkzono99/sheath-model.git", tag = "v0
 | --- | --- |
 | 環境構築、最初の計算、プロジェクトへの組み込み方 | [導入と最初の計算](docs/getting-started.md) |
 | 単位、座標・符号の規約、エラー処理、解の保証範囲 | [共通の規約](docs/conventions.md) |
-| 物理仮定、基礎方程式、Type A/B/C、横流れモデル・Zhao モデル・遠方固定モデル、適用範囲 | [物理モデル](docs/model/index.md) |
+| 物理仮定、基礎方程式、Type A/B/C、横流れモデル・希薄波モデル・Zhao モデル・遠方固定モデル、適用範囲 | [物理モデル](docs/model/index.md) |
 | 仮定が結果に効く箇所、Zhao モデルと遠方固定モデルの関係、上空の閉じ方への依存、現実の環境への読み方 | [仮定と解釈](docs/interpretation.md) |
 | Fortran の全型・手続き・オプションの詳細仕様 | [Fortran API リファレンス](docs/fortran-api.md) |
 | Python の全クラス・関数・CLI の詳細仕様 | [Python API リファレンス](docs/python-api.md) |

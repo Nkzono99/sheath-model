@@ -1,10 +1,12 @@
 """Sheath models above an electron-emitting surface in a flowing plasma.
 
-Three model families share the input types:
+Four model families share the input types:
 
 * the cross-flow model (default): a steady sheath over a sunlit sphere or disk, connected to
   the solar wind through a magnetized exterior whose flow across the field carries the
   disturbance off the sunlit face;
+* the rarefaction model: a negative wall that the ions approach slower than sound or recede
+  from (low sun, night side), fed through an ion rarefaction wave;
 * the fixed-reservoir model: the far electron distribution is held fixed, closed by a
   finite column or a quasineutral outer region with electron replacement;
 * the Zhao model: the background normalization is solved for a semi-infinite sheath.
