@@ -283,7 +283,7 @@ fpm run --example presheath_point --profile release -- 8.7e6 12 405300 405300 0 
 | --- | --- |
 | [steady_type_maps.csv](figures/data/steady_type_maps.csv) | 格子点ごとの地図の名前（`family`）・座標（`x`, `y`）。非線形の条件の形（`nonlinear`）、戻ってきた放出電子があるか（`returned`）、壁・最低・端の電位（`wall_v`, `minimum_v`, `edge_v`）、`ion_density_change`、解が返らないときのメッセージ（`nonlinear_error`）。非線形の外側が返ったか（`exterior`：1 が返った、0 が返らない）、その誤差の指標（`density_error`, `pressure_error_v`）と最低電位（`exterior_minimum_v`）、メッセージ（`exterior_error`）。線形の条件の形と電位（`linear`, `linear_wall_v`, `linear_minimum_v`, `linear_edge_v`）、メッセージ（`linear_error`） |
 
-[examples/steady_type_maps.py](../examples/steady_type_maps.py) が Python の実装で格子点ごとに解き、CSV と図を書き出します。計算ノードの 56 並列で約 3 分かかりました（1 点あたり、2 つの条件の内層と非線形の外側を合わせて 5〜30 s）。`--reuse` を付けると保存済みの CSV から図だけを描き直します。図の文字には日本語フォント（BIZ UDPGothic、Noto Sans JP などのいずれか）が必要です。
+[examples/steady_type_maps.py](../examples/steady_type_maps.py) が Python API から Fortran の解法を呼び、格子点ごとの結果を CSV と図に書き出します。`--reuse` を付けると保存済みの CSV から図だけを描き直します。図の文字には日本語フォント（BIZ UDPGothic、Noto Sans JP などのいずれか）が必要です。
 
 ```bash
 python examples/steady_type_maps.py --workers 8

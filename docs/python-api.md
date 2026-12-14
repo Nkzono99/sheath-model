@@ -1,6 +1,6 @@
 # Python API リファレンス
 
-Python パッケージ `sheath_model` は NumPy / SciPy による独立実装で、次の **3 つの物理モデル** と補助計算を提供します。
+Python パッケージ `sheath_model` は 次の **3 つの物理モデル** と補助計算を提供します。
 
 1. **横流れモデル**（既定）：`solve_crossflow_layer` による内層（壁・谷・端の電位）、`solve_crossflow_exterior` による端から風までの非線形の外側（高さ ÷ 経過時間だけで決まる電位）、`solve_crossflow_sphere` / `solve_crossflow_disk` による球の昼側・円板の上の壁から遠方までの電位、`solve_crossflow_at_wall` による壁電位を指定した内層
 2. **Zhao モデル**（$`J_z = 0`$）：`SheathSolver` による平衡解・プロファイル・局所流束・1 次元速度分布（VDF）・解マップ
@@ -75,7 +75,11 @@ Python パッケージ `sheath_model` は NumPy / SciPy による独立実装で
 
 ## Part 1：横流れモデル（既定）
 
-日照面の上の定常シースを、磁化された外側を通して太陽風へつなぐモデルです（物理と仮定は [物理モデル：横流れモデル](model/steady/index.md#steady-connection)）。壁から準中性の端までの内層は `solve_crossflow_layer` が解き、`solve_crossflow_exterior` は端から風までの非線形の外側（高さ ÷ 経過時間だけで決まる電位）を、`solve_crossflow_sphere` / `solve_crossflow_disk` は球の昼側・円板の幾何で、端から遠方までの外側を加えます。`solve_crossflow_at_wall` は、零電流解の外側を固定したまま、壁電位を指定した内層を解きます。同じ物理・既定値の Fortran 版は [Fortran API 第 9 節](fortran-api.md#steady-connection) です。
+この節の計算は `ctypes` を通じて [Fortran の横流れモデル](fortran-api.md#steady-connection) を呼びます。[導入手順](getting-started.md#python-で始める) に従って共有ライブラリをビルドしてください。読み込めない場合は `ImportError` が発生します。
+
+球と円板の解 `CrossflowSheath` は、高さを指定して再評価するために Fortran の解を保持します。最後の参照がなくなるとこの領域は解放されます。返された NumPy 配列は独立したコピーで、解放後も使えます。配列を編集しても次の評価には反映されません。解そのものは pickle に保存できないため、保存やプロセス間の受け渡しには入力条件や必要な配列を使ってください。
+
+日照面の上の定常シースを、磁化された外側を通して太陽風へつなぐモデルです（物理と仮定は [物理モデル：横流れモデル](model/steady/index.md#steady-connection)）。壁から準中性の端までの内層は `solve_crossflow_layer` が解き、`solve_crossflow_exterior` は端から風までの非線形の外側（高さ ÷ 経過時間だけで決まる電位）を、`solve_crossflow_sphere` / `solve_crossflow_disk` は球の昼側・円板の幾何で、端から遠方までの外側を加えます。`solve_crossflow_at_wall` は、零電流解の外側を固定したまま、壁電位を指定した内層を解きます。
 
 ### 計算例
 

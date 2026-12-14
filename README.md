@@ -35,7 +35,7 @@
 
 ### Python
 
-Python 3.10 以上が必要です（NumPy・SciPy が自動で入ります）。
+Python 3.10 以上と、ソースからのインストールには Fortran 2008 コンパイラ（既定は gfortran）が必要です。横流れモデルは Python から Fortran の共有ライブラリを呼びます。pip がビルド用の fpm と実行用の NumPy・SciPy を導入します。
 
 ```bash
 python -m pip install -e .

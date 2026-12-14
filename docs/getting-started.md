@@ -127,13 +127,15 @@ gfortran host.o /path/to/sheath-model-install/lib/libsheath-model.a -o host
 
 - Python 3.10 以上
 - 依存パッケージ（NumPy・SciPy）はインストール時に自動で入ります。
-- Python パッケージは Fortran 実装とは独立した純 Python（NumPy / SciPy）実装です。
+- ソースからのインストールには `submodule` を扱える Fortran 2008 コンパイラが必要です。既定は `gfortran` で、環境変数 `FC` で指定できます。pip のビルド環境に fpm 0.12 以上が自動で入ります。
 
 リポジトリ直下でインストールします。
 
 ```bash
 python -m pip install -e .
 ```
+
+横流れモデルはインストール時に作る共有ライブラリを読み込みます。編集可能なインストールでも、`src/` や `bindings/` の Fortran コードを変えた後は上のコマンドを再実行してください。ビルド済みのホイールを使う場合は、Python の版と実行環境に合うものを選び、コンパイラのランタイムライブラリを利用できるようにします。
 
 図の描画スクリプト（`examples/plot_*.py`）を使う場合は、`plot` オプション付きで Matplotlib も導入します。
 
