@@ -119,6 +119,16 @@ program test_rarefaction_night
   call near(s%edge_potential_v, -12.04747586_dp, 1.e-6_dp, 'Maxwellian edge with secondaries')
   call near(s%secondary_yield, 0.83603260_dp, 1.e-7_dp, 'Maxwellian mean yield')
   if (s%minimum_potential_v /= s%wall_potential_v) error stop 'Maxwellian wall below the limit'
+  ! With a Maxwellian wind the sheath below the edge does not depend on the ion speed: far past the
+  ! terminator the sonic point lies close to the wall, where the sound speed changes fast.
+  wind%ion_speed_mps = -speed*sin(75*pi/180)
+  call solve_rarefaction_sheath(wind, other, status, message)
+  call ok()
+  call near(other%wall_potential_v, -184.371588_dp, 1.e-5_dp, 'Maxwellian wall far past the terminator')
+  call near(other%wall_potential_v - other%edge_potential_v, s%wall_potential_v - s%edge_potential_v, 1.e-6_dp, &
+      'Maxwellian drop far past the terminator')
+  if (other%minimum_potential_v /= other%wall_potential_v) error stop 'Maxwellian wall far past the terminator'
+  wind%ion_speed_mps = 0.0_dp
   wind%secondaries%peak_yield = 4.0_dp
   call solve_rarefaction_sheath(wind, other, status, message)
   call ok()
