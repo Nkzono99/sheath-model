@@ -18,12 +18,12 @@ module sheath_model_projected
 
   public :: projection_weights, disk_projection_weights, sphere_projection_weights
 
-  !> Defaults of the steady geometry: the lunar radius [m], the E cross B drift of a 468 km/s solar wind at 45
-  !! degrees to the field (a typical Parker angle at 1 au) [m/s], and the Sun at the zenith of the representative
-  !! point.
+  !> Defaults of the steady geometry: the lunar radius [m], and a 468 km/s solar wind from the Sun at 45 degrees to
+  !! the field (a typical Parker angle at 1 au). Its E cross B drift is 468 km/s sin 45 [m/s], and the representative
+  !! point, whose normal is along the field, sees the Sun 45 degrees from the zenith (cosine).
   real(dp), parameter, public :: STEADY_DEFAULT_RADIUS_M = 1737.4e3_dp
   real(dp), parameter, public :: STEADY_DEFAULT_TRANSVERSE_SPEED_MPS = 468.0e3_dp*0.70710678118654752_dp
-  real(dp), parameter, public :: STEADY_DEFAULT_SOLAR_COSINE = 1.0_dp
+  real(dp), parameter, public :: STEADY_DEFAULT_SOLAR_COSINE = 0.70710678118654752_dp
 
   !> For n positive front speeds, n+1 states from the edge to the wind.
   !! Dot mean with a piecewise constant planar similarity solution to
@@ -112,7 +112,10 @@ contains
   !! with incidence already included. Freeze the outgoing spectrum over
   !! the cap and reduce each mode by its flux across the translated cap.
   !! The geometry defaults to the STEADY_DEFAULT_* values; exterior is as
-  !! for solve_steady_disk.
+  !! for solve_steady_disk. A wind from the Sun at speed V and angle theta
+  !! to the field has the transverse speed V sin(theta), the normal speed
+  !! V cos(theta) and solar_cosine cos(theta); the three inputs are not
+  !! tied to each other here.
   subroutine solve_steady_sphere(input, result, status, message, radius_m, transverse_speed_mps, solar_cosine, exterior)
     type(fixed_reservoir_input), intent(in) :: input
     type(steady_sheath), intent(out) :: result

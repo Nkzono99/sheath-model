@@ -19,11 +19,12 @@ from .branch import BinnedEmission, FixedReservoir, MaxwellianEmission
 from .steady_exterior import SteadyExterior, _exterior_of_layer
 from .valley import InnerLayer, _Valley, _nodes, _panels, solve_steady_layer
 
-#: Defaults of the steady geometry: the lunar radius [m], the E cross B drift of a 468 km/s solar wind
-#: at 45 degrees to the field (a typical Parker angle at 1 au) [m/s], and the Sun at the zenith.
+#: Defaults of the steady geometry: the lunar radius [m], and a 468 km/s solar wind from the Sun at 45
+#: degrees to the field (a typical Parker angle at 1 au). Its E cross B drift is 468 km/s sin 45 [m/s], and
+#: the point whose normal is along the field sees the Sun 45 degrees from the zenith (cosine).
 STEADY_DEFAULT_RADIUS_M = 1737.4e3
 STEADY_DEFAULT_TRANSVERSE_SPEED_MPS = 468e3 * math.sqrt(.5)
-STEADY_DEFAULT_SOLAR_COSINE = 1.
+STEADY_DEFAULT_SOLAR_COSINE = math.sqrt(.5)
 
 
 @dataclass(frozen=True)
@@ -458,7 +459,11 @@ def solve_steady_sphere(reservoir: FixedReservoir, emission: MaxwellianEmission 
     while neglecting variations of the local sheath and nightside sources.
     Heights are measured along the field, not along every radial normal.
     The geometry defaults to the STEADY_DEFAULT_* values (lunar radius,
-    330.9 km/s, Sun at the zenith); exterior is as for solve_steady_disk.
+    330.9 km/s, Sun 45 degrees from the zenith: one wind from the Sun at 45
+    degrees to the field); exterior is as for solve_steady_disk. A wind
+    from the Sun at speed V and angle theta to the field has the transverse
+    speed V sin(theta), the normal speed V cos(theta) and solar_cosine
+    cos(theta); the three inputs are not tied to each other here.
     """
     if not 0 < solar_cosine <= 1:
         raise ValueError("require the cosine of a dayside solar zenith angle in (0, 1]")

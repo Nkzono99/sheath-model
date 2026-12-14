@@ -20,7 +20,7 @@ program steady_sphere
   wind%emission = maxwellian_emission(1.0_dp, 2.2_dp)
   wind%emission = wind%emission%with_outward_flux(36e-6_dp/qe, me)
 
-  ! Lunar radius, 330.9 km/s transverse drift and the Sun at the zenith unless given.
+  ! Lunar radius, 330.9 km/s transverse drift and the Sun 45 degrees from the zenith unless given.
   call solve_steady_sphere(wind, sheath, status, message)
   if (status /= SHEATH_OK) error stop trim(message)
   print '(a,f8.3,a,f8.3,a,f6.2,a,f8.3,a)', 'wall ', sheath%layer%wall_potential_v, ' V, valley ', &
