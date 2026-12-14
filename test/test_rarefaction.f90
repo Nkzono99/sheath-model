@@ -200,8 +200,15 @@ program test_rarefaction
   if (abs(above%emitted_flux_m2_s/sum(bins) - 1) > 1.e-12_dp) error stop 'binned emitted flux'
   if (abs(above%electron_flux_m2_s/(above%ion_flux_m2_s + above%emitted_flux_m2_s) - 1) > 1.e-11_dp) &
       error stop 'binned balance'
+  ! Rebuilding at the final wall must reproduce the normalization and wave after the floating-wall trials.
+  call solve_rarefaction_at_wall(wind, above%wall_potential_v, held, status, message)
+  call ok()
+  call same(held%electron_normalization, above%electron_normalization, 'binned normalization')
+  call same(held%edge_debye_length_m, above%edge_debye_length_m, 'binned screening')
+  if (any(held%wave_density_m3 /= above%wave_density_m3)) error stop 'binned wave at the floating wall'
   call rarefaction_sheath_profile(wind, above, p, status, message, points=400, closest=1.e-2_dp)
   call ok()
+  call same(p%electric_field_v_m(1), above%wall_field_v_m, 'binned profile at the wall')
   do i = 7, 399
     charge = qe*(p%ion_density_m3(i) - p%electron_density_m3(i))
     change = (p%electric_field_v_m(i + 1)**2 - p%electric_field_v_m(i - 1)**2)/(p%potential_v(i + 1) - p%potential_v(i - 1))
