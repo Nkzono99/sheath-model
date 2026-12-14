@@ -758,6 +758,29 @@ contains
     end if
   end function beta_share
 
+  ! Fraction reflected above the minimum, I_c(1/2, a), where c = 1 - x. For small integer
+  ! and half-integer a the beta recurrence terminates at sqrt(c) or 2 asin(sqrt(c))/pi.
+  ! Evaluate the remaining polynomial in x by Horner's rule, keeping both tails explicit.
+  pure real(dp) function reflected_share(a, normalization, x, complement) result(value)
+    real(dp), intent(in) :: a, normalization, x, complement
+    real(dp) :: polynomial, power
+    integer :: j
+    if (a > 8.0_dp .or. 2*a /= aint(2*a)) then
+      value = 1.0_dp - beta_share(a, normalization, x, complement)
+      return
+    end if
+    polynomial = 1.0_dp
+    do j = 1, int(a) - 1
+      power = a - j
+      polynomial = 1.0_dp + x*(power - 0.5_dp)/power*polynomial
+    end do
+    if (a == aint(a)) then
+      value = sqrt(complement)*polynomial
+    else
+      value = (2.0_dp/pi)*(atan2(sqrt(complement), sqrt(x)) + sqrt(complement*x)*polynomial)
+    end if
+  end function reflected_share
+
   pure real(dp) function beta_fraction(a, b, x) result(value)
     real(dp), intent(in) :: a, b, x
     real(dp), parameter :: floor_value = 1.0e-300_dp
@@ -813,12 +836,12 @@ contains
     if (present(slope)) slope = 0
     do i = 1, size(e%density)
       if (e%kappa(i) /= 0.0_dp) then
-        ! The inward half at this potential, and its share with the energy to reach the lowest potential.
+        ! The inward half at this potential, and the fraction that returns.
         kappa = e%kappa(i)
         reach = e%spread(i) - e%wall_v
         gain = max(potential_v - e%wall_v, 0.0_dp)
         amplitude = 0.5_dp*e%scale*e%density(i)*exp((0.5_dp - kappa)*log(1.0_dp - potential_v/e%spread(i)))
-        part = amplitude*(2.0_dp - beta_share(kappa - 0.5_dp, e%beta(i), (e%spread(i) - potential_v)/reach, gain/reach))
+        part = amplitude*(1.0_dp + reflected_share(kappa - 0.5_dp, e%beta(i), (e%spread(i) - potential_v)/reach, gain/reach))
         density = density + part
         if (present(slope)) then
           ! The electrons that turn at this potential are those that just pass the lowest one.
@@ -954,7 +977,7 @@ contains
       reach = e%spread(i) - e%wall_v
       gain = max(potential_v - e%wall_v, 0.0_dp)
       part = 0.5_dp*e%scale*e%density(i)*exp((0.5_dp - kappa)*log(1.0_dp - potential_v/e%spread(i)))* &
-          (2.0_dp - beta_share(kappa - 0.5_dp, e%beta(i), (e%spread(i) - potential_v)/reach, gain/reach))
+          (1.0_dp + reflected_share(kappa - 0.5_dp, e%beta(i), (e%spread(i) - potential_v)/reach, gain/reach))
       value = value + ((e%spread(i) - potential_v)*part - &
           2.0_dp*(kappa - 1.0_dp)*e%scale*e%floor_flux(i)*sqrt(gain))/(kappa - 1.5_dp)
     end do

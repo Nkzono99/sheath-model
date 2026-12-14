@@ -3,6 +3,7 @@ import unittest
 
 import numpy as np
 from scipy.integrate import quad
+from scipy.special import betainc
 
 from sheath_model import (
     BinnedEmission, FixedEntryParams, KappaElectrons, MaxwellianElectrons, MaxwellianEmission, RarefactionSecondaries,
@@ -32,6 +33,28 @@ class RarefactionNightTest(unittest.TestCase):
         maxwellian = solve_rarefaction_sheath(
             RarefactionWind((MaxwellianElectrons(DENSITY, 12.0),), ion_speed_mps=-SPEED))
         self.assertLess(sheath.wall_potential_v, maxwellian.wall_potential_v)
+
+    def test_kappa_reflected_fraction(self):
+        # Compare the short beta recurrence and its general fallback over a whole profile.
+        for kappa in (1.55, 2., 2.5, 3., 3.25, 4.5, 6., 8., 8.5, 9.):
+            with self.subTest(kappa=kappa):
+                wind = RarefactionWind((KappaElectrons(DENSITY, 8., kappa),), ion_speed_mps=1.6e5)
+                s = solve_rarefaction_at_wall(wind, -70.)
+                profile = s.profile(points=90, closest=1.e-3)
+                phi = profile.potential_v
+                scale = 8. * kappa
+                inward = 0.5 * s.electron_normalization * DENSITY * (1 - phi / scale)**(0.5 - kappa)
+                reflected = betainc(0.5, kappa - 0.5, np.maximum(0., (phi + 70.) / (scale + 70.)))
+                np.testing.assert_allclose(profile.electron_density_m3, inward * (1 + reflected), rtol=2.e-12)
+
+    def test_kappa_limit_transition(self):
+        # Independent simultaneous solutions of the sonic, current and (at the limit) zero-field conditions.
+        for past, wall, limited in ((47.67, -535.29323646, True), (47.68, -536.12940424, False),
+                                    (90., -1781.08817846, False)):
+            with self.subTest(past=past):
+                s = solve_rarefaction_sheath(night(past, kappa=3.), secondaries=RarefactionSecondaries(1.2))
+                self.assertEqual(s.minimum_potential_v < s.wall_potential_v, limited)
+                self.assertAlmostEqual(s.wall_potential_v, wall, delta=5.e-6)
 
     def test_secondaries_below_the_limit(self):
         wind, secondaries = night(30), RarefactionSecondaries(1.0)
