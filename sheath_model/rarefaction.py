@@ -18,7 +18,6 @@ from dataclasses import dataclass, replace
 import math
 
 import numpy as np
-from scipy.integrate import solve_ivp
 from scipy.optimize import brentq
 from scipy.special import erf, roots_legendre
 
@@ -187,33 +186,41 @@ def _wave(wind, electrons):
     """Simple wave from the unperturbed plasma down to the sonic point.
 
     Along the wave the ion speed toward the wall v and the density obey
-    dv = -c dn / n, with the electron density a function of the potential.
-    Returns the edge potential and speed and the sampled wave, or None for
-    the wave when the unperturbed flow is already sonic.
+    dv = -c dn / n, with the electron density a function of the potential,
+    so v is a quadrature over the potential. Returns the edge potential and
+    speed, the sound speed of the unperturbed plasma and the sampled wave,
+    or None for the wave when the unperturbed flow is already sonic.
     """
     head = float(_sound_speed(wind, electrons, 0.))
     if wind.ion_speed_mps >= head:
         return 0., wind.ion_speed_mps, head, None
+    nodes, weights = roots_legendre(16)
+    nodes, weights = .5 * (1 + nodes), .5 * weights
 
-    def rate(depth, speed):
-        return _sound_speed(wind, electrons, -depth) * electrons.slope(-depth) / electrons.density(-depth)
+    def gain(start, stop):
+        depth = start + (stop - start) * nodes
+        rate = _sound_speed(wind, electrons, -depth) * electrons.slope(-depth) / electrons.density(-depth)
+        return (stop - start) * float(weights @ rate)
 
-    def sonic(depth, speed):
-        return speed[0] - _sound_speed(wind, electrons, -depth)
-
-    sonic.terminal, sonic.direction = True, 1.
     limit = -electrons.wall_v * (1 - 1.e-12)
-    path = solve_ivp(rate, (0., limit), [wind.ion_speed_mps], method="DOP853", events=sonic,
-                     dense_output=True, rtol=1.e-12, atol=1.e-12 * head)
-    if not path.success or not path.t_events[0].size:
-        raise ArithmeticError("the ions do not reach the sound speed above the wall potential")
-    edge = float(path.t_events[0][0])
-    depth = edge * np.linspace(0., 1., 257)[::-1]
-    speed = path.sol(depth)[0]
-    speed[0], speed[-1] = float(path.y_events[0][0, 0]), wind.ion_speed_mps
+    step = .25 * float(np.min(electrons.temperature_ev))
+    start, speed = 0., wind.ion_speed_mps
+    while True:
+        stop = min(start + step, limit)
+        reached = speed + gain(start, stop)
+        if reached >= _sound_speed(wind, electrons, -stop):
+            break
+        if stop == limit:
+            raise ArithmeticError("the ions do not reach the sound speed above the wall potential")
+        start, speed = stop, reached
+    edge = brentq(lambda depth: speed + gain(start, depth) - float(_sound_speed(wind, electrons, -depth)),
+                  start, stop, xtol=1.e-14 * step, rtol=8 * np.finfo(float).eps)
+    depth = edge * np.linspace(0., 1., 257)
+    speed = wind.ion_speed_mps + np.r_[0., np.cumsum([gain(a, b) for a, b in zip(depth[:-1], depth[1:])])]
     sound = _sound_speed(wind, electrons, -depth)
+    speed[-1] = sound[-1]
+    depth, speed, sound = depth[::-1], speed[::-1], sound[::-1]
     similarity = sound - speed
-    similarity[0] = 0.
     if np.any(np.diff(similarity) <= 0):
         raise ArithmeticError("the wave steepens into a rarefaction shock, which this model does not resolve")
     return -edge, float(speed[0]), head, (similarity, -depth, electrons.density(-depth), speed)
