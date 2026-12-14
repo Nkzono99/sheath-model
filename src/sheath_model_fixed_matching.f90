@@ -20,7 +20,7 @@ module sheath_model_fixed_matching
   use sheath_model_valley, only: inner_layer, solve_crossflow_layer
   use sheath_model_frozen, only: crossflow_wall_state, steady_states_from_table, edge_inward_table
   use sheath_model_rarefaction, only: rarefaction_input, rarefaction_sheath, rarefaction_profile, &
-      solve_rarefaction_sheath, solve_rarefaction_at_wall, rarefaction_sheath_profile
+      solve_rarefaction_sheath, solve_rarefaction_at_wall, sample_rarefaction_profile
   use sheath_model_quadrature, only: sort_unique
   use sheath_model_selection, only: select_combined_candidate
   implicit none
@@ -758,8 +758,8 @@ contains
           plane, field, lowest, ok)
     else if (trim(solver%closure) == 'rarefaction') then
       call rarefaction_wind(reservoir, wind, status, message)
-      if (status == SHEATH_OK) call rarefaction_sheath_profile(wind, wave, sheath, status, message, points=513, &
-          closest=1.0e-4_dp)
+      if (status == SHEATH_OK) call sample_rarefaction_profile(wind, wave, sheath, status, message, points=513, &
+          closest=1.0e-4_dp, height_limit=plane_height_m)
       if (status /= SHEATH_OK) then
         message = 'Surface sheath: '//trim(message)
         return
@@ -783,7 +783,8 @@ contains
       ! The electrons that turn below the plane are those of the surface root, scaled and without drift.
       scaled = reservoir
       scaled%electrons = surface%electrons
-      call plane_source_from_surface(scaled, wall, plane, lowest, self%reservoir, status, message)
+      call plane_source_from_surface(scaled, wall, plane, lowest, self%reservoir, status, message, &
+          photo_subdivisions=4)
       self%reservoir%electrons = reservoir%electrons
     else
       call plane_source_from_surface(reservoir, wall, plane, lowest, self%reservoir, status, message)
@@ -997,17 +998,19 @@ contains
   !! electrons clustered toward the cut, and for a Maxwellian, bins growing from T/256 to 48 T above the cut.
   !! With table_edges and table_flux (a cross-flow root's exterior_inward_* table) the turning electrons come from that
   !! table instead of the far components.
-  subroutine plane_source_from_surface(reservoir, wall, plane, lowest, input, status, message, table_edges, table_flux)
+  subroutine plane_source_from_surface(reservoir, wall, plane, lowest, input, status, message, table_edges, table_flux, &
+      photo_subdivisions)
     type(fixed_reservoir_input), intent(in) :: reservoir
     real(dp), intent(in) :: wall, plane, lowest
     type(fixed_reservoir_input), intent(out) :: input
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
     real(dp), intent(in), optional :: table_edges(:), table_flux(:)
+    integer, intent(in), optional :: photo_subdivisions
     type(fixed_orbits) :: model
     real(dp), allocatable :: edges(:), shifted(:), flux(:)
     real(dp) :: unit, shift, cut, next
-    integer :: i, n
+    integer :: i, n, subdivisions
 
     input = reservoir
     call model%initialize(reservoir, 24)
@@ -1032,7 +1035,15 @@ contains
       end if
       edges = [edges, cut, shifted]
     else
-      edges = [edges, cut, (cut + model%emission%temperature*2.0_dp**i, i=-8, 5), cut + 48.0_dp*model%emission%temperature]
+      ! A coarse Maxwellian tail shifts the sonic edge on a low-sun rarefaction.
+      ! Refine that tail alone; retain the original knots for the other closures.
+      if (present(photo_subdivisions)) then
+        subdivisions = photo_subdivisions
+        edges = [edges, cut, (cut + model%emission%temperature*2.0_dp**(real(i, dp)/subdivisions), &
+            i=-8*subdivisions, 5*subdivisions), cut + 48.0_dp*model%emission%temperature]
+      else
+        edges = [edges, cut, (cut + model%emission%temperature*2.0_dp**i, i=-8, 5), cut + 48.0_dp*model%emission%temperature]
+      end if
     end if
     edges = sort_unique(edges)
     n = size(edges) - 1

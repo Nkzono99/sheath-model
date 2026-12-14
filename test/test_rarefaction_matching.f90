@@ -176,6 +176,27 @@ program test_rarefaction_matching
   call from_wall%initialize_from_wall(reservoir, solver, 1.e5_dp, status, message)
   if (status /= SHEATH_INVALID_ARGUMENT) error stop 'plane above the sampled sheath'
 
+  ! A thin cell with weak illumination. Compare against the wall solution to first
+  ! order in height, independently of the tabulated emission at the matching plane.
+  other = reservoir
+  sine = sin(3*pi/180)
+  other%ion_entry_speed_mps = 405299.88897_dp*sine
+  other%ion_temperature_ev = 0.1_dp
+  other%electrons = [maxwellian_electrons(8.7e6_dp, 12.0_dp, 0.0_dp)]
+  other%emission = maxwellian_emission(64.e6_dp*sine, 2.2_dp)
+  call iteration%initialize(other, solver, status, message, branch='C')
+  call ok('grazing wall')
+  plane = iteration%conditions()
+  height = 0.000998_dp
+  call from_wall%initialize_from_wall(other, solver, height, status, message)
+  call ok('grazing matching plane with default tolerance')
+  seen = from_wall%conditions()
+  if (abs(seen%plane_potential_v - (plane%plane_potential_v - height*plane%plane_field_v_m)) > 1.e-4_dp) &
+      error stop 'grazing plane potential'
+  if (abs(seen%net_current_a_m2) > 1.e-9_dp*qe*seen%electron_inward_flux_m2_s) error stop 'grazing current'
+  call from_wall%initialize_from_wall(other, solver, height, status, message, potential_tolerance_v=1.e-9_dp)
+  if (status /= SHEATH_NUMERICAL_FAILURE) error stop 'strict plane consistency'
+
   ! Inputs and branches outside the closure.
   call iteration%initialize(reservoir, solver, status, message, branch='A')
   if (status /= SHEATH_INVALID_ARGUMENT) error stop 'branch A'

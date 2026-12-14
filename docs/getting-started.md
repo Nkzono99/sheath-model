@@ -96,7 +96,7 @@ end program quickstart
 
 ```toml
 [dependencies]
-sheath-model = { git = "https://github.com/Nkzono99/sheath-model.git", tag = "v0.7.0" }
+sheath-model = { git = "https://github.com/Nkzono99/sheath-model.git", tag = "v0.8.0" }
 ```
 
 > [!NOTE]
@@ -142,14 +142,18 @@ Python パッケージは、4 つのモデルと補助計算に共通の Fortran
 
 <a id="crossflow-openmp"></a>
 
-GNU Fortran で横流れの計算を並列化する場合は、インストール時に OpenMP を有効にします。既定のビルドは逐次実行です。次は 8 コアを使える環境での例です。
+GNU Fortran で日変化・横流れ・希薄波の計算を並列化するには、Fortran では `fpm build --profile release --flag "-fopenmp"` を使い、Python ではインストール時に OpenMP を有効にします。既定のビルドは逐次実行です。次は 8 コアを使える環境での例です。
 
 ```bash
 FFLAGS="-O3 -fopenmp" python -m pip install -e .
 export OMP_NUM_THREADS=8
 ```
 
-`solve_crossflow_exterior` は 1 件の外側の軌道を高度ごとに、`solve_crossflow_exteriors` は複数件を条件ごとに並列に解きます。割り当てられたコア数に合わせてスレッド数を選んでください。
+割り当てられたコア数に合わせてスレッド数を選んでください。
+
+- `solve_diurnal_cycle` は太陽高度が完全に一致する時刻で解を共有し、入力順に返します。通常は異なる高度を並列に解きます。分布も求め、日照のある高度が 1 種類だけなら、その高度での外側の計算にスレッドを使います。
+- `solve_crossflow_exterior` は 1 件の外側の軌道を高度ごとに、`solve_crossflow_exteriors` は複数件を条件ごとに並列に解きます。
+- 希薄波のシース全体の分布を求めるときは、高さを電位区間ごとに並列に積分し、壁から順に足し合わせます。
 
 図の描画スクリプト（`examples/plot_*.py`）を使う場合は、`plot` オプション付きで Matplotlib も導入します。
 

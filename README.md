@@ -72,9 +72,9 @@ print(f"wall {sheath.wall_potential_v:.2f} V, edge {sheath.edge_potential_v:.2f}
 # -> wall -46.13 V, edge -11.91 V
 ```
 
-昼夜を通して求める場合は、[地方太陽時を指定する例](docs/python-api.md#diurnal)の `solve_diurnal_cycle` を使います。各時刻の解は独立です。太陽高度を直接指定する場合は `solve_diurnal_sheath` を使います。
+昼夜を通して求める場合は、[地方太陽時を指定する例](docs/python-api.md#diurnal)の `solve_diurnal_cycle` を使います。各時刻の解は独立で、[OpenMP を有効にしたビルド](docs/getting-started.md#crossflow-openmp)では異なる太陽高度を並列に解けます。太陽高度を直接指定する場合は `solve_diurnal_sheath` を使います。
 
-> **v0.7.0 からの変更**　浮遊電位の計算では、光電子の放出が強いと壁の前に電位の谷ができ、一部の電子が戻る解も返します。従来どおり単調解だけを求めるには、`solve_rarefaction_sheath` に Python では `monotone=True`、Fortran では `monotone=.true.` を指定します。
+> **v0.8.0 での変更**　浮遊電位の計算では、光電子の放出が強いと壁の前に電位の谷ができ、一部の電子が戻る解も返します。従来どおり単調解だけを求めるには、`solve_rarefaction_sheath` に Python では `monotone=True`、Fortran では `monotone=.true.` を指定します。
 
 Zhao モデルで Type A（太陽高度 60°、無ドリフト）を解く例です（[examples/fixed_entry.py](examples/fixed_entry.py) も同じモデルの例です）。
 
@@ -104,7 +104,7 @@ fpm run --example fixed_entry        # Zhao モデル
 
 ```toml
 [dependencies]
-sheath-model = { git = "https://github.com/Nkzono99/sheath-model.git", tag = "v0.7.0" }
+sheath-model = { git = "https://github.com/Nkzono99/sheath-model.git", tag = "v0.8.0" }
 ```
 
 > [!TIP]

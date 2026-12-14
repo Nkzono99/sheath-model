@@ -93,6 +93,17 @@ class DiurnalTest(unittest.TestCase):
         self.assertEqual(bare.exterior.speed_mps.size, 0)
         self.assertEqual(bare.selected.escaping_flux_m2_s, 0.)
 
+    def test_unsorted_cycle_with_repeated_elevations(self):
+        hours = [2., 9., 22., 0., 15., 2., 24., 8.]
+        seq = solve_diurnal_cycle(WIND, hours)
+        self.assertEqual(seq[0], seq[2])
+        self.assertEqual(seq[0], seq[5])
+        self.assertEqual(seq[1], seq[4])
+        self.assertEqual(seq[3], seq[6])
+        for h, s in zip(hours, seq):
+            self.assertAlmostEqual(s.solar_elevation_deg, 90. - 15. * abs(h - 12.))
+        self.assertNotEqual(seq[-1].selected.wall_potential_v, seq[1].selected.wall_potential_v)
+
     def test_validation(self):
         for hours in ([], [24.01], [-1.], [math.nan], [[1.]]):
             with self.assertRaises(ValueError):

@@ -141,6 +141,21 @@ contains
     end do
   end function lambertian_emission
 
+  ! The crossing counter and the full grid must use the very same rounded thresholds.
+  ! Tabulate the standard grid at compile time to avoid up to three powers per particle.
+  pure real(dp) function log_edge(lowest, j, per_decade) result(energy)
+    real(dp), intent(in) :: lowest
+    integer, intent(in) :: j, per_decade
+    integer :: i
+    real(dp), parameter :: factors(0:LOG_ENERGY_DEFAULT_BINS - 1) = [ &
+        (10.0_dp**(real(i, dp)/LOG_ENERGY_DEFAULT_BINS_PER_DECADE), i=0, LOG_ENERGY_DEFAULT_BINS - 1)]
+    if (per_decade == LOG_ENERGY_DEFAULT_BINS_PER_DECADE .and. j < LOG_ENERGY_DEFAULT_BINS) then
+      energy = lowest*factors(j)
+    else
+      energy = lowest*10.0_dp**(real(j, dp)/real(per_decade, dp))
+    end if
+  end function log_edge
+
   !> Normal-energy edges [eV]: [0, lowest) followed by bins_per_decade log bins per decade up to lowest*10**decades.
   !! Defaults are the LOG_ENERGY_DEFAULT_* constants (1 meV to 1 keV, 24 bins per decade, 145 bins).
   !! Nonpositive arguments return no edges.
@@ -162,7 +177,7 @@ contains
     allocate (edges_ev(n_decades*per_decade + 2))
     edges_ev(1) = 0.0_dp
     do j = 0, n_decades*per_decade
-      edges_ev(j + 2) = lowest*10.0_dp**(real(j, dp)/real(per_decade, dp))
+      edges_ev(j + 2) = log_edge(lowest, j, per_decade)
     end do
   end function log_energy_edges
 
@@ -199,16 +214,16 @@ contains
     n_log = n_decades*per_decade
     bin = 1
     if (.not. energy_ev >= lowest) return
-    if (energy_ev >= lowest*10.0_dp**(real(n_log, dp)/real(per_decade, dp))) then
+    if (energy_ev >= log_edge(lowest, n_log, per_decade)) then
       bin = n_log + 1
       return
     end if
     j = int(floor(log10(energy_ev/lowest)*real(per_decade, dp)))
     j = max(0, min(j, n_log - 1))
     ! Settle the rounding of log10 against the edge expressions energy_bin compares with.
-    if (energy_ev >= lowest*10.0_dp**(real(j + 1, dp)/real(per_decade, dp))) then
+    if (energy_ev >= log_edge(lowest, j + 1, per_decade)) then
       j = j + 1
-    else if (energy_ev < lowest*10.0_dp**(real(j, dp)/real(per_decade, dp))) then
+    else if (energy_ev < log_edge(lowest, j, per_decade)) then
       j = j - 1
     end if
     bin = min(max(j + 2, 2), n_log + 1)

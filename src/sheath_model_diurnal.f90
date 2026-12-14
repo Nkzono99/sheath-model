@@ -332,8 +332,10 @@ contains
   end function interpolate
 
   !> Local solar hours, with noon at 12 and both 0 and 24 at midnight. Latitude and solar
-  !! declination are in degrees and default to zero. Reuse the other half of symmetric grids.
+  !! declination are in degrees and default to zero. Solve each distinct elevation once,
+  !! including on grids without a repeated midnight. Results and failures follow the caller's order.
   subroutine solve_diurnal_cycle(input, hours, results, status, message, latitude_deg, declination_deg, with_profile)
+!$  use omp_lib, only: omp_get_max_threads, omp_set_num_threads, omp_in_parallel
     type(diurnal_input), intent(in) :: input
     real(dp), intent(in) :: hours(:)
     type(diurnal_sheath), intent(out) :: results(size(hours))
@@ -341,9 +343,13 @@ contains
     character(*), intent(out) :: message
     real(dp), intent(in), optional :: latitude_deg, declination_deg
     logical, intent(in), optional :: with_profile
-    real(dp) :: lat, dec, sine, elevation
-    integer :: i, j
-    character(256) :: reason
+    real(dp) :: lat, dec, sine
+    real(dp), allocatable :: elevation(:)
+    integer, allocatable :: owner(:), jobs(:), head(:), link(:)
+    integer(i32), allocatable :: codes(:)
+    character(256), allocatable :: reasons(:)
+    integer :: i, j, k, bin, n, count, sunlit, threads
+    logical :: profiles
     character(32) :: index
     lat = 0
     dec = 0
@@ -355,21 +361,63 @@ contains
     if (any(hours < 0 .or. hours > 24) .or. max(abs(lat), abs(dec)) > 90) return
     lat = lat*(pi/180)
     dec = dec*(pi/180)
-    do i = 1, size(hours)
+    profiles = .false.
+    if (present(with_profile)) profiles = with_profile
+    n = size(hours)
+    allocate (elevation(n), owner(n), jobs(n), head(n), link(n), codes(n), reasons(n))
+    head = 0
+    count = 0
+    sunlit = 0
+    do i = 1, n
       sine = sin(lat)*sin(dec) + cos(lat)*cos(dec)*cos(abs(hours(i) - 12)*(pi/12))
       if (abs(sine) < 8*epsilon(sine)) sine = 0
-      elevation = asin(max(-1.0_dp, min(1.0_dp, sine)))*(180/pi)
-      j = size(hours) + 1 - i
-      if (j < i) then
-        if (results(j)%solar_elevation_deg == elevation) then
-          results(i) = results(j)
-          cycle
-        end if
+      elevation(i) = asin(max(-1.0_dp, min(1.0_dp, sine)))*(180/pi)
+      ! The bin only narrows the search. Never merge nearby angles, even at the switch.
+      bin = min(n, 1 + int(n*((90 + elevation(i))/180)))
+      j = head(bin)
+      do while (j /= 0)
+        if (elevation(j) == elevation(i)) exit
+        j = link(j)
+      end do
+      if (j /= 0) then
+        owner(i) = j
+        cycle
       end if
-      call solve_diurnal_sheath(input, elevation, results(i), status, reason, with_profile)
+      owner(i) = i
+      link(i) = head(bin)
+      head(bin) = i
+      count = count + 1
+      jobs(count) = i
+      if (elevation(i) > 0) sunlit = sunlit + 1
+    end do
+
+    ! A single illuminated column can use all workers in its own exterior fit. With
+    ! independent columns, limit inner teams in this region only, as for crossflow batches.
+    threads = 1
+!$  if (.not. omp_in_parallel()) threads = min(count, omp_get_max_threads())
+    if (sunlit == 1 .and. profiles) threads = 1
+    if (threads > 1) then
+      !$omp parallel default(none) num_threads(threads) private(i) &
+      !$omp& shared(count, jobs, input, elevation, results, codes, reasons, profiles)
+!$    call omp_set_num_threads(1)
+      !$omp do schedule(dynamic, 1)
+      do k = 1, count
+        i = jobs(k)
+        call solve_diurnal_sheath(input, elevation(i), results(i), codes(i), reasons(i), profiles)
+      end do
+      !$omp end do
+      !$omp end parallel
+    end if
+    do i = 1, n
+      if (owner(i) /= i) then
+        results(i) = results(owner(i))
+        cycle
+      end if
+      if (threads == 1) call solve_diurnal_sheath(input, elevation(i), results(i), codes(i), reasons(i), profiles)
+      status = codes(i)
       if (status /= SHEATH_OK) then
         write (index, '(i0)') i
-        message = 'Local time sample '//trim(index)//': '//trim(reason)
+        message = 'Local time sample '//trim(index)//': '//trim(reasons(i))
         return
       end if
     end do

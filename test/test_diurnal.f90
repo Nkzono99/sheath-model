@@ -25,6 +25,18 @@ program test_diurnal
     if (b%wall_potential_v /= points(i)%estimate%wall_potential_v) error stop 'outside overlap'
   end do
 
+  ! An unsorted cycle without the second midnight. Equal elevations need independent
+  ! allocated results. Adjacent but distinct elevations must not share a solution.
+  call solve_diurnal_cycle(wind, [21.0_dp, 0.0_dp, 3.0_dp, 3.001_dp, 21.0_dp], points, status, message, &
+      latitude_deg=12.0_dp, declination_deg=3.0_dp, with_profile=.true.)
+  if (status /= SHEATH_OK) error stop message
+  if (points(2)%solar_elevation_deg >= points(1)%solar_elevation_deg) error stop 'sample order'
+  if (points(4)%solar_elevation_deg <= points(3)%solar_elevation_deg) error stop 'distinct elevations'
+  if (any(points(1)%profile%potential_v /= points(3)%profile%potential_v)) error stop 'morning and evening profiles'
+  points(3)%profile%potential_v(1) = 0
+  if (points(1)%profile%potential_v(1) == 0) error stop 'profile alias'
+  if (any(points(1)%exterior_density_m3 /= points(5)%exterior_density_m3)) error stop 'duplicate exterior'
+
   call solve_diurnal_sheath(wind, -90.0_dp, p, status, message, with_profile=.true.)
   if (status /= SHEATH_OK) error stop message
   b = p%selected()
@@ -54,6 +66,8 @@ program test_diurnal
   end do
 
   wind%mach_half_width = -1
+  call solve_diurnal_cycle(wind, [1, 8, 3, 4, 5]*1.0_dp, points, status, message)
+  if (status /= SHEATH_INVALID_ARGUMENT .or. index(message, 'Local time sample 1:') /= 1) error stop 'first error'
   call solve_diurnal_sheath(wind, 0.0_dp, p, status, message)
   if (status /= SHEATH_INVALID_ARGUMENT) error stop 'invalid width'
 end program test_diurnal

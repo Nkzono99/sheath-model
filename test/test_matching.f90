@@ -203,6 +203,15 @@ program test_matching
         energy_bin(breakpoints, breakpoints(i)), 'custom log bin edge')
   end do
 
+  ! A longer grid uses both the cached factors and powers beyond the last cached edge.
+  breakpoints = log_energy_edges(lowest_edge_ev=0.2_dp, decades=8)
+  do i = 2, size(breakpoints)
+    call check(log_energy_bin(breakpoints(i), lowest_edge_ev=0.2_dp, decades=8) == &
+        energy_bin(breakpoints, breakpoints(i)), 'extended log bin edge')
+    call check(log_energy_bin(nearest(breakpoints(i), -1.0_dp), lowest_edge_ev=0.2_dp, decades=8) == &
+        energy_bin(breakpoints, nearest(breakpoints(i), -1.0_dp)), 'extended log bin below edge')
+  end do
+
   flux = 0.0_dp
   flux(10:12) = [1e10_dp, 0.0_dp, 2e10_dp]
   flux(40) = 5e9_dp
