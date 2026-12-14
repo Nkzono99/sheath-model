@@ -547,7 +547,7 @@ end program fixed_reservoir_example
 | 成分 | 既定値 | 制約・意味 |
 | --- | --- | --- |
 | `electrons(:)` | 未確保 | 遠方の電子成分（`reservoir_electrons`）の配列。1 成分以上が必要で、各成分の分布を足し合わせる |
-| `ion_density_m3`, `ion_entry_speed_mps`, `ion_temperature_ev`, `ion_pressure_factor`, `ion_mass_kg`, `electron_mass_kg` | `plasma_input` と同じ | `plasma_input` と同じ意味と制約（温かいイオンの入口は超音速） |
+| `ion_density_m3`, `ion_entry_speed_mps`, `ion_temperature_ev`, `ion_pressure_factor`, `ion_mass_kg`, `electron_mass_kg` | `plasma_input` と同じ | `plasma_input` と同じ意味と制約（温かいイオンの入口は超音速）。結合の閉じ方 `'rarefaction'` に渡すときだけ、`ion_entry_speed_mps` は 0 や負でもよい（[希薄波モデルの面の条件](coupling.md#rarefaction-coupling)） |
 | `emission` | `plasma_input` と同じ | 境界の放出源。`maxwellian_emission` または `binned_emission`（求解には正の外向き流束が必要） |
 
 電子成分はコンストラクタ関数で作ります。密度は全速度域の数密度 [m⁻³] です。
