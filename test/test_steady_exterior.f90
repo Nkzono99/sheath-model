@@ -244,6 +244,8 @@ contains
     type(inner_layer) :: layer
     type(similarity) :: s
     real(dp), allocatable :: xi(:), phi(:), density(:), flux(:), stress(:)
+    real(dp), allocatable :: previous(:), original(:)
+    real(dp), parameter :: weight = 0.03_dp
     logical :: ok
     call fit_valley(wind, .false., m, layer, status, message)
     if (status /= SHEATH_OK) error stop 'layer for the moments'
@@ -257,6 +259,14 @@ contains
     if (abs(maxval(abs(density - 1)) - x%density_error) > 1.e-6_dp) error stop 'density error of '//name
     if (maxval(abs(flux - m%drift)) > 1.e-4_dp) error stop 'electron flux of '//name
     if (maxval(abs(phi - (stress - m%far_stress)))*m%temp > x%pressure_error_v + 1.e-9_dp) error stop 'stress of '//name
+
+    ! A trial tied with the previous cost must reach the full acceptance test, even when the knots
+    ! are evaluated in a different order and the partial sum rounds upwards.
+    previous = [density - 1, weight*(phi - (stress - m%far_stress))]
+    original = [density, flux, stress]
+    call similarity_moments(s, phi, 0, n - 1, density, flux, stress, ok, previous=previous, weight=weight)
+    if (.not. ok) error stop 'premature rejection of '//name
+    if (any([density, flux, stress] /= original)) error stop 'reordered moments of '//name
   end subroutine check_moments
 
   !> A step of the fit held at zero leaves a flat cell. The boundary between the electrons from its two sides is
