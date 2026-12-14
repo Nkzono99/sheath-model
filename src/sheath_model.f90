@@ -67,6 +67,7 @@ module sheath_model
       electron_crossing, trace_electron_orbit, sheath_transit
   use sheath_model_exterior, only: planar_exterior, exterior_flight
   use sheath_model_gyro, only: gyro_escape, maxwellian_gyro_escape
+  use sheath_model_diurnal, only: diurnal_input, diurnal_boundary, diurnal_sheath, solve_diurnal_sheath, solve_diurnal_cycle
   use sheath_model_rarefaction, only: rarefaction_input, rarefaction_secondaries, rarefaction_sheath, &
       rarefaction_profile, &
       solve_rarefaction_sheath, solve_rarefaction_at_wall, rarefaction_sheath_profile
@@ -124,6 +125,7 @@ module sheath_model
   public :: planar_exterior, exterior_flight
   public :: gyro_escape, maxwellian_gyro_escape
   public :: rarefaction_input, rarefaction_secondaries, rarefaction_sheath, rarefaction_profile
+  public :: diurnal_input, diurnal_boundary, diurnal_sheath, solve_diurnal_sheath, solve_diurnal_cycle
   public :: solve_rarefaction_sheath, solve_rarefaction_at_wall, rarefaction_sheath_profile
   public :: fixed_reservoir_solver, fixed_branch_criterion, finite_column_result, outer_well_seed, presheath_result
   public :: fixed_reservoir_matching_conditions, fixed_reservoir_matching_iteration, plane_electron_reflection_threshold_ev

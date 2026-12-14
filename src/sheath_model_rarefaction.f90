@@ -470,7 +470,7 @@ contains
     result%net_current_a_m2 = qe*(result%electron_flux_m2_s - edge%flux - result%escaping_flux_m2_s)
     result%electron_normalization = e%scale
     result%wall_field_v_m = -sqrt(wall_field_squared)
-    if (barrier > 0.0_dp) result%wall_field_v_m = sqrt(max(inner_field_squared(e, edge), 0.0_dp))
+    if (barrier > 0.0_dp) result%wall_field_v_m = sqrt(max(inner_field_squared(e, edge, barrier), 0.0_dp))
     result%ion_wall_energy_ev = input%ion_mass_kg*(edge%flux/wall_density)**2/(2.0_dp*qe)
     call electron_response(e, edge%potential_v, density, slope)
     result%edge_debye_length_m = sqrt(eps0/(qe*slope))
@@ -487,21 +487,24 @@ contains
   !! space-charge-limited state, where heights are measured from the potential minimum and the thin layer
   !! between the wall and the minimum is not returned. The approach to a sonic edge is algebraic, so the edge
   !! has no finite height and the last point is not a fitted edge location. input must be the one the solution
-  !! came from.
-  subroutine rarefaction_sheath_profile(input, sheath, profile, status, message, points, closest)
+  !! came from. With wall_points > 0, prepend that many points in a return layer when present,
+  !! measuring all heights from the wall even in the space-charge-limited state.
+  subroutine rarefaction_sheath_profile(input, sheath, profile, status, message, points, closest, wall_points)
     type(rarefaction_input), intent(in) :: input
     type(rarefaction_sheath), intent(in) :: sheath
     type(rarefaction_profile), intent(out) :: profile
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
-    integer, intent(in), optional :: points
+    integer, intent(in), optional :: points, wall_points
     real(dp), intent(in), optional :: closest
     type(electron_state) :: e
     type(edge_state) :: edge
     real(dp), allocatable :: below(:), field_squared(:)
     real(dp) :: nodes(12), weights(12), nearest, span, log_step, inner, total
-    integer :: n, i, k
+    integer :: n, i, k, m
 
+    m = 0
+    if (present(wall_points)) m = wall_points
     n = 200
     nearest = 1.0e-3_dp
     if (present(points)) n = points
@@ -510,7 +513,7 @@ contains
     if (status /= SHEATH_OK) return
     status = SHEATH_INVALID_ARGUMENT
     message = 'Require at least two points, 0 < closest < 1 and a solved sheath.'
-    if (n < 2 .or. .not. (nearest > 0.0_dp .and. nearest < 1.0_dp)) return
+    if (m < 0 .or. n < 2 .or. .not. (nearest > 0.0_dp .and. nearest < 1.0_dp)) return
     if (.not. (ieee_is_finite(sheath%minimum_potential_v) .and. ieee_is_finite(sheath%wall_potential_v) .and. &
         sheath%minimum_potential_v < sheath%edge_potential_v .and. &
         sheath%minimum_potential_v <= sheath%wall_potential_v)) return
@@ -522,7 +525,9 @@ contains
     span = sheath%edge_potential_v - sheath%minimum_potential_v
     allocate (below(n), field_squared(n))
     do i = 1, n
-      below(i) = span*nearest**((i - 1)/real(n - 1, dp))
+      inner = (i - 1)/real(n - 1, dp)
+      if (m > 0 .and. e%barrier > 0) inner = inner**2
+      below(i) = span*nearest**inner
       field_squared(i) = sheath_field_squared(e, edge, edge%potential_v - below(i))
     end do
     if (any(.not. field_squared > 0.0_dp)) then
@@ -551,6 +556,7 @@ contains
     profile%electric_field_v_m = -sqrt(field_squared)
     status = SHEATH_OK
     message = ''
+    if (m > 0 .and. e%barrier > 0) call prepend_inner_profile(e, edge, profile, m, status, message)
   end subroutine rarefaction_sheath_profile
 
   subroutine clear(result)
@@ -992,41 +998,91 @@ contains
     end do
   end function electron_wall_flux
 
-  ! Square of the field at the wall of a space-charge-limited state, from the charge between the potential
-  ! minimum, where the field vanishes, and the wall. Only the wind electrons that pass the minimum are there,
-  ! and each emitted population is the half Maxwellian that escapes plus the part the minimum returns.
-  pure real(dp) function inner_field_squared(e, edge) result(value)
+  ! Wind electrons that pass the minimum and both the escaping and returning emitted populations.
+  pure real(dp) function inner_electrons(e, gain) result(electrons)
+    type(electron_state), intent(in) :: e
+    real(dp), intent(in) :: gain
+    real(dp) :: potential_v, reach, x, complement
+    integer :: i
+    potential_v = e%wall_v + gain
+    electrons = 0.0_dp
+    do i = 1, size(e%density)
+      if (e%kappa(i) == 0.0_dp) then
+        electrons = electrons + 0.5_dp*e%scale*e%density(i)*exp(potential_v/e%temperature(i))* &
+            erfc(sqrt(gain/e%temperature(i)))
+      else
+        reach = e%spread(i) - e%wall_v
+        x = (e%spread(i) - potential_v)/reach
+        complement = gain/reach
+        electrons = electrons + 0.5_dp*e%scale*e%density(i)* &
+            exp((0.5_dp - e%kappa(i))*log(1.0_dp - potential_v/e%spread(i)))* &
+            beta_share(e%kappa(i) - 0.5_dp, e%beta(i), x, complement)
+      end if
+    end do
+    if (e%emitted_half > 0.0_dp) electrons = electrons + e%emitted_half*exp(gain/e%emitted_temperature)* &
+        (1.0_dp + erf(sqrt(gain/e%emitted_temperature)))
+    if (e%secondary_half > 0.0_dp) electrons = electrons + e%secondary_half* &
+        exp(gain/e%secondary_temperature)*(1.0_dp + erf(sqrt(gain/e%secondary_temperature)))
+  end function inner_electrons
+
+  ! Poisson first integral from the potential minimum toward the wall.
+  pure real(dp) function inner_field_squared(e, edge, rise) result(value)
     type(electron_state), intent(in) :: e
     type(edge_state), intent(in) :: edge
-    real(dp) :: gain, potential_v, electrons, reach, x, complement
-    integer :: i, k
+    real(dp), intent(in) :: rise
+    real(dp) :: gain
+    integer :: k
     value = 0.0_dp
     do k = 1, size(e%nodes)
-      gain = e%barrier*e%nodes(k)**2
-      potential_v = e%wall_v + gain
-      electrons = 0.0_dp
-      do i = 1, size(e%density)
-        if (e%kappa(i) == 0.0_dp) then
-          electrons = electrons + 0.5_dp*e%scale*e%density(i)*exp(potential_v/e%temperature(i))* &
-              erfc(sqrt(gain/e%temperature(i)))
-        else
-          reach = e%spread(i) - e%wall_v
-          x = (e%spread(i) - potential_v)/reach
-          complement = gain/reach
-          electrons = electrons + 0.5_dp*e%scale*e%density(i)* &
-              exp((0.5_dp - e%kappa(i))*log(1.0_dp - potential_v/e%spread(i)))* &
-              beta_share(e%kappa(i) - 0.5_dp, e%beta(i), x, complement)
-        end if
-      end do
-      if (e%emitted_half > 0.0_dp) electrons = electrons + e%emitted_half*exp(gain/e%emitted_temperature)* &
-          (1.0_dp + erf(sqrt(gain/e%emitted_temperature)))
-      if (e%secondary_half > 0.0_dp) electrons = electrons + e%secondary_half* &
-          exp(gain/e%secondary_temperature)*(1.0_dp + erf(sqrt(gain/e%secondary_temperature)))
-      value = value + e%weights(k)*2.0_dp*e%barrier*e%nodes(k)* &
-          (electrons - edge%density*ion_ratio(edge, potential_v))
+      gain = rise*e%nodes(k)**2
+      value = value + e%weights(k)*2.0_dp*rise*e%nodes(k)* &
+          (inner_electrons(e, gain) - edge%density*ion_ratio(edge, e%wall_v + gain))
     end do
     value = 2.0_dp*qe/eps0*value
   end function inner_field_squared
+
+  ! Parameterize the return layer by sqrt(phi - phi_min) so dz/dx stays finite at the minimum.
+  subroutine prepend_inner_profile(e, edge, profile, m, status, message)
+    type(electron_state), intent(in) :: e
+    type(edge_state), intent(in) :: edge
+    type(rarefaction_profile), intent(inout) :: profile
+    integer, intent(in) :: m
+    integer(i32), intent(out) :: status
+    character(*), intent(out) :: message
+    real(dp) :: height(m + 1), potential(m), field(m), electrons(m), ions(m), gain, squared, x, dx, total
+    real(dp) :: nodes(4), weights(4)
+    integer :: i, k
+    status = SHEATH_NO_PHYSICAL_SOLUTION
+    message = 'The field is not real between the wall and the minimum.'
+    call gauss_legendre_unit(size(nodes), nodes, weights)
+    height(1) = 0
+    dx = sqrt(e%barrier)/m
+    do i = 1, m
+      gain = e%barrier*((m + 1 - i)/real(m, dp))**2
+      potential(i) = e%wall_v + gain
+      electrons(i) = inner_electrons(e, gain)
+      ions(i) = edge%density*ion_ratio(edge, potential(i))
+      squared = inner_field_squared(e, edge, gain)
+      if (.not. squared > 0) return
+      field(i) = sqrt(squared)
+      total = 0
+      do k = 1, size(nodes)
+        x = dx*(m - i + nodes(k))
+        squared = inner_field_squared(e, edge, x*x)
+        if (.not. squared > 0) return
+        total = total + weights(k)*2*x/sqrt(squared)
+      end do
+      height(i + 1) = height(i) + dx*total
+    end do
+    profile%height_m = [height(:m), height(m + 1) + profile%height_m]
+    profile%potential_v = [potential, profile%potential_v]
+    profile%electric_field_v_m(1) = 0
+    profile%electric_field_v_m = [field, profile%electric_field_v_m]
+    profile%electron_density_m3 = [electrons, profile%electron_density_m3]
+    profile%ion_density_m3 = [ions, profile%ion_density_m3]
+    status = SHEATH_OK
+    message = ''
+  end subroutine prepend_inner_profile
 
   pure real(dp) function sound_speed(input, density, slope) result(value)
     type(rarefaction_input), intent(in) :: input
@@ -1077,8 +1133,9 @@ contains
     forward(1, :) = [0.0_dp, input%ion_speed_mps, head, density]
     do
       ! Follow the coldest local core temperature. As the wave deepens the kappa tails get hotter.
-      ! Return to the upstream spacing near the wall, where the sonic point can lie close to a turn.
-      step = max(initial_step, 0.25_dp*(limit - start))
+      ! Near the minimum a rising sound speed can overtake the ions again. Resolve the
+      ! first crossing before that turn instead of striding across both roots.
+      step = max(0.1_dp*initial_step, 0.25_dp*(limit - start))
       do i = 1, size(e%temperature)
         temperature = e%temperature(i)
         if (e%kappa(i) > 0.0_dp) temperature = temperature + start/e%kappa(i)
