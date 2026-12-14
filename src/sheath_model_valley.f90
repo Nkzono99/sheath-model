@@ -301,7 +301,10 @@ contains
     end do
     if (m%line_contact .and. m%drift >= 1) original_tail = m%tail
     call resolve_beams(m)
-    if (m%line_contact .and. m%drift < 1) call predict_contact(m)
+    ! Use the predictor and direct elimination while the drift energy
+    ! is below one electron temperature. Near a vanishing reflected
+    ! beam the two full solves start independently.
+    if (m%line_contact .and. m%drift < sqrt(2._dp)) call predict_contact(m)
     call both(.false.)
     if (allocated(m%start_shift)) then
       deallocate (m%start_shift)
@@ -930,7 +933,7 @@ contains
     end if
     n = size(x)
     allocate (r(n + 1), rp(n + 1), rm(n + 1), jac(n + 1, n), h(n), scale(n), step(n))
-    direct = m%line_contact .and. m%drift < 1
+    direct = m%line_contact .and. m%drift < sqrt(2._dp)
     if (.not. direct) allocate (normal(n, n), jt(n, n + 1))
     call evaluate(m, x, wall_minimum, s, r, jac)
     do iter = 1, 24

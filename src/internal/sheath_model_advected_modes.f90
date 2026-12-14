@@ -560,26 +560,43 @@ contains
     type(spectrum), intent(in) :: s
     real(dp), intent(in) :: h0, dy, age, sign
     real(dp), intent(inout) :: cumulative(:, 0:)
-    integer :: i, j, n
-    real(dp) :: h, z, t, d
+    integer :: i, j, n, k, last, top
+    real(dp) :: h, z, t, d, left, right, inv_width
     if (age <= 0) return
+    top = ubound(cumulative, 2)
+    if (h0 + dy*top <= 0) return
     n = size(s%slope)
     i = 1
-    do j = 0, ubound(cumulative, 2)
+    j = 0
+    if (h0 <= 0) j = min(top, floor(-h0/dy) + 1)
+    do while (j <= top)
       h = h0 + dy*j
-      if (h <= 0) cycle
       do while (i <= n)
         if (h < age*s%edge(i)) exit
         i = i + 1
       end do
       if (i > n) then
-        cumulative(:, j) = cumulative(:, j) + sign*age*s%moment(:, n)
-      else
-        z = h - age*s%edge(i - 1)
-        t = z/(age*(s%edge(i) - s%edge(i - 1)))
-        d = z*t*(0.5_dp + s%slope(i)*(t/6 - 0.25_dp))
-        cumulative(:, j) = cumulative(:, j) + sign*(age*s%moment(:, i - 1) + h*s%tail(:, i) - d*s%area(:, i))
+        do k = j, top
+          cumulative(:, k) = cumulative(:, k) + sign*age*s%moment(:, n)
+        end do
+        return
       end if
+      ! All cell faces in this interval use the same two spectral
+      ! primitives. Advance a whole run of faces with one reciprocal.
+      left = age*s%edge(i - 1)
+      right = age*s%edge(i)
+      last = top
+      if (right < h0 + dy*top) last = min(top, max(j, ceiling((right - h0)/dy) - 1))
+      inv_width = 1/(age*(s%edge(i) - s%edge(i - 1)))
+      !$omp simd private(h,z,t,d)
+      do k = j, last
+        h = h0 + dy*k
+        z = h - left
+        t = z*inv_width
+        d = z*t*(0.5_dp + s%slope(i)*(t/6 - 0.25_dp))
+        cumulative(:, k) = cumulative(:, k) + sign*(age*s%moment(:, i - 1) + h*s%tail(:, i) - d*s%area(:, i))
+      end do
+      j = last + 1
     end do
   end subroutine
 

@@ -1,6 +1,7 @@
 ! SPDX-License-Identifier: Apache-2.0
 ! Adapted from BEACH (Jin Nakazono); see NOTICE and LICENSES/Apache-2.0.txt.
 ! Modified: extracted generic nonlinear solvers with residual callbacks.
+! Added a rectangular least-squares solver for one excess equation.
 !> Numerical algorithms without sheath parameters, branches, or status codes.
 module sheath_model_numerics
   use sheath_model_constants, only: dp
