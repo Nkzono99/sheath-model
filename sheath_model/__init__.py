@@ -1,10 +1,12 @@
 """Sheath models above an electron-emitting surface in a flowing plasma.
 
-Three model families share the input types:
+Four model families share the input types:
 
 * the cross-flow model (default): a steady sheath over a sunlit sphere or disk, connected to
   the solar wind through a magnetized exterior whose flow across the field carries the
   disturbance off the sunlit face;
+* the rarefaction model: a negative wall that the ions approach slower than sound or recede
+  from (low sun, night side), fed through an ion rarefaction wave;
 * the fixed-reservoir model: the far electron distribution is held fixed, closed by a
   finite column or a quasineutral outer region with electron replacement;
 * the Zhao model: the background normalization is solved for a semi-infinite sheath.
@@ -32,6 +34,11 @@ from .projected import (
 from .valley import InnerLayer, similarity_drop_lower_bound, solve_crossflow_layer
 from .steady_exterior import CrossflowExterior, solve_crossflow_exterior, solve_crossflow_exteriors
 from .frozen import CrossflowWallState, edge_inward_table, solve_crossflow_at_wall
+
+# Negative wall fed by an ion rarefaction wave (low sun and the night side).
+from .rarefaction import (
+    RarefactionProfile, RarefactionSheath, RarefactionWind, solve_rarefaction_at_wall, solve_rarefaction_sheath,
+)
 
 # Fixed-reservoir model.
 from .branch import BranchCriterion, classify_branch, turning_field_difference
@@ -83,6 +90,9 @@ __all__ = [
     "ProjectionWeights", "disk_projection_weights", "sphere_projection_weights",
     "solve_crossflow_at_wall", "CrossflowWallState", "edge_inward_table",
     "similarity_drop_lower_bound",
+    # Negative wall fed by an ion rarefaction wave
+    "RarefactionWind", "solve_rarefaction_sheath", "solve_rarefaction_at_wall", "RarefactionSheath",
+    "RarefactionProfile",
     # Fixed-reservoir model
     "BranchCriterion", "classify_branch", "turning_field_difference",
     "FiniteColumnSolution", "solve_finite_column",

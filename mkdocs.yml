@@ -79,6 +79,10 @@ nav:
           - 壁電位を指定した解: model/steady/at-wall.md
           - 存在の検査と時間発展: model/steady/checks.md
           - 斜め磁場と三次元の幾何: model/steady/geometry.md
+      - 希薄波モデル:
+          - model/rarefaction/index.md
+          - 希薄波: model/rarefaction/wave.md
+          - シースと壁電位: model/rarefaction/sheath.md
       - Zhao モデル:
           - model/zhao/index.md
           - 背景電子: model/zhao/background-electrons.md

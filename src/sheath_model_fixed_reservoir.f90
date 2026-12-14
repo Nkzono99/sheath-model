@@ -23,10 +23,12 @@ module sheath_model_fixed_reservoir
 
   !> Closure and numerical settings. closure is 'crossflow' (default: the inner layer of the cross-flow model,
   !! solve_crossflow_layer with the nonlinear edge condition), 'crossflow_linear' (the same layer with the linear
-  !! exterior), 'presheath' (quasi-neutral outer region with electron replacement) or 'finite_column' (0 V top at
-  !! height_m with a free top field). 'steady' and 'steady_linear' are deprecated names of
-  !! the first two. The cross-flow layers do not depend on the size of the body or on the transverse
-  !! flow, and the cross-flow closures have no numerical settings here. The numerical settings have the
+  !! exterior), 'presheath' (quasi-neutral outer region with electron replacement), 'finite_column' (0 V top at
+  !! height_m with a free top field) or 'rarefaction' (a negative plane fed by an ion rarefaction wave, for a normal
+  !! ion speed below the sound speed or away from the plane: solve_rarefaction_sheath; matching planes only).
+  !! 'steady' and 'steady_linear' are deprecated names of the first two. The cross-flow layers do not depend on the
+  !! size of the body or on the transverse flow, and the cross-flow and rarefaction closures have no numerical
+  !! settings here. The numerical settings have the
   !! defaults of the Python keywords: points/order of solve_finite_column, nodes/order/far_tau of solve_presheath,
   !! and ratio_tolerance/scan_points of classify_branch. presheath_nodes counts the outer collocation nodes: of the
   !! B_out turning region between the valley and a fold edge, or of the whole outer profile for A with a positive

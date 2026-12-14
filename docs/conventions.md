@@ -47,9 +47,9 @@ Fortran の実数型は `real(dp)`（IEEE 754 binary64）、ステータス整�
 | --- | --- |
 | **境界の位置** | $`z = 0`$。単体解析では電子を放出する平面、シミュレータ結合では matching plane |
 | **z 軸の向き** | $`+z`$ は境界から上流（プラズマ側）向き |
-| **電位の基準（0 V）** | ・**横流れモデル**：遠方の未擾乱の太陽風<br>・**Zhao モデル**：上流の準中性域（$`z \to \infty`$）<br>・**有限箱**：上端（$`z = H`$）<br>・**外側領域付きモデル**：遠方リザーバー |
+| **電位の基準（0 V）** | ・**横流れモデル**：遠方の未擾乱の太陽風<br>・**希薄波モデル**：波より上の未擾乱のプラズマ<br>・**Zhao モデル**：上流の準中性域（$`z \to \infty`$）<br>・**有限箱**：上端（$`z = H`$）<br>・**外側領域付きモデル**：遠方リザーバー |
 | **電場** | $`E_z = -d\phi/dz`$（$`+z`$ 向きが正）。境界電場 $`E_H`$ は境界のすぐ上流側 $`z = 0^+`$ の値 |
-| **ドリフト・入口速度** | 上流から境界へ向かう（$`-z`$ 向き）法線速度を正とする（`electron_drift_mps`, `ion_entry_speed_mps`） |
+| **ドリフト・入口速度** | 上流から境界へ向かう（$`-z`$ 向き）法線速度を正とする（`electron_drift_mps`, `ion_entry_speed_mps`）。希薄波モデルのイオンの法線速さ（`ion_speed_mps`）と、その閉じ方に渡す `ion_entry_speed_mps` は、境界から遠ざかるとき負 |
 | **粒子数流束** | 名前の向きを正とする（`inward`＝境界へ、`outward`・`escape`＝上流へ、`return`＝境界へ戻る） |
 | **正味電流** | $`+z`$ 向きを正とする通常電流：$`J_z = e(\Gamma_{e,\mathrm{in}} - \Gamma_{i,\mathrm{in}} - \Gamma_{\mathrm{em},\mathrm{escape}})`$ |
 
@@ -74,7 +74,7 @@ Zhao モデルの解は、電位プロファイルの形によって **Type A / 
   - Fortran は大文字・小文字を区別しません。
   - Python の `SheathSolver` は `"A"`、`"B"`、`"C"`、`"auto"` を受け付けます。
 - `'auto'` の試行順序は閉じ方・入力型によって異なります（[Fortran API](fortran-api.md#求解メソッド)・[Python API](python-api.md#sheathsolver)）。
-- 各 Type に存在する粒子集団の詳細は [物理モデル](model/zhao/potential-types.md#電位の形type-abc) を、遠方固定モデルの枝（`A`, `B_out`, `B_nw`, `C`）は [遠方の電子分布を固定するモデル](model/fixed/index.md#fixed-reservoir)、横流れモデルの `A` と `C` は [内層](model/steady/inner-layer.md#steady-inner-layer) を参照してください。
+- 各 Type に存在する粒子集団の詳細は [物理モデル](model/zhao/potential-types.md#電位の形type-abc) を、遠方固定モデルの枝（`A`, `B_out`, `B_nw`, `C`）は [遠方の電子分布を固定するモデル](model/fixed/index.md#fixed-reservoir)、横流れモデルの `A` と `C` は [内層](model/steady/inner-layer.md#steady-inner-layer) を参照してください。希薄波モデルの解は、壁が最低電位の `C` だけです（[希薄波モデル](model/rarefaction/index.md#rarefaction-model)）。
 
 ---
 
@@ -112,7 +112,7 @@ Python API は失敗を例外で通知します。
 | `ImportError` | Fortran 共有ライブラリの読み込みに失敗したとき。[インストール手順](getting-started.md#python-で始める) と実行環境を確認する |
 | `SearchFailure` | `SheathSolver.solve_equilibrium` で Zhao モデルの根が見つからないとき。`exc.diagnostics` に探索の診断を保持する。候補の列挙では、根がないときも空の候補列と診断を返す |
 | `RuntimeError` | Zhao のプロファイル再構成や解マップの計算で数値的な失敗が起きたとき |
-| `ArithmeticError` | 横流れ・遠方固定の求解で物理条件を満たす解が見つからない場合や、時間発展・軌道・求積などの数値計算が失敗した場合。理由は例外のメッセージに含まれる。`solve_crossflow_at_wall` は指定電位に対応する内層がないとき、空のタプルを返す |
+| `ArithmeticError` | 横流れ・希薄波・遠方固定の求解で物理条件を満たす解が見つからない場合や、時間発展・軌道・求積などの数値計算が失敗した場合。理由は例外のメッセージに含まれる。`solve_crossflow_at_wall` は指定電位に対応する内層がないとき、空のタプルを返す |
 | `ValueError` / `TypeError` | 引数の値域外・型不一致・物理制約違反 |
 
 ---
