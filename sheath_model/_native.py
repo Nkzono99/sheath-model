@@ -1,4 +1,4 @@
-"""Private ctypes interface to bindings/steady.f90. All units match the public API."""
+"""Shared ctypes support and cross-flow bindings. All units match the public API."""
 
 import ctypes as ct
 from functools import lru_cache
@@ -7,8 +7,6 @@ import sysconfig
 import weakref
 
 import numpy as np
-
-from .branch import BinnedEmission, MaxwellianEmission, _check_connection_wind
 
 
 class _Error(ct.Structure):
@@ -21,20 +19,21 @@ class _Error(ct.Structure):
 
 
 _Sink = ct.CFUNCTYPE(None, ct.c_char_p, ct.c_int, ct.POINTER(ct.c_double))
+vec = np.ctypeslib.ndpointer(dtype=np.float64, ndim=1, flags=("C_CONTIGUOUS", "ALIGNED"))
+error_ptr = ct.POINTER(_Error)
+wind_args = (vec, ct.c_int, vec, ct.c_int, vec, vec)
 
 
 @lru_cache(maxsize=1)
 def _library():
-    path = Path(__file__).with_name("_steady" + sysconfig.get_config_var("EXT_SUFFIX"))
+    path = Path(__file__).with_name("_models" + sysconfig.get_config_var("EXT_SUFFIX"))
     try:
         lib = ct.CDLL(str(path))
     except OSError as exc:
         raise ImportError(f"Cannot load {path.name}. Build the Fortran library with "
                           f"'python -m pip install -e .' in a source checkout. {exc}") from exc
     i, d, ptr = ct.c_int, ct.c_double, ct.c_void_p
-    vec = np.ctypeslib.ndpointer(dtype=np.float64, ndim=1, flags=("C_CONTIGUOUS", "ALIGNED"))
-    error = ct.POINTER(_Error)
-    wind = [vec, i, vec, i, vec, vec]
+    error, wind = error_ptr, wind_args
     edge = [i, vec, vec, vec, d]
     signatures = {
         "sm_solve": [error, *wind, ct.c_char, ct.c_bool, d, d, d, _Sink, ct.POINTER(ptr)],
@@ -54,17 +53,36 @@ def _library():
     return lib
 
 
+@lru_cache(maxsize=None)
+def bind(name, *types):
+    """Bind a Fortran subroutine lazily, keeping imports independent of the build."""
+    fn = getattr(_library(), name)
+    fn.argtypes = types
+    fn.restype = None
+    return fn
+
+
 def _wind(wind, source):
+    from .branch import BinnedEmission, MaxwellianEmission, _check_connection_wind
     _check_connection_wind(wind)
     if not isinstance(source, (MaxwellianEmission, BinnedEmission)) or source.flux_above(0.) <= 0:
         raise ValueError("a steady layer requires positive Maxwellian or binned emission")
+    return reservoir(wind, source)
+
+
+def reservoir(wind, source):
+    """Pack a FixedReservoir or KineticWind for wind/kinetic_wind in steady_bindings."""
+    from .branch import BinnedEmission, MaxwellianEmission, KappaElectrons
     params = np.array([wind.ion_density_m3, wind.ion_speed_mps, wind.ion_temperature_ev,
-                       wind.ion_pressure_factor, wind.ion_mass_kg, wind.electron_mass_kg], dtype=float)
-    electrons = np.array([(c.density_m3, c.temperature_ev, c.drift_mps) for c in wind.electrons], dtype=float)
+                       getattr(wind, "ion_pressure_factor", 1.), wind.ion_mass_kg, wind.electron_mass_kg], dtype=float)
+    electrons = np.array([(c.density_m3, c.core_temperature_ev, 0., c.kappa) if isinstance(c, KappaElectrons)
+                          else (c.density_m3, c.temperature_ev, c.drift_mps, 0.) for c in wind.electrons], dtype=float)
     if isinstance(source, MaxwellianEmission):
         n, energy, flux = 0, [source.temperature_ev], [source.flux_m2_s]
-    else:
+    elif isinstance(source, BinnedEmission):
         n, energy, flux = len(source.bin_flux_m2_s), source.energy_edges_ev, source.bin_flux_m2_s
+    else:
+        raise ValueError("expected Maxwellian or binned emission")
     return (params, len(electrons), electrons.ravel(), n, np.array(energy, dtype=float), np.array(flux, dtype=float))
 
 

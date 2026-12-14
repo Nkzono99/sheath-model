@@ -6,6 +6,7 @@ module steady_bindings
   use sheath_model
   implicit none
   private
+  public :: error_info, finish, sink, wind, kinetic_wind
 
   type, bind(c) :: error_info
     integer(c_int) :: status
@@ -48,7 +49,11 @@ contains
     input%electron_mass_kg = params(6)
     allocate (input%electrons(size(electrons, 2)))
     do i = 1, size(input%electrons)
-      input%electrons(i) = maxwellian_electrons(electrons(1, i), electrons(2, i), electrons(3, i))
+      if (electrons(4, i) == 0) then
+        input%electrons(i) = maxwellian_electrons(electrons(1, i), electrons(2, i), electrons(3, i))
+      else
+        input%electrons(i) = kappa_electrons(electrons(1, i), electrons(2, i), electrons(4, i))
+      end if
     end do
     if (nb == 0) then
       input%emission = maxwellian_emission(1.0_dp, energy(1))
@@ -56,6 +61,19 @@ contains
     else
       input%emission = binned_emission(energy(:nb + 1), flux(:nb))
     end if
+  end subroutine
+
+  subroutine kinetic_wind(input, params, electrons, nb, energy, flux)
+    type(kinetic_wind_input), intent(out) :: input
+    real(dp), intent(in) :: params(6), electrons(:, :), energy(*), flux(*)
+    integer(c_int), intent(in) :: nb
+    type(fixed_reservoir_input) :: fixed
+    call wind(fixed, params, electrons, nb, energy, flux)
+    call move_alloc(fixed%electrons, input%electrons)
+    input%ion_temperature_ev = fixed%ion_temperature_ev
+    input%ion_mass_kg = fixed%ion_mass_kg
+    input%electron_mass_kg = fixed%electron_mass_kg
+    input%emission = fixed%emission
   end subroutine
 
   subroutine send_layer(a, send)
@@ -87,7 +105,7 @@ contains
   subroutine sm_solve(error, params, ne, electrons, nb, energy, flux, kind, linear, radius, flow, mu, send, owner) bind(c)
     type(error_info), intent(out) :: error
     integer(c_int), value :: ne, nb
-    real(c_double), intent(in) :: params(6), electrons(3, ne), energy(*), flux(*)
+    real(c_double), intent(in) :: params(6), electrons(4, ne), energy(*), flux(*)
     character(kind=c_char), value :: kind
     logical(c_bool), value :: linear
     real(c_double), value :: radius, flow, mu
@@ -253,7 +271,7 @@ contains
   subroutine sm_wall(error, params, ne, electrons, nb, energy, flux, n, speed, weights, vdf, edge, wall, send) bind(c)
     type(error_info), intent(out) :: error
     integer(c_int), value :: ne, nb, n
-    real(c_double), intent(in) :: params(6), electrons(3, ne), energy(*), flux(*), speed(n), weights(n), vdf(n)
+    real(c_double), intent(in) :: params(6), electrons(4, ne), energy(*), flux(*), speed(n), weights(n), vdf(n)
     real(c_double), value :: edge, wall
     procedure(sink) :: send
     type(fixed_reservoir_input) :: input

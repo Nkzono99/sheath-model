@@ -35,9 +35,11 @@ class FortranBuild(build_ext):
             modules, = (work / "build").rglob("sheath_model.mod")
             archive, = (work / "build").rglob("libsheath-model.a")
             shared = "-dynamiclib" if sys.platform == "darwin" else "-shared"
+            sources = [str(root / source) for source in ext.sources]
             subprocess.run([compiler, *flags, "-O3", shared, "-I" + str(modules.parent),
-                            str(root / ext.sources[0]), str(archive), "-o", str(library)], cwd=work, check=True)
+                            *sources, str(archive), "-o", str(library)], cwd=work, check=True)
 
 
-setup(ext_modules=[Extension("sheath_model._steady", sources=["bindings/steady.f90"])],
+bindings = sorted(Path("bindings").glob("*.f90"), key=lambda p: (p.name != "steady.f90", p.name))
+setup(ext_modules=[Extension("sheath_model._models", sources=[p.as_posix() for p in bindings])],
       cmdclass={"build_ext": FortranBuild})
