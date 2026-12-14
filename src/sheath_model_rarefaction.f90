@@ -69,7 +69,7 @@ module sheath_model_rarefaction
   ! emitted_edges that each carry emitted_bins = flux / sqrt(2 e / m_e).
   type :: electron_state
     real(dp), allocatable :: density(:), temperature(:), flux_speed(:)
-    real(dp), allocatable :: emitted_edges(:), emitted_bins(:)
+    real(dp), allocatable :: emitted_edges(:), emitted_bins(:), wall_bin_term(:), wall_boltzmann(:)
     real(dp) :: wall_v, scale, emitted_flux, emitted_half, emitted_temperature
     logical :: binned
   end type electron_state
@@ -77,6 +77,7 @@ module sheath_model_rarefaction
   ! Sheath edge and the ion fluid that leaves it.
   type :: edge_state
     real(dp) :: potential_v, density, speed, flux, energy_ev, pressure_ev, mass
+    real(dp) :: momentum_at_edge, pressure_at_edge
   end type edge_state
 
 contains
@@ -113,7 +114,7 @@ contains
       if (status /= SHEATH_OK) return
       call trace_wave(input, e, .false., edge, head, wave, status, message)
       if (status /= SHEATH_OK) return
-      call floating_wall(input, edge%flux + e%emitted_flux, hottest, update, status, message)
+      call floating_wall(e, edge%flux + e%emitted_flux, hottest, update, status, message)
       if (status /= SHEATH_OK) return
       if (.not. update < edge%potential_v) then
         status = SHEATH_NO_PHYSICAL_SOLUTION
@@ -164,7 +165,7 @@ contains
     type(electron_state) :: e
     type(edge_state) :: edge
     real(dp), allocatable :: wave(:, :)
-    real(dp) :: head, span, field_squared, wall_field_squared, wall_density
+    real(dp) :: head, span, field_squared, wall_field_squared, wall_density, density, slope
     integer :: j
 
     call clear(result)
@@ -179,6 +180,7 @@ contains
     end if
 
     ! The field vanishes to third order at a sonic edge, where rounding hides its sign.
+    call field_reference(e, edge)
     span = edge%potential_v - wall
     wall_field_squared = 0.0_dp
     do j = 0, 96
@@ -204,7 +206,8 @@ contains
     result%electron_normalization = e%scale
     result%wall_field_v_m = -sqrt(wall_field_squared)
     result%ion_wall_energy_ev = input%ion_mass_kg*(edge%flux/wall_density)**2/(2.0_dp*qe)
-    result%edge_debye_length_m = sqrt(eps0/(qe*electron_slope(e, edge%potential_v)))
+    call electron_response(e, edge%potential_v, density, slope)
+    result%edge_debye_length_m = sqrt(eps0/(qe*slope))
     result%wave_speed_mps = wave(:, 1)
     result%wave_potential_v = wave(:, 2)
     result%wave_density_m3 = wave(:, 3)
@@ -243,6 +246,7 @@ contains
     call make_electrons(input, sheath%wall_potential_v, e, status, message)
     if (status /= SHEATH_OK) return
     edge = make_edge(input, sheath%edge_potential_v, sheath%edge_density_m3, sheath%edge_speed_mps)
+    call field_reference(e, edge)
     span = sheath%edge_potential_v - sheath%wall_potential_v
     allocate (below(n), field_squared(n))
     do i = 1, n
@@ -326,19 +330,29 @@ contains
     e%density = input%electrons%density_m3
     e%temperature = input%electrons%temperature_ev
     e%flux_speed = sqrt(qe*e%temperature/(2.0_dp*pi*input%electron_mass_kg))
-    e%wall_v = wall_v
     call emission_definition(input%emission, input%electron_mass_kg, e%binned, e%emitted_flux, &
         e%emitted_temperature, e%emitted_edges, flux)
     e%emitted_half = e%emitted_flux*sqrt(pi*input%electron_mass_kg/(2.0_dp*qe*e%emitted_temperature))
     e%emitted_bins = flux/sqrt(2.0_dp*qe/input%electron_mass_kg)
-    e%scale = 1.0_dp
-    e%scale = (sum(e%density) - emitted_density(e, 0.0_dp))/wind_density(e, 0.0_dp)
+    call set_wall(e, wall_v)
     status = SHEATH_OK
     message = ''
     if (e%scale > 0.0_dp) return
     status = SHEATH_NO_PHYSICAL_SOLUTION
     message = 'The emitted electrons alone exceed the ion density above the wave.'
   end subroutine make_electrons
+
+  ! A new trial of the wall potential changes the normalization but not the incident wind or emission bins.
+  pure subroutine set_wall(e, wall_v)
+    type(electron_state), intent(inout) :: e
+    real(dp), intent(in) :: wall_v
+    real(dp) :: wind, source
+    e%wall_v = wall_v
+    e%scale = 1.0_dp
+    call wind_response(e, 0.0_dp, wind)
+    call emission_response(e, 0.0_dp, source)
+    e%scale = (sum(e%density) - source)/wind
+  end subroutine set_wall
 
   pure function make_edge(input, potential_v, density, speed) result(edge)
     type(rarefaction_input), intent(in) :: input
@@ -353,81 +367,101 @@ contains
     edge%pressure_ev = input%ion_pressure_factor*input%ion_temperature_ev
   end function make_edge
 
-  pure real(dp) function wind_density(e, potential_v) result(value)
+  ! The density and its slope use the same Maxwell factors and reflected fraction.
+  pure subroutine wind_response(e, potential_v, density, slope)
     type(electron_state), intent(in) :: e
     real(dp), intent(in) :: potential_v
-    real(dp) :: depth(size(e%density))
-    depth = max(potential_v - e%wall_v, 0.0_dp)/e%temperature
-    value = sum(0.5_dp*e%scale*e%density*exp(potential_v/e%temperature)*(1.0_dp + erf(sqrt(depth))))
-  end function wind_density
+    real(dp), intent(out) :: density
+    real(dp), intent(out), optional :: slope
+    real(dp) :: depth, amplitude, reflected, turning, temperature
+    integer :: i
+    density = 0
+    if (present(slope)) slope = 0
+    do i = 1, size(e%density)
+      temperature = e%temperature(i)
+      depth = max(potential_v - e%wall_v, 0.0_dp)/temperature
+      amplitude = 0.5_dp*e%scale*e%density(i)*exp(potential_v/temperature)
+      reflected = 1.0_dp + erf(sqrt(depth))
+      density = density + amplitude*reflected
+      if (present(slope)) then
+        turning = huge(1.0_dp)
+        if (depth > 0.0_dp) turning = exp(-depth)/sqrt(pi*depth)
+        slope = slope + amplitude/temperature*(reflected + turning)
+      end if
+    end do
+  end subroutine wind_response
 
-  ! Emitted electrons after the rise from the wall: density (order 0), its slope in the potential (1) or its
-  ! integral from the wall (2). The slope is infinite at the wall, where 0 is returned.
-  pure real(dp) function emitted(e, potential_v, order) result(value)
+  ! The emitted density and slope share one pass over the bins. The slope is infinite at the wall,
+  ! where the returned value is zero as the wave never samples the wall.
+  pure subroutine emission_response(e, potential_v, density, slope)
     type(electron_state), intent(in) :: e
     real(dp), intent(in) :: potential_v
-    integer, intent(in) :: order
-    real(dp) :: gain, x, low, high, a, b
+    real(dp), intent(out) :: density
+    real(dp), intent(out), optional :: slope
+    real(dp) :: gain, x, low, high, factor
+    integer :: i
+    density = 0
+    if (present(slope)) slope = 0
+    if (.not. e%emitted_flux > 0.0_dp) return
+    gain = max(potential_v - e%wall_v, 0.0_dp)
+    if (.not. e%binned) then
+      x = sqrt(gain/e%emitted_temperature)
+      factor = erfc_scaled(x)
+      density = e%emitted_half*factor
+      if (present(slope) .and. gain > 0.0_dp) &
+          slope = e%emitted_half*(factor - 1.0_dp/(sqrt(pi)*x))/e%emitted_temperature
+      return
+    end if
+    low = sqrt(e%emitted_edges(1) + gain)
+    do i = 1, size(e%emitted_bins)
+      high = sqrt(e%emitted_edges(i + 1) + gain)
+      density = density + 2.0_dp*e%emitted_bins(i)/(low + high)
+      if (present(slope) .and. gain > 0.0_dp) slope = slope - e%emitted_bins(i)/(low*high*(low + high))
+      low = high
+    end do
+  end subroutine emission_response
+
+  pure real(dp) function emitted_pressure(e, potential_v) result(value)
+    type(electron_state), intent(in) :: e
+    real(dp), intent(in) :: potential_v
+    real(dp) :: gain, x, low, high
     integer :: i
     value = 0.0_dp
     if (.not. e%emitted_flux > 0.0_dp) return
     gain = max(potential_v - e%wall_v, 0.0_dp)
-    if (order == 1 .and. .not. gain > 0.0_dp) return
     if (.not. e%binned) then
       x = sqrt(gain/e%emitted_temperature)
-      select case (order)
-      case (0)
-        value = e%emitted_half*erfc_scaled(x)
-      case (1)
-        value = e%emitted_half*(erfc_scaled(x) - 1.0_dp/(sqrt(pi)*x))/e%emitted_temperature
-      case default
-        value = e%emitted_temperature*e%emitted_half*(erfc_scaled(x) - 1.0_dp + 2.0_dp*x/sqrt(pi))
-      end select
+      value = e%emitted_temperature*e%emitted_half*(erfc_scaled(x) - 1.0_dp + 2.0_dp*x/sqrt(pi))
       return
     end if
+    low = sqrt(e%emitted_edges(1) + gain)
     do i = 1, size(e%emitted_bins)
-      a = e%emitted_edges(i)
-      b = e%emitted_edges(i + 1)
-      low = sqrt(a + gain)
-      high = sqrt(b + gain)
-      select case (order)
-      case (0)
-        value = value + 2.0_dp*e%emitted_bins(i)/(low + high)
-      case (1)
-        value = value - e%emitted_bins(i)/(low*high*(low + high))
-      case default
-        value = value + 4.0_dp/3.0_dp*e%emitted_bins(i)*((low*low + low*high + high*high)/(low + high) - &
-            (a + sqrt(a*b) + b)/(sqrt(a) + sqrt(b)))
-      end select
+      high = sqrt(e%emitted_edges(i + 1) + gain)
+      value = value + 4.0_dp/3.0_dp*e%emitted_bins(i)*((low*low + low*high + high*high)/(low + high) - &
+          e%wall_bin_term(i))
+      low = high
     end do
-  end function emitted
-
-  pure real(dp) function emitted_density(e, potential_v) result(value)
-    type(electron_state), intent(in) :: e
-    real(dp), intent(in) :: potential_v
-    value = emitted(e, potential_v, 0)
-  end function emitted_density
+  end function emitted_pressure
 
   pure real(dp) function electron_density(e, potential_v) result(value)
     type(electron_state), intent(in) :: e
     real(dp), intent(in) :: potential_v
-    value = wind_density(e, potential_v) + emitted(e, potential_v, 0)
+    real(dp) :: wind, source
+    call wind_response(e, potential_v, wind)
+    call emission_response(e, potential_v, source)
+    value = wind + source
   end function electron_density
 
-  ! d density / d potential. Infinite at the wall, where the reflected electrons vanish.
-  pure real(dp) function electron_slope(e, potential_v) result(value)
+  pure subroutine electron_response(e, potential_v, density, slope)
     type(electron_state), intent(in) :: e
     real(dp), intent(in) :: potential_v
-    real(dp) :: depth(size(e%density)), turning(size(e%density))
-    depth = max(potential_v - e%wall_v, 0.0_dp)/e%temperature
-    where (depth > 0.0_dp)
-      turning = exp(-depth)/sqrt(pi*depth)
-    elsewhere
-      turning = huge(1.0_dp)
-    end where
-    value = sum(0.5_dp*e%scale*e%density*exp(potential_v/e%temperature)/e%temperature* &
-        (1.0_dp + erf(sqrt(depth)) + turning)) + emitted(e, potential_v, 1)
-  end function electron_slope
+    real(dp), intent(out) :: density, slope
+    real(dp) :: wind, source, d_wind, d_source
+    call wind_response(e, potential_v, wind, d_wind)
+    call emission_response(e, potential_v, source, d_source)
+    density = wind + source
+    slope = d_wind + d_source
+  end subroutine electron_response
 
   ! Integral of the density over the potential [eV m^-3], up to a constant.
   pure real(dp) function electron_pressure(e, potential_v) result(value)
@@ -437,7 +471,7 @@ contains
     depth = max(potential_v - e%wall_v, 0.0_dp)/e%temperature
     value = sum(0.5_dp*e%scale*e%density*e%temperature* &
         (exp(potential_v/e%temperature)*(1.0_dp + erf(sqrt(depth))) - &
-        2.0_dp*exp(e%wall_v/e%temperature)*sqrt(depth/pi))) + emitted(e, potential_v, 2)
+        2.0_dp*e%wall_boltzmann*sqrt(depth/pi))) + emitted_pressure(e, potential_v)
   end function electron_pressure
 
   pure real(dp) function electron_wall_flux(e) result(value)
@@ -445,11 +479,10 @@ contains
     value = sum(e%scale*e%density*e%flux_speed*exp(e%wall_v/e%temperature))
   end function electron_wall_flux
 
-  pure real(dp) function sound_speed(input, e, potential_v) result(value)
+  pure real(dp) function sound_speed(input, density, slope) result(value)
     type(rarefaction_input), intent(in) :: input
-    type(electron_state), intent(in) :: e
-    real(dp), intent(in) :: potential_v
-    value = sqrt(qe/input%ion_mass_kg*(electron_density(e, potential_v)/electron_slope(e, potential_v) + &
+    real(dp), intent(in) :: density, slope
+    value = sqrt(qe/input%ion_mass_kg*(density/slope + &
         input%ion_pressure_factor*input%ion_temperature_ev))
   end function sound_speed
 
@@ -467,15 +500,16 @@ contains
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
     real(dp) :: nodes(16), weights(16), limit, step, start, finish, speed, reached, depth, sonic
-    real(dp) :: forward(wave_points, 3)
+    real(dp) :: forward(wave_points, 4), density, slope
     logical :: found
     integer :: i
 
     status = SHEATH_OK
     message = ''
-    head = sound_speed(input, e, 0.0_dp)
+    call electron_response(e, 0.0_dp, density, slope)
+    head = sound_speed(input, density, slope)
     if (input%ion_speed_mps >= head) then
-      edge = make_edge(input, 0.0_dp, electron_density(e, 0.0_dp), input%ion_speed_mps)
+      edge = make_edge(input, 0.0_dp, density, input%ion_speed_mps)
       allocate (wave(0, 4))
       return
     end if
@@ -484,20 +518,22 @@ contains
     step = 0.25_dp*minval(e%temperature)
     start = 0.0_dp
     speed = input%ion_speed_mps
-    if (.not. electron_slope(e, 0.0_dp) > 0.0_dp) then
+    if (.not. slope > 0.0_dp) then
       status = SHEATH_NO_PHYSICAL_SOLUTION
       message = 'The electron density does not rise with the potential: the emitted electrons dominate.'
       return
     end if
+    forward(1, :) = [0.0_dp, input%ion_speed_mps, head, density]
     do
       finish = min(start + step, limit)
       reached = speed + gain(start, finish)
-      if (.not. (ieee_is_finite(reached) .and. electron_slope(e, -finish) > 0.0_dp)) then
+      call electron_response(e, -finish, density, slope)
+      if (.not. (ieee_is_finite(reached) .and. slope > 0.0_dp)) then
         status = SHEATH_NO_PHYSICAL_SOLUTION
         message = 'The electron density does not rise with the potential: the emitted electrons dominate.'
         return
       end if
-      if (reached >= sound_speed(input, e, -finish)) exit
+      if (reached >= sound_speed(input, density, slope)) exit
       if (finish >= limit) then
         status = SHEATH_NO_PHYSICAL_SOLUTION
         message = 'The ions do not reach the sound speed above the wall potential.'
@@ -512,22 +548,23 @@ contains
       message = 'The sonic point of the wave was not bracketed.'
       return
     end if
-    sonic = sound_speed(input, e, -depth)
-    edge = make_edge(input, -depth, electron_density(e, -depth), sonic)
+    call electron_response(e, -depth, density, slope)
+    sonic = sound_speed(input, density, slope)
+    edge = make_edge(input, -depth, density, sonic)
     if (.not. sample) return
 
-    ! forward: depth, ion speed and sound speed from the head down to the edge.
-    forward(1, :) = [0.0_dp, input%ion_speed_mps, head]
+    ! Depth, ion speed, sound speed and density from the head down to the edge.
     do i = 2, wave_points
       forward(i, 1) = depth*(i - 1)/real(wave_points - 1, dp)
       forward(i, 2) = forward(i - 1, 2) + gain(forward(i - 1, 1), forward(i, 1))
-      forward(i, 3) = sound_speed(input, e, -forward(i, 1))
+      call electron_response(e, -forward(i, 1), forward(i, 4), slope)
+      forward(i, 3) = sound_speed(input, forward(i, 4), slope)
     end do
     forward(wave_points, 2) = forward(wave_points, 3)
     allocate (wave(wave_points, 4))
     do i = 1, wave_points
       associate (row => forward(wave_points + 1 - i, :))
-        wave(i, :) = [row(3) - row(2), -row(1), electron_density(e, -row(1)), row(2)]
+        wave(i, :) = [row(3) - row(2), -row(1), row(4), row(2)]
       end associate
     end do
     if (any(wave(2:, 1) <= wave(:wave_points - 1, 1))) then
@@ -539,26 +576,29 @@ contains
 
     real(dp) function gain(from, to) result(value)
       real(dp), intent(in) :: from, to
-      real(dp) :: x
+      real(dp) :: x, n, dn
       integer :: k
       value = 0.0_dp
       do k = 1, size(nodes)
         x = -(from + (to - from)*nodes(k))
-        value = value + weights(k)*sound_speed(input, e, x)*electron_slope(e, x)/electron_density(e, x)
+        call electron_response(e, x, n, dn)
+        value = value + weights(k)*sound_speed(input, n, dn)*dn/n
       end do
       value = (to - from)*value
     end function gain
 
     real(dp) function gap(x) result(value)
       real(dp), intent(in) :: x
-      value = speed + gain(start, x) - sound_speed(input, e, -x)
+      real(dp) :: n, dn
+      call electron_response(e, -x, n, dn)
+      value = speed + gain(start, x) - sound_speed(input, n, dn)
     end function gap
 
   end subroutine trace_wave
 
   ! Lowest wall potential at which the absorbed electron flux equals flux, the ion flux plus the emitted flux.
-  subroutine floating_wall(input, flux, hottest, wall_v, status, message)
-    type(rarefaction_input), intent(in) :: input
+  subroutine floating_wall(e, flux, hottest, wall_v, status, message)
+    type(electron_state), intent(inout) :: e
     real(dp), intent(in) :: flux, hottest
     real(dp), intent(out) :: wall_v
     integer(i32), intent(out) :: status
@@ -599,12 +639,9 @@ contains
 
     real(dp) function excess(trial) result(value)
       real(dp), intent(in) :: trial
-      type(electron_state) :: e
-      integer(i32) :: st
-      character(len=8) :: text
-      call make_electrons(input, trial, e, st, text)
+      call set_wall(e, trial)
       value = -huge(1.0_dp)
-      if (st == SHEATH_OK) value = log(electron_wall_flux(e)/flux)
+      if (e%scale > 0.0_dp) value = log(electron_wall_flux(e)/flux)
     end function excess
 
   end subroutine floating_wall
@@ -624,13 +661,33 @@ contains
     value = edge%mass*edge%flux**2/(qe*density) + edge%pressure_ev*density
   end function ion_momentum
 
+  ! Use the same reference for every field check and quadrature node in this sheath.
+  pure subroutine field_reference(e, edge)
+    type(electron_state), intent(inout) :: e
+    type(edge_state), intent(inout) :: edge
+    real(dp) :: a, b
+    integer :: i
+    e%wall_boltzmann = exp(e%wall_v/e%temperature)
+    if (e%binned) then
+      ! The lower limit of the pressure integral in each bin is independent of height.
+      allocate (e%wall_bin_term(size(e%emitted_bins)))
+      do i = 1, size(e%emitted_bins)
+        a = e%emitted_edges(i)
+        b = e%emitted_edges(i + 1)
+        e%wall_bin_term(i) = (a + sqrt(a*b) + b)/(sqrt(a) + sqrt(b))
+      end do
+    end if
+    edge%momentum_at_edge = ion_momentum(edge, edge%potential_v)
+    edge%pressure_at_edge = electron_pressure(e, edge%potential_v)
+  end subroutine field_reference
+
   ! First integral of the Poisson equation from the edge, where the field vanishes.
   pure real(dp) function sheath_field_squared(e, edge, potential_v) result(value)
     type(electron_state), intent(in) :: e
     type(edge_state), intent(in) :: edge
     real(dp), intent(in) :: potential_v
-    value = 2.0_dp*qe/eps0*(ion_momentum(edge, potential_v) - ion_momentum(edge, edge%potential_v) - &
-        (electron_pressure(e, edge%potential_v) - electron_pressure(e, potential_v)))
+    value = 2.0_dp*qe/eps0*(ion_momentum(edge, potential_v) - edge%momentum_at_edge - &
+        (edge%pressure_at_edge - electron_pressure(e, potential_v)))
   end function sheath_field_squared
 
 end module sheath_model_rarefaction
