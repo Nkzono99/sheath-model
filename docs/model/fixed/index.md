@@ -2,7 +2,7 @@
 
 <a id="fixed-reservoir"></a>
 
-**0 V の遠方における電子の分布と密度を、入力のまま固定して解くモデル** です。[Zhao モデル](../zhao/index.md#zhao-モデル) が背景電子の規格化 $`N_e`$ を未知数として調整するのに対し、遠方固定モデルは遠方の電子に手を加えず、その代わりに準中性域の電位や、準中性域より上の構造を解きます。Fortran と Python で同じ物理を実装しています（[Fortran API](../../fortran-api.md#fixed-reservoir) / [Python API](../../python-api.md#fixed-reservoir)）。名前はこの固定から付けていて、API の `FixedReservoir`・`fixed_reservoir_*` と同じ意味です（版 0.6 までの文書では固定入射モデルと呼んでいました）。
+**0 V の遠方における電子の分布と密度を、入力のまま固定して解くモデル** です。[Zhao モデル](../zhao/index.md#zhao-モデル) が背景電子の規格化 $`N_e`$ を未知数として調整するのに対し、遠方固定モデルは遠方の電子に手を加えず、その代わりに準中性域の電位や、準中性域より上の構造を解きます。Fortran と Python の両方から共通の Fortran ソルバーを利用できます（[Fortran API](../../fortran-api.md#fixed-reservoir) / [Python API](../../python-api.md#fixed-reservoir)）。名前はこの固定から付けていて、API の `FixedReservoir`・`fixed_reservoir_*` と同じ意味です（版 0.6 までの文書では固定入射モデルと呼んでいました）。
 
 この頁では、モデルの構成と、4 つの計算（局所的な分岐判定、有限箱、外側領域付きモデル、壁電位を指定した解）の関係を説明します。
 

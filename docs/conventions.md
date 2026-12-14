@@ -109,8 +109,10 @@ Python API は失敗を例外で通知します。
 
 | 例外 | 発生する場面 |
 | --- | --- |
-| `SearchFailure` | `SheathSolver` による Zhao モデルの探索失敗。診断オブジェクトを `exc.diagnostics` に保持する |
-| `ArithmeticError` | 横流れモデル（`solve_crossflow_layer`, `solve_crossflow_exterior`, `solve_crossflow_sphere`, `solve_crossflow_disk`）と遠方固定モデルのプロファイルソルバー（`solve_finite_column`, `solve_presheath`）で解が見つからない（物理条件による棄却と数値探索の失敗の両方。理由は文に書く。[Python API](python-api.md#steady-connection)、[遠方固定モデル](python-api.md#fixed-reservoir)）。壁電位を指定する `solve_crossflow_at_wall` は、内層がないとき例外ではなく空のタプルを返す |
+| `ImportError` | Fortran 共有ライブラリの読み込みに失敗したとき。[インストール手順](getting-started.md#python-で始める) と実行環境を確認する |
+| `SearchFailure` | `SheathSolver.solve_equilibrium` で Zhao モデルの根が見つからないとき。`exc.diagnostics` に探索の診断を保持する。候補の列挙では、根がないときも空の候補列と診断を返す |
+| `RuntimeError` | Zhao のプロファイル再構成や解マップの計算で数値的な失敗が起きたとき |
+| `ArithmeticError` | 横流れ・遠方固定の求解で物理条件を満たす解が見つからない場合や、時間発展・軌道・求積などの数値計算が失敗した場合。理由は例外のメッセージに含まれる。`solve_crossflow_at_wall` は指定電位に対応する内層がないとき、空のタプルを返す |
 | `ValueError` / `TypeError` | 引数の値域外・型不一致・物理制約違反 |
 
 ---
@@ -133,8 +135,8 @@ Python API は失敗を例外で通知します。
 
 ## 6. 状態・並列性・副作用
 
-- **グローバル状態なし**：ライブラリはモジュール変数や `save` 変数を一切持ちません。標準出力・ファイル出力・`stop` も行いません。
+- **計算状態の管理**　数値ソルバーは前回の入力や解をグローバルに保存しません。Python は読み込んだ共有ライブラリと呼び出し用の関数をプロセス内で再利用します。
 - **ソルバーは無状態・読み取り専用**：`sheath_solver`（Fortran）および `SheathSolver`（Python）は数値設定と明示的に渡した解マップだけを保持します。求解メソッドはソルバー自身を変更せず、前回の解を記憶することもありません。物理入力は呼び出しごとに渡します。
-- **状態を持つオブジェクト**：呼び出し側が明示的に所有する [`sheath_matching_iteration`](coupling.md#外部解を更新する) と解マップ（Atlas）だけです。
+- **状態の所有者**　反復状態は [`sheath_matching_iteration`](coupling.md#外部解を更新する)、解マップは Atlas が保持します。Python の `CrossflowSheath`、`MagnetizedSolution`、`PlanarExterior` も再評価用のデータを保持します。[配列と解の保存](python-api.md#native-results) を参照してください。
 - **スレッド安全・並列呼び出し可能**：独立な入力は OpenMP 等で並列に解けます（実例：[example/readme_data.f90](../example/readme_data.f90)）。
 - **I/O の管理**：ファイル読み書きを行うのは解マップの `write`/`read` と `sheath_matching_iteration` の `write_state`/`read_state` のみで、呼び出し側が開閉管理する unit（またはパス）を使用します。
