@@ -1,0 +1,311 @@
+"""Floating dark wall in a wind whose normal speed is below the ion sound speed.
+
+A wall that absorbs both species and emits nothing meets a uniform plasma
+at t = 0. Where the ions approach slower than sound, or recede, the wall
+launches a quasineutral rarefaction wave into the plasma. The wave depends
+on height / elapsed time alone and ends at the sheath edge, where the ions
+reach the local sound speed. The Debye sheath below it carries the ion flux
+to the wall, and the wall floats where the electron flux equals it.
+
+Electrons are at rest along the normal: each Maxwellian of the wind enters
+the wave from above, is reflected by the falling potential or absorbed by
+the wall. Their densities are scaled by one factor so that the plasma above
+the wave is neutral at 0 V. Ions are the fluid of the other models, with
+the pressure coefficient pressure_factor * T_i held constant.
+"""
+
+from dataclasses import dataclass, replace
+import math
+
+import numpy as np
+from scipy.integrate import solve_ivp
+from scipy.optimize import brentq
+from scipy.special import erf, roots_legendre
+
+from ._constants import EPS0, ME, MP, QE
+from ._ions import ion_density_ratio
+from .branch import MaxwellianElectrons
+
+
+@dataclass(frozen=True)
+class RarefactionWind:
+    """Plasma above a dark wall. The ion density is the sum of the electron densities.
+
+    ion_speed_mps is the normal speed of the unperturbed ions, positive toward
+    the wall and negative where the wall faces away from the flow. The electron
+    components must have no drift: their thermal speed is taken to be large
+    compared with the normal flow speed.
+    """
+
+    electrons: tuple[MaxwellianElectrons, ...]
+    ion_speed_mps: float
+    ion_temperature_ev: float = 0.0
+    ion_pressure_factor: float = 1.0
+    ion_mass_kg: float = MP
+    electron_mass_kg: float = ME
+
+    def __post_init__(self):
+        object.__setattr__(self, "electrons", tuple(self.electrons))
+        if not self.electrons or not all(
+                isinstance(c, MaxwellianElectrons) and c.drift_mps == 0 for c in self.electrons):
+            raise ValueError("the rarefaction wind requires Maxwellian electron components without drift")
+        values = (self.ion_speed_mps, self.ion_temperature_ev, self.ion_pressure_factor,
+                  self.ion_mass_kg, self.electron_mass_kg)
+        if (not all(map(math.isfinite, values)) or self.ion_temperature_ev < 0
+                or min(self.ion_pressure_factor, self.ion_mass_kg, self.electron_mass_kg) <= 0):
+            raise ValueError("require a finite ion speed, a nonnegative ion temperature and positive factor and masses")
+
+    @property
+    def ion_density_m3(self):
+        return sum(c.density_m3 for c in self.electrons)
+
+    @property
+    def ion_pressure_ev(self):
+        return self.ion_pressure_factor * self.ion_temperature_ev
+
+
+@dataclass(frozen=True)
+class RarefactionProfile:
+    """Debye sheath between the wall and the sheath edge. E is positive outward."""
+
+    height_m: np.ndarray
+    potential_v: np.ndarray
+    electric_field_v_m: np.ndarray
+    electron_density_m3: np.ndarray
+    ion_density_m3: np.ndarray
+
+
+@dataclass(frozen=True)
+class RarefactionSheath:
+    """Floating dark wall, its sheath edge and the wave above. Voltages are relative to the unperturbed plasma.
+
+    normal_mach is the unperturbed normal ion speed over the sound speed
+    there. Below one the wave exists: the four wave arrays run from the sheath
+    edge (similarity speed zero) to the head of the wave. A state of the wave
+    sits at the height similarity speed * elapsed time, and the unperturbed
+    plasma lies above the last one. At or above one the arrays are empty and
+    the sheath edge is the unperturbed plasma. Ion speeds are positive toward
+    the wall. edge_speed_mps is the sound speed at the edge when the wave
+    exists.
+
+    electron_normalization multiplies the electron densities of the input so
+    that the plasma above the wave is neutral without the absorbed electrons.
+    ion_wall_energy_ev is the kinetic energy of the ion fluid at the wall.
+    edge_debye_length_m uses the electron screening at the edge: the wave is
+    quasineutral once its width, the head speed times the elapsed time,
+    exceeds this length many times.
+    """
+
+    wind: RarefactionWind
+    normal_mach: float
+    wall_potential_v: float
+    edge_potential_v: float
+    edge_density_m3: float
+    edge_speed_mps: float
+    ion_flux_m2_s: float
+    electron_normalization: float
+    wall_field_v_m: float
+    ion_wall_energy_ev: float
+    edge_debye_length_m: float
+    wave_speed_mps: np.ndarray
+    wave_potential_v: np.ndarray
+    wave_density_m3: np.ndarray
+    wave_ion_speed_mps: np.ndarray
+
+    def profile(self, points: int = 200, closest: float = 1.e-3) -> RarefactionProfile:
+        """Sheath from the wall to within closest of the wall-to-edge voltage span.
+
+        The approach to a sonic edge is algebraic, so the edge has no finite
+        height and the last point is not a fitted edge location.
+        """
+        if not isinstance(points, int) or points < 2 or not 0 < closest < 1:
+            raise ValueError("require at least two points and 0 < closest < 1")
+        electrons = _Electrons(self.wind, self.wall_potential_v)
+        span = self.edge_potential_v - self.wall_potential_v
+        below = span * np.geomspace(1., closest, points)
+        potential = self.edge_potential_v - below
+        field_squared = _field_squared(self, electrons, potential)
+        if np.any(field_squared <= 0):
+            raise ArithmeticError("the sheath field vanishes below the requested point")
+        nodes, weights = roots_legendre(12)
+        log_step = np.diff(np.log(below))
+        log_below = np.log(below[:-1, None]) + .5 * log_step[:, None] * (1 + nodes)
+        inner = np.exp(log_below)
+        inverse = inner / np.sqrt(_field_squared(self, electrons, self.edge_potential_v - inner))
+        height = np.r_[0., np.cumsum(-.5 * log_step * (inverse @ weights))]
+        return RarefactionProfile(
+            height, potential, -np.sqrt(field_squared), electrons.density(potential),
+            self.edge_density_m3 * _ion_ratio(self, potential),
+        )
+
+
+class _Electrons:
+    """Wind electrons reflected by a monotone potential or absorbed by the wall at wall_v."""
+
+    def __init__(self, wind, wall_v):
+        self.density_m3 = np.array([c.density_m3 for c in wind.electrons])
+        self.temperature_ev = np.array([c.temperature_ev for c in wind.electrons])
+        self.flux_speed = np.sqrt(QE * self.temperature_ev / (2 * math.pi * wind.electron_mass_kg))
+        self.wall_v = wall_v
+        self.scale = 1.
+        self.scale = wind.ion_density_m3 / float(self.density(0.))
+
+    def _terms(self, potential_v):
+        phi = np.asarray(potential_v, dtype=float)[..., None]
+        depth = np.maximum(phi - self.wall_v, 0.) / self.temperature_ev
+        return phi, depth, .5 * self.scale * self.density_m3 * np.exp(phi / self.temperature_ev)
+
+    def density(self, potential_v):
+        _, depth, boltzmann = self._terms(potential_v)
+        return np.sum(boltzmann * (1 + erf(np.sqrt(depth))), axis=-1)
+
+    def slope(self, potential_v):
+        """d density / d potential. Infinite at the wall, where the reflected electrons vanish."""
+        _, depth, boltzmann = self._terms(potential_v)
+        with np.errstate(divide="ignore"):
+            turning = np.exp(-depth) / np.sqrt(math.pi * depth)
+        return np.sum(boltzmann / self.temperature_ev * (1 + erf(np.sqrt(depth)) + turning), axis=-1)
+
+    def pressure(self, potential_v):
+        """Integral of the density over the potential [eV m^-3], up to a constant."""
+        phi, depth, boltzmann = self._terms(potential_v)
+        absorbed = .5 * self.scale * self.density_m3 * np.exp(self.wall_v / self.temperature_ev)
+        return np.sum(self.temperature_ev * (boltzmann * (1 + erf(np.sqrt(depth)))
+                                             - 2 * absorbed * np.sqrt(depth / math.pi)), axis=-1)
+
+    def wall_flux(self):
+        return float(np.sum(self.scale * self.density_m3 * self.flux_speed
+                            * np.exp(self.wall_v / self.temperature_ev)))
+
+
+def _sound_speed(wind, electrons, potential_v):
+    electron = QE / wind.ion_mass_kg * electrons.density(potential_v) / electrons.slope(potential_v)
+    return np.sqrt(electron + QE * wind.ion_pressure_ev / wind.ion_mass_kg)
+
+
+def _wave(wind, electrons):
+    """Simple wave from the unperturbed plasma down to the sonic point.
+
+    Along the wave the ion speed toward the wall v and the density obey
+    dv = -c dn / n, with the electron density a function of the potential.
+    Returns the edge potential and speed and the sampled wave, or None for
+    the wave when the unperturbed flow is already sonic.
+    """
+    head = float(_sound_speed(wind, electrons, 0.))
+    if wind.ion_speed_mps >= head:
+        return 0., wind.ion_speed_mps, head, None
+
+    def rate(depth, speed):
+        return _sound_speed(wind, electrons, -depth) * electrons.slope(-depth) / electrons.density(-depth)
+
+    def sonic(depth, speed):
+        return speed[0] - _sound_speed(wind, electrons, -depth)
+
+    sonic.terminal, sonic.direction = True, 1.
+    limit = -electrons.wall_v * (1 - 1.e-12)
+    path = solve_ivp(rate, (0., limit), [wind.ion_speed_mps], method="DOP853", events=sonic,
+                     dense_output=True, rtol=1.e-12, atol=1.e-12 * head)
+    if not path.success or not path.t_events[0].size:
+        raise ArithmeticError("the ions do not reach the sound speed above the wall potential")
+    edge = float(path.t_events[0][0])
+    depth = edge * np.linspace(0., 1., 257)[::-1]
+    speed = path.sol(depth)[0]
+    speed[0], speed[-1] = float(path.y_events[0][0, 0]), wind.ion_speed_mps
+    sound = _sound_speed(wind, electrons, -depth)
+    similarity = sound - speed
+    similarity[0] = 0.
+    if np.any(np.diff(similarity) <= 0):
+        raise ArithmeticError("the wave steepens into a rarefaction shock, which this model does not resolve")
+    return -edge, float(speed[0]), head, (similarity, -depth, electrons.density(-depth), speed)
+
+
+def _ion_ratio(sheath, potential_v):
+    wind = sheath.wind
+    energy = wind.ion_mass_kg * sheath.edge_speed_mps**2 / (2 * QE)
+    return ion_density_ratio(np.minimum(np.asarray(potential_v, dtype=float) - sheath.edge_potential_v, 0.),
+                             energy, wind.ion_pressure_ev)
+
+
+def _ion_momentum(sheath, potential_v):
+    """Minus the integral of the ion density over the potential [eV m^-3], up to a constant."""
+    density = sheath.edge_density_m3 * _ion_ratio(sheath, potential_v)
+    return (sheath.wind.ion_mass_kg * sheath.ion_flux_m2_s**2 / (QE * density)
+            + sheath.wind.ion_pressure_ev * density)
+
+
+def _field_squared(sheath, electrons, potential_v):
+    """First integral of the Poisson equation from the edge, where the field vanishes."""
+    ions = _ion_momentum(sheath, potential_v) - _ion_momentum(sheath, sheath.edge_potential_v)
+    lost = electrons.pressure(sheath.edge_potential_v) - electrons.pressure(potential_v)
+    return 2 * QE / EPS0 * (ions - lost)
+
+
+def _floating_wall(wind, flux):
+    """Wall potential at which the absorbed electron flux equals the ion flux."""
+    def excess(wall_v):
+        return math.log(_Electrons(wind, wall_v).wall_flux() / flux)
+
+    hottest = max(c.temperature_ev for c in wind.electrons)
+    low = -hottest
+    while excess(low) > 0:
+        low *= 2
+        if low < -1.e4 * hottest:
+            raise ArithmeticError("no floating potential within 10^4 electron temperatures")
+    if excess(0.) <= 0:
+        raise ArithmeticError("the ion flux exceeds the electron flux: the wall is not below the plasma")
+    return brentq(excess, low, 0., xtol=1.e-14 * hottest, rtol=8 * np.finfo(float).eps)
+
+
+def solve_rarefaction_sheath(wind: RarefactionWind) -> RarefactionSheath:
+    """Floating potential of a dark absorbing wall and the ion rarefaction wave that feeds its sheath.
+
+    Assumes a planar wall, collisionless unmagnetized ions as a fluid,
+    electrons without normal drift that follow the potential at once, a
+    quasineutral wave that depends on height / elapsed time only, and no
+    emission of any kind from the wall. With a normal Mach number of one or
+    more no wave forms and the unperturbed ions enter the sheath directly.
+
+    Raises ValueError for inputs outside the model and ArithmeticError when
+    the wall would not be below the plasma, the ions do not reach the sound
+    speed above the wall, the wave steepens (electron components of very
+    different temperatures) or the sheath field is not real. A solution does
+    not establish that the wave is stable.
+    """
+    if not isinstance(wind, RarefactionWind):
+        raise ValueError("solve_rarefaction_sheath requires a RarefactionWind")
+    hottest = max(c.temperature_ev for c in wind.electrons)
+    wall = -40. * hottest
+    for _ in range(60):
+        electrons = _Electrons(wind, wall)
+        edge, speed, head, wave = _wave(wind, electrons)
+        density = float(electrons.density(edge))
+        update = _floating_wall(wind, density * speed)
+        if not update < edge:
+            raise ArithmeticError("the floating wall is not below the sheath edge")
+        converged = abs(update - wall) <= 1.e-13 * max(1., abs(update))
+        wall = update
+        if converged:
+            break
+    else:
+        raise ArithmeticError("the wall potential did not converge")
+    electrons = _Electrons(wind, wall)
+    edge, speed, head, wave = _wave(wind, electrons)
+    density = float(electrons.density(edge))
+    empty = np.empty(0)
+    sheath = RarefactionSheath(
+        wind=wind, normal_mach=wind.ion_speed_mps / head, wall_potential_v=wall, edge_potential_v=edge,
+        edge_density_m3=density, edge_speed_mps=speed, ion_flux_m2_s=density * speed,
+        electron_normalization=electrons.scale, wall_field_v_m=math.nan, ion_wall_energy_ev=math.nan,
+        edge_debye_length_m=math.sqrt(EPS0 / (QE * float(electrons.slope(edge)))),
+        wave_speed_mps=empty if wave is None else wave[0], wave_potential_v=empty if wave is None else wave[1],
+        wave_density_m3=empty if wave is None else wave[2], wave_ion_speed_mps=empty if wave is None else wave[3],
+    )
+    # The field vanishes to third order at a sonic edge, where rounding hides its sign.
+    span = edge - wall
+    sample = edge - span * np.geomspace(1., 1.e-3, 97)
+    field_squared = _field_squared(sheath, electrons, sample)
+    if np.any(field_squared <= 0):
+        raise ArithmeticError("the sheath field is not real between the wall and the edge")
+    wall_density = density * float(_ion_ratio(sheath, wall))
+    wall_energy = wind.ion_mass_kg * (sheath.ion_flux_m2_s / wall_density)**2 / (2 * QE)
+    return replace(sheath, wall_field_v_m=-math.sqrt(float(field_squared[0])), ion_wall_energy_ev=wall_energy)
