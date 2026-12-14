@@ -8,9 +8,9 @@ from scipy.integrate import quad
 from scipy.special import wofz
 
 from sheath_model import (
-    STEADY_DEFAULT_RADIUS_M, STEADY_DEFAULT_SOLAR_COSINE, STEADY_DEFAULT_TRANSVERSE_SPEED_MPS,
+    CROSSFLOW_DEFAULT_RADIUS_M, CROSSFLOW_DEFAULT_SOLAR_COSINE, CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS,
     BinnedEmission, FixedReservoir, InnerLayer, MaxwellianElectrons, MaxwellianEmission,
-    disk_projection_weights, solve_steady_disk, solve_steady_sphere, sphere_projection_weights,
+    disk_projection_weights, solve_crossflow_disk, solve_crossflow_sphere, sphere_projection_weights,
 )
 from sheath_model._constants import EPS0, ME, QE
 
@@ -23,9 +23,9 @@ class SteadyDiskTests(unittest.TestCase):
         cls.wind = FixedReservoir(
             (MaxwellianElectrons(cls.n, cls.temp, cls.speed),), cls.n, cls.speed, 10.)
         cls.source = MaxwellianEmission(4.5e-6/QE, 2.2)
-        cls.disk = solve_steady_disk(cls.wind, cls.source, radius_m=cls.R, transverse_speed_mps=cls.flow)
-        cls.sphere = solve_steady_sphere(cls.wind, cls.source, radius_m=cls.R,
-                                         transverse_speed_mps=cls.flow, solar_cosine=.6)
+        cls.disk = solve_crossflow_disk(cls.wind, cls.source, radius_m=cls.R, transverse_speed_mps=cls.flow)
+        cls.sphere = solve_crossflow_sphere(cls.wind, cls.source, radius_m=cls.R,
+                                            transverse_speed_mps=cls.flow, solar_cosine=.6)
         cls.v0 = math.sqrt(cls.temp*QE/ME)
         cls.d = cls.speed/cls.v0
         layer = cls.disk.layer
@@ -62,7 +62,7 @@ class SteadyDiskTests(unittest.TestCase):
         n, temp, flux = 20.e6, 12., .4e-6/QE
         wind = FixedReservoir((MaxwellianElectrons(n, temp, self.speed),), n, self.speed, 10.)
         source = MaxwellianEmission(flux, 2.2)
-        sol = solve_steady_disk(wind, source, radius_m=self.R, transverse_speed_mps=self.flow)
+        sol = solve_crossflow_disk(wind, source, radius_m=self.R, transverse_speed_mps=self.flow)
         a = sol.layer
         self.assertEqual(a.minimum_height_m, 0.)
         self.assertEqual(a.minimum_potential_v, a.wall_potential_v)
@@ -92,7 +92,7 @@ class SteadyDiskTests(unittest.TestCase):
         # tail. Keep the edge term in the bound and compare at altitude.
         n, temp = 20.e6, 1.25
         wind = FixedReservoir((MaxwellianElectrons(n, temp, self.speed),), n, self.speed, 10.)
-        sol = solve_steady_sphere(wind, MaxwellianEmission(.2e-6/QE, 2.2), radius_m=1737400.,
+        sol = solve_crossflow_sphere(wind, MaxwellianEmission(.2e-6/QE, 2.2), radius_m=1737400.,
                                    transverse_speed_mps=4.e5, solar_cosine=math.sqrt(.5))
         self.assertAlmostEqual(sol.distribution_fraction_lower_bound, .0109131984, delta=1.e-6)
         v0 = math.sqrt(temp*QE/ME)
@@ -197,8 +197,8 @@ class SteadyDiskTests(unittest.TestCase):
         t = self.source.temperature_ev
         bins = np.arange(0., 82.)
         flux = -self.source.flux_m2_s*np.diff(np.exp(-bins/t))
-        s = solve_steady_disk(self.wind, BinnedEmission(bins, flux),
-                              radius_m=3.*self.R, transverse_speed_mps=2.*self.flow)
+        s = solve_crossflow_disk(self.wind, BinnedEmission(bins, flux),
+                                 radius_m=3.*self.R, transverse_speed_mps=2.*self.flow)
         a, b = self.disk.exterior_at(self.R), s.exterior_at(1.5*self.R)
         self.assertAlmostEqual(s.layer.wall_potential_v, self.disk.layer.wall_potential_v, places=7)
         self.assertAlmostEqual(a.potential_v, b.potential_v, places=6)
@@ -348,34 +348,45 @@ class SteadyDiskTests(unittest.TestCase):
     def test_projection_inputs(self):
         for bad in (-1., 0., math.nan, math.inf, 1.001):
             with self.assertRaises(ValueError):
-                solve_steady_sphere(self.wind, self.source, radius_m=self.R,
-                                    transverse_speed_mps=self.flow, solar_cosine=bad)
+                solve_crossflow_sphere(self.wind, self.source, radius_m=self.R,
+                                       transverse_speed_mps=self.flow, solar_cosine=bad)
         for bad in ([], [0., 0.], [10., 2.], [-1.], [math.inf], [0., math.nan], [[1.]]):
             with self.assertRaises(ValueError):
                 self.sphere.profile_at(bad)
         self.assertEqual(self.sphere.profile_at(0.).cell_charge_c_m3.size, 0)
 
+    def test_deprecated_names(self):
+        # The names up to version 0.6 resolve to the current objects with a warning and stay out of __all__.
+        import sheath_model
+        for old, new in sheath_model._DEPRECATED.items():
+            with self.assertWarns(DeprecationWarning):
+                self.assertIs(getattr(sheath_model, old), getattr(sheath_model, new))
+        self.assertTrue(set(sheath_model._DEPRECATED).isdisjoint(sheath_model.__all__))
+        with self.assertRaises(AttributeError):
+            sheath_model.solve_steady_cylinder
+
     def test_default_geometry(self):
         # Lunar radius, and one 468 km/s wind from the Sun at 45 degrees to the field: its E x B drift, and the
         # Sun 45 degrees from the zenith where the normal is along the field.
-        self.assertEqual(STEADY_DEFAULT_RADIUS_M, 1737.4e3)
-        self.assertAlmostEqual(STEADY_DEFAULT_TRANSVERSE_SPEED_MPS, 468e3*math.sin(math.pi/4), delta=1.e-9)
-        self.assertAlmostEqual(STEADY_DEFAULT_SOLAR_COSINE, math.cos(math.pi/4), delta=1.e-15)
-        self.assertAlmostEqual(math.hypot(STEADY_DEFAULT_TRANSVERSE_SPEED_MPS/468e3, STEADY_DEFAULT_SOLAR_COSINE), 1.,
-                               delta=1.e-15)
-        sphere = solve_steady_sphere(self.wind, self.source)
+        self.assertEqual(CROSSFLOW_DEFAULT_RADIUS_M, 1737.4e3)
+        self.assertAlmostEqual(CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS, 468e3*math.sin(math.pi/4), delta=1.e-9)
+        self.assertAlmostEqual(CROSSFLOW_DEFAULT_SOLAR_COSINE, math.cos(math.pi/4), delta=1.e-15)
+        self.assertAlmostEqual(math.hypot(CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS/468e3, CROSSFLOW_DEFAULT_SOLAR_COSINE),
+                               1., delta=1.e-15)
+        sphere = solve_crossflow_sphere(self.wind, self.source)
         self.assertEqual((sphere.radius_m, sphere.transverse_speed_mps, sphere.solar_cosine),
-                         (STEADY_DEFAULT_RADIUS_M, STEADY_DEFAULT_TRANSVERSE_SPEED_MPS, STEADY_DEFAULT_SOLAR_COSINE))
-        explicit = solve_steady_sphere(self.wind, self.source, radius_m=1737.4e3,
-                                       transverse_speed_mps=STEADY_DEFAULT_TRANSVERSE_SPEED_MPS,
-                                       solar_cosine=math.sqrt(.5))
+                         (CROSSFLOW_DEFAULT_RADIUS_M, CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS,
+                          CROSSFLOW_DEFAULT_SOLAR_COSINE))
+        explicit = solve_crossflow_sphere(self.wind, self.source, radius_m=1737.4e3,
+                                          transverse_speed_mps=CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS,
+                                          solar_cosine=math.sqrt(.5))
         self.assertEqual(sphere.profile_at([0., 1.e5]).potential_v.tolist(),
                          explicit.profile_at([0., 1.e5]).potential_v.tolist())
-        disk = solve_steady_disk(self.wind, self.source)
+        disk = solve_crossflow_disk(self.wind, self.source)
         self.assertIsNone(disk.solar_cosine)
         self.assertEqual(self.sphere.solar_cosine, .6)
         self.assertEqual((disk.radius_m, disk.transverse_speed_mps),
-                         (STEADY_DEFAULT_RADIUS_M, STEADY_DEFAULT_TRANSVERSE_SPEED_MPS))
+                         (CROSSFLOW_DEFAULT_RADIUS_M, CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS))
         # The plane conditions do not depend on the geometry, only the recovery does.
         self.assertEqual(disk.layer.wall_potential_v, self.disk.layer.wall_potential_v)
         self.assertNotEqual(disk.exterior_voltage_at(1.e5), self.disk.exterior_voltage_at(1.e5))
@@ -383,9 +394,9 @@ class SteadyDiskTests(unittest.TestCase):
     def test_domain(self):
         for bad in (0., -1., math.inf, math.nan):
             with self.assertRaises(ValueError):
-                solve_steady_disk(self.wind, self.source, radius_m=bad, transverse_speed_mps=self.flow)
+                solve_crossflow_disk(self.wind, self.source, radius_m=bad, transverse_speed_mps=self.flow)
             with self.assertRaises(ValueError):
-                solve_steady_disk(self.wind, self.source, radius_m=self.R, transverse_speed_mps=bad)
+                solve_crossflow_disk(self.wind, self.source, radius_m=self.R, transverse_speed_mps=bad)
             if bad != 0.:
                 with self.assertRaises(ValueError):
                     self.disk.exterior_at(bad)

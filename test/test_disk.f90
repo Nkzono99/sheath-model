@@ -4,7 +4,7 @@ program test_disk
   use, intrinsic :: ieee_exceptions, only: ieee_get_flag, ieee_set_flag, ieee_invalid, ieee_support_flag
   implicit none
   type(fixed_reservoir_input) :: wind
-  type(steady_sheath) :: disk
+  type(crossflow_sheath) :: disk
   type(exterior_plane) :: p
   real(dp), parameter :: n = 5.e6_dp, t = 10._dp, speed = 4.e5_dp, radius = 1.e6_dp, flow = 3.e5_dp
   real(dp), parameter :: qe = 1.602176634e-19_dp, flux = 4.5e-6_dp/qe, dh = radius*1.e-5_dp
@@ -25,12 +25,12 @@ program test_disk
   allocate (wind%electrons(-1:-1))
   wind%electrons(-1) = maxwellian_electrons(n, t, speed)
   wind%emission = maxwellian_emission(flux/sqrt(2.2_dp*qe/(2*acos(-1._dp)*wind%electron_mass_kg)), 2.2_dp)
-  call solve_steady_disk(wind, disk, status, message, radius, 0._dp)
+  call solve_crossflow_disk(wind, disk, status, message, radius, 0._dp)
   if (status /= SHEATH_INVALID_ARGUMENT) error stop 'aligned flow has no transverse exit'
-  call solve_steady_disk(wind, disk, status, message, 0._dp, flow)
+  call solve_crossflow_disk(wind, disk, status, message, 0._dp, flow)
   if (status /= SHEATH_INVALID_ARGUMENT) error stop 'zero disk radius'
   if (ieee_support_flag(ieee_invalid)) call ieee_set_flag(ieee_invalid, .false.)
-  call solve_steady_disk(wind, disk, status, message, radius, flow)
+  call solve_crossflow_disk(wind, disk, status, message, radius, flow)
   call success()
   if (ieee_support_flag(ieee_invalid)) then
     call ieee_get_flag(ieee_invalid, invalid)
@@ -94,7 +94,7 @@ program test_disk
   x = [(real(i, dp), i=0, 81)]
   bins = flux*(exp(-x(:80)/2.2_dp) - exp(-x(1:)/2.2_dp))
   wind%emission = binned_emission(x, bins)
-  call solve_steady_disk(wind, disk, status, message, 3*radius, 2*flow)
+  call solve_crossflow_disk(wind, disk, status, message, 3*radius, 2*flow)
   call success()
   if (abs(disk%layer%wall_potential_v - wall) > 1.e-7_dp) error stop 'binned source'
   call disk%exterior_at(1.5_dp*radius, p, status, message)
@@ -103,11 +103,11 @@ program test_disk
   if (abs(1.5_dp*p%field_v_m - (left - right)/(2*dh)) > 1.e-12_dp) error stop 'scaled field'
   if (abs(disk%potential_integral_vm/integrated - 1.5_dp) > 1.e-6_dp) error stop 'integral scales as radius / speed'
   wind%emission = maxwellian_emission(flux/sqrt(2.2_dp*qe/(2*acos(-1._dp)*wind%electron_mass_kg)), 2.2_dp)
-  call solve_steady_sphere(wind, disk, status, message, radius, flow, 0._dp)
+  call solve_crossflow_sphere(wind, disk, status, message, radius, flow, 0._dp)
   if (status /= SHEATH_INVALID_ARGUMENT) error stop 'no illuminated cap'
-  call solve_steady_sphere(wind, disk, status, message, radius, flow, 1.1_dp)
+  call solve_crossflow_sphere(wind, disk, status, message, radius, flow, 1.1_dp)
   if (status /= SHEATH_INVALID_ARGUMENT) error stop 'solar cosine'
-  call solve_steady_sphere(wind, disk, status, message, radius, flow, 0.6_dp)
+  call solve_crossflow_sphere(wind, disk, status, message, radius, flow, 0.6_dp)
   call success()
   if (abs(disk%layer%wall_potential_v - wall) > 1.e-7_dp) error stop 'inner solution shared'
   if (abs(disk%potential_integral_vm/radius + 8.049542001_dp) > 1.e-7_dp) error stop 'sphere potential integral'
@@ -131,13 +131,13 @@ program test_disk
   print '(a)', 'steady disk and sphere checks passed'
 contains
   subroutine check_rising_layer()
-    type(steady_profile) :: profile
+    type(crossflow_profile) :: profile
     real(dp), parameter :: n0 = 2.e7_dp, j0 = .4e-6_dp/qe
     real(dp) :: floor, collected
     wind%ion_density_m3 = n0
     wind%electrons(-1) = maxwellian_electrons(n0, 12._dp, speed)
     wind%emission = maxwellian_emission(j0/sqrt(2.2_dp*qe/(2*acos(-1._dp)*wind%electron_mass_kg)), 2.2_dp)
-    call solve_steady_sphere(wind, disk, status, message, radius, flow, 0.6_dp)
+    call solve_crossflow_sphere(wind, disk, status, message, radius, flow, 0.6_dp)
     call success()
     associate (l => disk%layer)
       if (l%minimum_height_m /= 0 .or. l%minimum_potential_v /= l%wall_potential_v) error stop 'wall minimum'
@@ -153,7 +153,7 @@ contains
     end associate
     wind%electrons(-1) = maxwellian_electrons(n0, 1.25_dp, speed)
     wind%emission = maxwellian_emission(.5_dp*j0/sqrt(2.2_dp*qe/(2*acos(-1._dp)*wind%electron_mass_kg)), 2.2_dp)
-    call solve_steady_sphere(wind, disk, status, message, 1737400._dp, speed, sqrt(.5_dp))
+    call solve_crossflow_sphere(wind, disk, status, message, 1737400._dp, speed, sqrt(.5_dp))
     call success()
     if (abs(disk%distribution_fraction_lower_bound - .0109131984_dp) > 1.e-6_dp) error stop 'tail from emission'
   end subroutine
@@ -195,7 +195,7 @@ contains
   end subroutine
 
   subroutine check_profile()
-    type(steady_profile) :: column
+    type(crossflow_profile) :: column
     real(dp), parameter :: eps0 = 8.8541878128e-12_dp
     real(dp) :: z(8), sigma
     call disk%profile_at([0._dp, 0._dp], column, status, message)

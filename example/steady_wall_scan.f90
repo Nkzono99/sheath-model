@@ -1,5 +1,5 @@
 ! SPDX-License-Identifier: MIT
-!> The steady connected model at prescribed wall potentials, with the exterior frozen at its zero-current root.
+!> The cross-flow model at prescribed wall potentials, with the exterior frozen at its zero-current root.
 !! The first line is the root; each following line is the inner layer at one wall potential: wall potential [V],
 !! branch, lowest potential [V], top of the layer [V], charge excess n_e/n_i - 1 left at the top, wall field [V/m]
 !! and wall current [A/m^2] (electrons toward the wall positive). Below the root the layer ends at a neutral top
@@ -15,7 +15,7 @@ program steady_wall_scan
   type(fixed_reservoir_input) :: wind
   type(fixed_reservoir_solver) :: solver
   type(inner_layer) :: root
-  type(steady_wall_state), allocatable :: states(:)
+  type(crossflow_wall_state), allocatable :: states(:)
   type(fixed_reservoir_matching_conditions) :: zero
   type(fixed_reservoir_matching_conditions), allocatable :: at_phi(:), candidates(:)
   real(dp) :: wall, inner_field
@@ -30,14 +30,14 @@ program steady_wall_scan
   wind%emission = maxwellian_emission(1.0_dp, 2.2_dp)
   wind%emission = wind%emission%with_outward_flux(36e-6_dp/qe, me)
 
-  call solve_steady_layer(wind, root, status, message)
-  call require_ok('solve_steady_layer')
+  call solve_crossflow_layer(wind, root, status, message)
+  call require_ok('solve_crossflow_layer')
   print '(a,f8.3,a,f8.3,a,f8.3,a,f8.4,a)', 'root   wall ', root%wall_potential_v, ' V, valley ', &
       root%minimum_potential_v, ' V, edge ', root%edge_potential_v, ' V, field ', &
       root%electric_field_v_m(1), ' V/m'
   do i = -8, 5
     wall = root%wall_potential_v + 0.25_dp*real(i, dp)
-    call solve_steady_at_wall(wind, root, wall, states, status, message)
+    call solve_crossflow_at_wall(wind, root, wall, states, status, message)
     if (status /= SHEATH_OK) then
       print '(f8.3,1x,a)', wall, trim(message)
       cycle

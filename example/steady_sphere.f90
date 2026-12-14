@@ -1,13 +1,13 @@
 ! SPDX-License-Identifier: MIT
-!> Steady connected model over the sunlit lunar sphere with the default geometry: the inner layer
+!> Cross-flow model over the sunlit lunar sphere with the default geometry: the inner layer
 !! (wall, valley, edge) and the composite potential from the wall to the undisturbed solar wind.
 program steady_sphere
   use sheath_model
   implicit none
   real(dp), parameter :: qe = 1.602176634e-19_dp, me = 9.1093837015e-31_dp
   type(fixed_reservoir_input) :: wind
-  type(steady_sheath) :: sheath
-  type(steady_profile) :: profile
+  type(crossflow_sheath) :: sheath
+  type(crossflow_profile) :: profile
   integer(i32) :: status
   character(len=512) :: message
 
@@ -21,7 +21,7 @@ program steady_sphere
   wind%emission = wind%emission%with_outward_flux(36e-6_dp/qe, me)
 
   ! Lunar radius, 330.9 km/s transverse drift and the Sun 45 degrees from the zenith unless given.
-  call solve_steady_sphere(wind, sheath, status, message)
+  call solve_crossflow_sphere(wind, sheath, status, message)
   if (status /= SHEATH_OK) error stop trim(message)
   print '(a,f8.3,a,f8.3,a,f6.2,a,f8.3,a)', 'wall ', sheath%layer%wall_potential_v, ' V, valley ', &
       sheath%layer%minimum_potential_v, ' V at ', sheath%layer%minimum_height_m, ' m, edge ', &

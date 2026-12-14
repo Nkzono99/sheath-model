@@ -9,7 +9,7 @@ from scipy.interpolate import CubicSpline
 from scipy.special import erf, erfcx
 
 from sheath_model import (
-    BinnedEmission, FixedReservoir, MaxwellianElectrons, MaxwellianEmission, solve_steady_layer,
+    BinnedEmission, FixedReservoir, MaxwellianElectrons, MaxwellianEmission, solve_crossflow_layer,
     similarity_drop_lower_bound,
 )
 from sheath_model._constants import EPS0, ME, QE
@@ -49,7 +49,7 @@ class SimilarityTests(unittest.TestCase):
         # Check the interval test on mixtures with a displaced, narrow beam.
         # Faddeeva's function gives the Cauchy integral on the real axis.
         from scipy.special import wofz
-        from sheath_model._similarity import _wind
+        from tests._steady_reference import _wind
         components = [(.8, .35, 1.), (.18, -.6, 1.8), (.02, 2., .04)]
         rng = np.random.default_rng(210)
         lo = rng.uniform(-4., 4., 200)
@@ -68,7 +68,7 @@ class SimilarityTests(unittest.TestCase):
 
     def test_spectral_bounds_and_upturn(self):
         from types import SimpleNamespace
-        from sheath_model._similarity import _spectral_limits
+        from tests._steady_reference import _spectral_limits
         edges = np.array([0., .2, .4, .7, 1., 2., 9., 15.])
         for flux in ([9., 7., 4., 2., 1., .01, 0.], [.3, .25, .2, 0., 1., 2., .7],
                      [1., 0., 0., 0., 0., 0., 0.]):
@@ -120,7 +120,7 @@ class NonlinearLayerTests(unittest.TestCase):
         v0 = math.sqrt(QE * temperature / ME)
         wind = FixedReservoir((MaxwellianElectrons(n, temperature, speed),), n, speed)
         source = MaxwellianEmission(64.e6 * c * math.sqrt(QE * 2.2 / (2 * math.pi * ME)), 2.2)
-        s = solve_steady_layer(wind, source)
+        s = solve_crossflow_layer(wind, source)
         self.check_layer(s, wind)
         self.assertAlmostEqual(s.wall_potential_v, -.369348622, places=6)
         self.assertAlmostEqual(s.minimum_height_m, 12.3909755, places=5)
@@ -190,7 +190,7 @@ class NonlinearLayerTests(unittest.TestCase):
         v0 = math.sqrt(QE * temperature / ME)
         wind = FixedReservoir((MaxwellianElectrons(n, temperature, speed),), n, speed, 10.)
         source = MaxwellianEmission(.36e-6 / QE, 2.2)
-        s = solve_steady_layer(wind, source)
+        s = solve_crossflow_layer(wind, source)
         self.assertEqual(s.branch, "C")
         self.assertEqual(s.minimum_height_m, 0.)
         self.assertEqual(s.minimum_potential_v, s.wall_potential_v)
@@ -245,7 +245,7 @@ class NonlinearLayerTests(unittest.TestCase):
         # order) for this cooler source; the start from the linear root reaches the physical one.
         n, speed = 20.e6, 4.e5
         wind = FixedReservoir((MaxwellianElectrons(n, 12., speed),), n, speed, 10.)
-        s = solve_steady_layer(wind, MaxwellianEmission(.9 * 36.e-6 / QE, 2.))
+        s = solve_crossflow_layer(wind, MaxwellianEmission(.9 * 36.e-6 / QE, 2.))
         self.check_layer(s, wind)
         self.assertEqual(s.branch, "A")
         self.assertAlmostEqual(s.wall_potential_v, 2.85358, places=4)
@@ -253,7 +253,7 @@ class NonlinearLayerTests(unittest.TestCase):
         self.assertTrue(s.wind_inward_speed_mps[0] > 0. and np.all(np.diff(s.wind_inward_speed_mps) > 0.))
         # A cooler wind brings the valley within a millivolt of the edge.
         wind = FixedReservoir((MaxwellianElectrons(n, 4.6, speed),), n, speed, 10.)
-        s = solve_steady_layer(wind, MaxwellianEmission(36.e-6 / QE, 2.2))
+        s = solve_crossflow_layer(wind, MaxwellianEmission(36.e-6 / QE, 2.2))
         self.assertEqual(s.branch, "A")
         self.assertAlmostEqual(s.wall_potential_v, 8.6859, places=3)
         self.assertTrue(5.e-4 < s.edge_potential_v - s.minimum_potential_v < 2.e-3)
@@ -263,21 +263,21 @@ class NonlinearLayerTests(unittest.TestCase):
         wind = FixedReservoir((MaxwellianElectrons(n, 12., speed),), n, speed, 10.)
         for current, branch in ((36., "A"), (.36, "C")):
             source = MaxwellianEmission(current * 1.e-6 / QE, 2.2)
-            nonlinear = solve_steady_layer(wind, source, exterior="nonlinear")
-            linear = solve_steady_layer(wind, source, exterior="linear")
+            nonlinear = solve_crossflow_layer(wind, source, exterior="nonlinear")
+            linear = solve_crossflow_layer(wind, source, exterior="linear")
             self.assertEqual((nonlinear.branch, linear.branch), (branch, branch))
-            self.assertEqual(nonlinear.wall_potential_v, solve_steady_layer(wind, source).wall_potential_v)
+            self.assertEqual(nonlinear.wall_potential_v, solve_crossflow_layer(wind, source).wall_potential_v)
             self.assertFalse(linear.similarity_minimum_excluded)
             # The linear response underestimates the edge and wall potentials of this wind.
             self.assertTrue(.05 < nonlinear.edge_potential_v - linear.edge_potential_v < .6)
             self.assertLess(abs(nonlinear.wall_potential_v - linear.wall_potential_v), .2)
         with self.assertRaises(ValueError):
-            solve_steady_layer(wind, source, exterior="frozen")
+            solve_crossflow_layer(wind, source, exterior="frozen")
 
     def test_spectral_source_and_wind_mixture(self):
         from examples.wind_connection import wind_case
         wind, emission, _ = wind_case("uv-tail")
-        s = solve_steady_layer(wind, emission)
+        s = solve_crossflow_layer(wind, emission)
         self.check_layer(s, wind)
         self.assertAlmostEqual(s.wall_potential_v, -2.40829229, places=5)
         self.assertAlmostEqual(s.edge_potential_v, -3.69117973, places=5)
@@ -298,7 +298,7 @@ class NonlinearLayerTests(unittest.TestCase):
         wind = FixedReservoir((MaxwellianElectrons(18.5e6, 5., 223.e3),), 18.5e6, 223.e3, 4.7)
         k = np.arange(101.)
         source = BinnedEmission(k, -8.e-6/QE*np.diff(.92*np.exp(-k/.8) + .08*np.exp(-k/12.)))
-        s = solve_steady_layer(wind, source)
+        s = solve_crossflow_layer(wind, source)
         self.check_layer(s, wind)
         self.assertFalse(s.similarity_minimum_excluded)
         self.assertAlmostEqual(s.minimum_potential_v, .216998396, places=6)
@@ -314,7 +314,7 @@ class NonlinearLayerTests(unittest.TestCase):
         bins[10] *= 1.5
         source = BinnedEmission(k, bins)
         self.assertTrue(np.any(np.diff(source.differential_flux(np.linspace(5., 7., 100))) > 0.))
-        s = solve_steady_layer(wind, source)
+        s = solve_crossflow_layer(wind, source)
         self.assertAlmostEqual(s.wall_potential_v, -.242197935, places=6)
         self.assertFalse(s.similarity_minimum_excluded)
 
@@ -322,7 +322,7 @@ class NonlinearLayerTests(unittest.TestCase):
         # A cold wind: the wall is the highest potential and the exterior returns the slowest emitted electrons.
         wind = FixedReservoir((MaxwellianElectrons(20.e6, 3., 400.e3),), 20.e6, 400.e3, 10.)
         source = MaxwellianEmission(36.e-6 / QE, 2.2)
-        s = solve_steady_layer(wind, source)
+        s = solve_crossflow_layer(wind, source)
         self.assertEqual((s.exterior, s.branch), ("nonlinear", "B"))
         self.assertAlmostEqual(s.wall_potential_v, 9.743734486, places=6)
         self.assertAlmostEqual(s.edge_potential_v, .193602740, places=6)
@@ -377,14 +377,14 @@ class NonlinearLayerTests(unittest.TestCase):
         source = MaxwellianEmission(36.e-6 / QE, 2.2)
         # Just above the transition the valley lies 0.4 mV below the edge.
         wind = FixedReservoir((MaxwellianElectrons(20.e6, 4.5, 400.e3),), 20.e6, 400.e3, 10.)
-        s = solve_steady_layer(wind, source)
+        s = solve_crossflow_layer(wind, source)
         self.assertEqual(s.branch, "A")
         self.assertEqual((s.returned_flux_m2_s, s.returned_speed_mps), (0., 0.))
         self.assertAlmostEqual(s.wall_potential_v, 8.751450110, places=6)
         self.assertAlmostEqual(s.edge_potential_v - s.minimum_potential_v, 3.60794e-4, places=7)
         # Just below it the returned electrons are few and the wall continues the same line.
         wind = FixedReservoir((MaxwellianElectrons(20.e6, 4.2, 400.e3),), 20.e6, 400.e3, 10.)
-        s = solve_steady_layer(wind, source)
+        s = solve_crossflow_layer(wind, source)
         self.assertEqual(s.branch, "B")
         self.assertAlmostEqual(s.wall_potential_v, 8.948607987, places=6)
         self.assertAlmostEqual(s.edge_potential_v, -.351454559, places=6)
@@ -394,7 +394,7 @@ class NonlinearLayerTests(unittest.TestCase):
         walls = {}
         for te in (4.49, 4.4, 4.35, 4.348):
             cold = FixedReservoir((MaxwellianElectrons(20.e6, te, 400.e3),), 20.e6, 400.e3, 10.)
-            m = solve_steady_layer(cold, source)
+            m = solve_crossflow_layer(cold, source)
             walls[te] = m.wall_potential_v
             self.assertEqual(m.branch, "A" if te == 4.49 else "B")
             if te in (4.4, 4.35):
@@ -414,16 +414,16 @@ class NonlinearLayerTests(unittest.TestCase):
             self.assertAlmostEqual(walls[te], walls[4.49] + slope * (te - 4.49), delta=2.e-4)
         # A binned source of the same spectrum gives the same layer.
         k = np.arange(101.) * .6
-        binned = solve_steady_layer(wind, BinnedEmission(k, -36.e-6 / QE * np.diff(np.exp(-k / 2.2))))
+        binned = solve_crossflow_layer(wind, BinnedEmission(k, -36.e-6 / QE * np.diff(np.exp(-k / 2.2))))
         self.assertEqual(binned.branch, "B")
         self.assertAlmostEqual(binned.wall_potential_v, s.wall_potential_v, places=6)
         self.assertAlmostEqual(binned.edge_potential_v, s.edge_potential_v, places=6)
         self.assertAlmostEqual(binned.returned_flux_m2_s / s.returned_flux_m2_s, 1., places=4)
         # The linear exterior has no such layer and must not return a valley.
         with self.assertRaises(ArithmeticError):
-            solve_steady_layer(wind, source, exterior="linear")
+            solve_crossflow_layer(wind, source, exterior="linear")
         with self.assertRaises(ValueError):
-            solve_steady_layer(wind, MaxwellianEmission(0., 2.2))
+            solve_crossflow_layer(wind, MaxwellianEmission(0., 2.2))
 
     def test_blocked_ion_beam_ends_the_search(self):
         # Slow, cold ions stop at the positive wall of the accepted layer. No other root, and no layer
@@ -431,7 +431,7 @@ class NonlinearLayerTests(unittest.TestCase):
         wind = FixedReservoir((MaxwellianElectrons(20.e6, 3., 3.e4),), 20.e6, 3.e4, .5)
         for exterior in ("nonlinear", "linear"):
             with self.assertRaisesRegex(ArithmeticError, "ion beam"):
-                solve_steady_layer(wind, MaxwellianEmission(36.e-6/QE, 2.2), exterior=exterior)
+                solve_crossflow_layer(wind, MaxwellianEmission(36.e-6/QE, 2.2), exterior=exterior)
 
     def test_narrow_field_aligned_beams(self):
         # Rounded Wind mixtures. A mesh resolving the core can miss the
@@ -448,7 +448,7 @@ class NonlinearLayerTests(unittest.TestCase):
                 inlet = np.average(speed, weights=density) * 1.e3
                 wind = FixedReservoir(components, sum(density), inlet, ion_temp)
                 source = MaxwellianEmission(current * 1.e-6 / QE, 1.47)
-                s = solve_steady_layer(wind, source)
+                s = solve_crossflow_layer(wind, source)
                 self.assertAlmostEqual(s.wall_potential_v, wall, places=5)
                 self.assertAlmostEqual(s.edge_potential_v, edge, places=5)
                 passing = s.inward_speed_mps**2 > 2 * QE * (edge - s.minimum_potential_v) / ME

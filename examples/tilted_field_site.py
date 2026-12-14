@@ -3,7 +3,7 @@
 The field direction is the same everywhere on the body, so it is normal to
 the surface at one dayside point only. Follow sites on the equator from
 morning to evening under a Parker spiral at 45 deg to the radial wind and
-print two geometric factors of the steady connection model's normal field:
+print two geometric factors that the crossflow model's normal field omits:
 the share of the wind electron flux that reaches the surface by guiding
 centres, and the share of emitted electrons not brought back by their first
 gyration. Neither factor solves a sheath or a wall potential.

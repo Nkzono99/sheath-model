@@ -1,5 +1,5 @@
 ! SPDX-License-Identifier: MIT
-!> Exterior of the steady connected model above a layer of the nonlinear edge condition: the collisionless,
+!> Exterior of the cross-flow model above a layer of the nonlinear edge condition: the collisionless,
 !! quasi-neutral potential that depends only on height over elapsed time.
 !!
 !! Write xi = z/t and y = (inward speed) + xi, in units of sqrt(e T_e/m) and T_e. An electron obeys
@@ -20,7 +20,7 @@ module sheath_model_steady_exterior
   use sheath_model_quadrature, only: gauss_legendre_unit
   implicit none
   private
-  public :: steady_exterior, solve_steady_exterior, exterior_of_layer, similarity_modes
+  public :: crossflow_exterior, solve_crossflow_exterior, exterior_of_layer, similarity_modes
   ! The discretization, for tests of the moments at given knot potentials.
   public :: similarity, similarity_setup, similarity_moments, similarity_fit, cell_step
 
@@ -32,12 +32,12 @@ module sheath_model_steady_exterior
   !! orbits, integrated over the inward speed and divided by the incident density. returned_speed_mps is the
   !! inward speed at the edge below which the electrons come back from the exterior along these orbits, to
   !! compare with that of the layer (zero when the edge is the lowest knot).
-  type :: steady_exterior
+  type :: crossflow_exterior
     type(inner_layer) :: layer
     real(dp), allocatable :: speed_mps(:), potential_v(:)
     real(dp) :: minimum_potential_v = 0.0_dp, minimum_speed_mps = 0.0_dp, returned_speed_mps = 0.0_dp
     real(dp) :: density_error = 0.0_dp, pressure_error_v = 0.0_dp, edge_mismatch = 0.0_dp
-  end type steady_exterior
+  end type crossflow_exterior
 
   !> Discretization. Knots 0..n; low is the knot of the lowest exterior potential: phi falls up to it and rises
   !! above it (0: the edge, for a layer without returned electrons).
@@ -72,23 +72,6 @@ contains
     end if
   end function excess
 
-  !> exp(l) - 1 - l.
-  pure elemental real(dp) function excess_log(l)
-    real(dp), intent(in) :: l
-    integer :: k
-    real(dp) :: term
-    if (abs(l) < 0.05_dp) then
-      excess_log = 0
-      term = l
-      do k = 2, 13
-        term = term*l/k
-        excess_log = excess_log + term
-      end do
-    else
-      excess_log = exp(l) - 1 - l
-    end if
-  end function excess_log
-
   !> y after moving by d in xi along the orbit, inside a cell of slope g. turned: the orbit meets y = 0 before;
   !! out is then its other speed at the starting height. With da and dg, the derivatives of out with respect to
   !! y and g, from the conserved Y - g ln|Y| with Y = y + g. Y = 0 is itself an orbit, which its neighbours
@@ -122,13 +105,15 @@ contains
       else
         if (first == 0) then
           logarithm = -d/g
+          ratio = exp(logarithm)
         else if (abs(last) < 1.e-6_dp*abs(g)) then
           ! A turned orbit is back at its starting height.
           logarithm = (last - first - merge(0.0_dp, d, turned))/g
+          ratio = exp(logarithm)
         else
-          logarithm = log(abs(last/first))
+          ratio = abs(last/first)
+          logarithm = log(ratio)
         end if
-        ratio = exp(logarithm)
         da = ratio*(y/out)
         dg = (g*(1 - ratio) + last*logarithm)/out
       end if
@@ -139,21 +124,33 @@ contains
     real(dp), intent(in) :: y, g, d
     real(dp), intent(out) :: out
     logical, intent(out) :: turned
-    real(dp) :: s, k, l, f, step, kappa, r, first
+    ! For s - log(1+s) = r**2/2, the inverse s(r) with s'(0) = 1 satisfies
+    ! s*s' = r*(1+s). The first omitted term is below 8.e-18 at |r| = 1/4.
+    real(dp), parameter :: inverse(*) = [1._dp, 1._dp/3, 1._dp/36, -1._dp/270, 1._dp/4320, 1._dp/17010, &
+        -139._dp/5443200, 1._dp/204120, -571._dp/2351462400._dp, -281._dp/1515591000._dp, &
+        163879._dp/2172751257600._dp, -5221._dp/354648294000._dp]
+    real(dp) :: s, k, l, m, step, kappa, r, first
     integer :: iter
     turned = .false.
     if (y < -g) then
       ! Below the line y = -g, with m = -(y + g)/g > 0: m + ln m changes by -d/g.
       first = -(y + g)/g
       kappa = -first - log(first) + d/g
-      if (kappa > 1) then
-        l = -kappa
-      else
-        l = log(max(-kappa, 1.0_dp) + 1)
+      if (kappa < -1) then
+        ! Here m > 1. Solve in m directly to keep its relative accuracy at large m.
+        m = -kappa - log(-kappa)
+        do iter = 1, 60
+          step = (m + log(m) + kappa)*(m/(m + 1))
+          m = m - step
+          if (abs(step) <= 4*epsilon(m)*m) exit
+        end do
+        out = -g*m - g
+        return
       end if
+      l = -kappa
       do iter = 1, 60
-        f = exp(l) + l + kappa
-        step = f/(exp(l) + 1)
+        m = exp(l)
+        step = (m + l + kappa)/(m + 1)
         l = l - step
         if (abs(step) <= 4*epsilon(l)*max(1.0_dp, abs(l))) exit
       end do
@@ -164,26 +161,31 @@ contains
       return
     end if
     s = y/g
-    k = excess(s) + d/g
+    first = excess(s)
+    k = first + d/g
     if (k < 0) then
       turned = .true.
-      k = excess(s)
+      k = first
       s = -s
     end if
     r = sqrt(2*k)
-    if (s > 0) then
+    if (r <= 0.25_dp) then
+      ! Near rest Newton's residual loses digits and the steps may never settle.
+      if (s <= 0) r = -r
+      s = inverse(size(inverse))
+      do iter = size(inverse) - 1, 1, -1
+        s = inverse(iter) + r*s
+      end do
+      out = g*(r*s)
+    else if (s > 0) then
       ! excess(s) = k on s > 0.
       if (k < 0.5_dp) then
         s = r*(1 + r/3)
       else
         s = k + log(1 + k) + 1
       end if
-      if (s == 0) then
-        out = 0
-        return
-      end if
       do iter = 1, 60
-        step = (excess(s) - k)*(1 + s)/s
+        step = (s - log(1 + s) - k)*((1 + s)/s)
         s = s - step
         if (s <= 0) s = 0.5_dp*(s + step)
         if (abs(step) <= 4*epsilon(s)*s) exit
@@ -196,26 +198,14 @@ contains
       else
         l = -(1 + k)
       end if
-      if (l == 0) then
-        out = sign(0.0_dp, -1.0_dp)
-        return
-      end if
       do iter = 1, 60
-        f = excess_log(l) - k
-        if (abs(l) < 0.05_dp) then
-          step = f/(excess_log(l) + l)
-        else
-          step = f/(exp(l) - 1)
-        end if
+        s = exp(l) - 1
+        step = (s - l - k)/s
         if (l - step >= 0) step = 0.5_dp*l
         l = l - step
         if (abs(step) <= 4*epsilon(l)*abs(l)) exit
       end do
-      if (abs(l) < 0.05_dp) then
-        out = g*(excess_log(l) + l)
-      else
-        out = g*(exp(l) - 1)
-      end if
+      out = g*(exp(l) - 1)
     end if
   end subroutine rising_step
 
@@ -229,8 +219,8 @@ contains
     integer, intent(out) :: origin
     real(dp), intent(out) :: label
     real(dp), intent(out), optional :: dy, dg(:)
-    real(dp) :: y, out, a, b, ty, t(s%n)
-    integer :: lev, step, cell
+    real(dp) :: y, out, a, b, ty, t(s%n), d
+    integer :: lev, step, cell, next
     logical :: turned, want
     want = present(dy) .and. present(dg)
     y = y0
@@ -238,7 +228,7 @@ contains
     origin = 0
     label = 0
     ty = 1
-    t = 0
+    if (want) t = 0
     do step = 1, 40*(s%n + 2)
       if (y > 0) then
         if (lev == s%n) then
@@ -247,8 +237,7 @@ contains
           exit
         end if
         cell = lev + 1
-        call cell_step(y, g(cell), s%xi(lev + 1) - s%xi(lev), out, turned, a, b)
-        if (.not. turned) lev = lev + 1
+        next = lev + 1
       else if (y < 0) then
         if (lev == 0) then
           if (-y < s%b) then
@@ -266,18 +255,22 @@ contains
           end if
         end if
         cell = lev
-        call cell_step(y, g(cell), s%xi(lev - 1) - s%xi(lev), out, turned, a, b)
-        if (.not. turned) lev = lev - 1
+        next = lev - 1
       else
         y = tiny(y)
         cycle
       end if
-      y = out
-      ty = a*ty
+      d = s%xi(next) - s%xi(lev)
       if (want) then
+        call cell_step(y, g(cell), d, out, turned, a, b)
+        ty = a*ty
         t = a*t
         t(cell) = t(cell) + b
+      else
+        call cell_step(y, g(cell), d, out, turned)
       end if
+      if (.not. turned) lev = next
+      y = out
     end do
     if (want) then
       dy = ty
@@ -455,8 +448,8 @@ contains
       logical, intent(out) :: fine_orbits
       real(dp) :: breaks(2), dbreaks(s%n, 2), none(s%n, 0), x, df, dn(s%n), dp_(s%n), dlabel(s%n)
       real(dp), allocatable :: edges(:), dedges(:, :), yo(:), wo(:), dyo(:, :), dwo(:, :), yi(:), wi(:), dyi(:, :)
-      real(dp), allocatable :: dwi(:, :), y(:), w(:), dy(:, :), dw(:, :), f(:), label(:), far(:), dfar(:), re(:)
-      real(dp), allocatable :: dr(:), tangent(:, :), start(:)
+      real(dp), allocatable :: dwi(:, :), y(:), w(:), dy(:, :), dw(:, :), f(:), label(:), far(:), dfar(:)
+      real(dp), allocatable :: tangent(:, :), start(:)
       integer, allocatable :: origin(:)
       integer :: j, k, nb
 
@@ -507,7 +500,7 @@ contains
       end do
       dw(:, :size(yo)) = dwo
       dw(:, size(yo) + 1:) = dwi
-      allocate (origin(k), label(k), f(k), tangent(s%n, k), start(k), far(k), dfar(k), re(k), dr(k))
+      allocate (origin(k), label(k), f(k), tangent(s%n, k), start(k), far(k), dfar(k))
       do j = 1, k
         if (want) then
           call trace(s, g, y(j), i, origin(j), label(j), start(j), tangent(:, j))
@@ -517,7 +510,7 @@ contains
       end do
       fine_orbits = all(origin /= 0)
       if (.not. fine_orbits) return
-      call incident(s%m, label, far, dfar, re, dr)
+      call incident(s%m, label, far, dfar)
       dn = 0
       dp_ = 0
       do j = 1, k
@@ -766,7 +759,7 @@ contains
     ok = all(ieee_is_finite(x))
   end subroutine solve_positive
 
-  !> Exterior above the layer of the nonlinear edge condition for this input (solve_steady_layer). The emission
+  !> Exterior above the layer of the nonlinear edge condition for this input (solve_crossflow_layer). The emission
   !! must be Maxwellian.
   !! Above a layer without returned electrons (branches A and C, and B at the transition to A) the potential
   !! is fitted among the profiles that never fall below the edge, as that edge condition assumes; where the
@@ -777,13 +770,13 @@ contains
   !! A profile is returned when the fit has ended, n_e/n_0 - 1 stays within density_limit at the knots and
   !! phi - (P - P_far) within pressure_limit times T_e. The fit is not a proof that a similarity solution
   !! exists, and says nothing about its stability. On failure the result is left without arrays.
-  subroutine solve_steady_exterior(input, result, status, message)
+  subroutine solve_crossflow_exterior(input, result, status, message)
     type(fixed_reservoir_input), intent(in) :: input
-    type(steady_exterior), intent(out) :: result
+    type(crossflow_exterior), intent(out) :: result
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
     type(valley_model) :: m
-    type(steady_exterior) :: blank
+    type(crossflow_exterior) :: blank
 
     status = SHEATH_INVALID_ARGUMENT
     message = 'The exterior profile requires a Maxwellian emission.'
@@ -791,12 +784,12 @@ contains
     call fit_valley(input, .false., m, result%layer, status, message)
     if (status == SHEATH_OK) call exterior_of_layer(m, result, status, message)
     if (status /= SHEATH_OK) result = blank
-  end subroutine solve_steady_exterior
+  end subroutine solve_crossflow_exterior
 
   !> The exterior above result%layer, a layer of the nonlinear edge condition solved with the model m.
   subroutine exterior_of_layer(m, result, status, message)
     type(valley_model), intent(in) :: m
-    type(steady_exterior), intent(inout) :: result
+    type(crossflow_exterior), intent(inout) :: result
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
     ! Knots of height over elapsed time in units of the electron thermal speed. The second set resolves the
@@ -811,7 +804,7 @@ contains
     real(dp), parameter :: weight = 0.03_dp, held = 1.e-12_dp
     real(dp), parameter :: density_limit = 5.e-3_dp, pressure_limit = 1.e-2_dp
     type(similarity) :: s
-    real(dp), allocatable :: xi(:), phi(:), density(:), flux(:), stress(:), far(:), df(:), re(:), dr(:), labels(:)
+    real(dp), allocatable :: xi(:), phi(:), density(:), flux(:), stress(:), far(:), df(:), labels(:)
     real(dp), allocatable :: slopes(:)
     integer, allocatable :: origins(:)
     logical, allocatable :: tried(:)
@@ -884,12 +877,12 @@ contains
     associate (u => result%layer%inward_speed_mps, f => result%layer%inward_vdf_s_m4, &
         w => result%layer%speed_weights_mps)
       k = size(u)
-      allocate (far(k), df(k), re(k), dr(k), labels(k), origins(k), slopes(n))
+      allocate (far(k), df(k), labels(k), origins(k), slopes(n))
       slopes = (phi(1:n) - phi(0:n - 1))/(xi(1:n) - xi(0:n - 1))
       do k = 1, size(u)
         call trace(s, slopes, u(k)/m%v0, 0, origins(k), labels(k))
       end do
-      call incident(m, labels, far, df, re, dr)
+      call incident(m, labels, far, df)
       do k = 1, size(u)
         if (origins(k) == 2) far(k) = emitted_vdf(m, s%a + 0.5_dp*(labels(k)**2 - s%b**2))
       end do
@@ -909,7 +902,7 @@ contains
   !! voltages [V]. Each interval between knots gives `order` Gauss nodes that share minus its potential step, so
   !! that the voltages of the fronts that have passed a point add up to the potential there.
   subroutine similarity_modes(profile, order, speed_mps, voltage_v)
-    type(steady_exterior), intent(in) :: profile
+    type(crossflow_exterior), intent(in) :: profile
     integer, intent(in) :: order
     real(dp), allocatable, intent(out) :: speed_mps(:), voltage_v(:)
     real(dp) :: x(order), w(order)

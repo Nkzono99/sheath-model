@@ -183,4 +183,4 @@ g_{\mathrm{sep}}(v_z) = \frac{N_e}{\sqrt{\pi}\,v_{\mathrm{th}}}\,e^{\psi}\exp\!\
 - [電位の形](potential-types.md#電位の形type-abc)：どの Type のどこに反射集団があるか
 - [閉じ方と未知数](closures.md#閉じ方と未知数)：$`N_e`$ を決める上流の準中性と零電流
 - [ドリフトのある A/C と上流の帯](upstream-band.md#ドリフトのある-ac-と上流の帯)：ドリフトのある反射集団が上流に作る帯
-- [固定入射モデルの粒子集団](../fixed/index.md#fixed-reservoir)：遠方の分布と密度を固定する場合
+- [遠方固定モデルの粒子集団](../fixed/index.md#fixed-reservoir)：遠方の分布と密度を固定する場合

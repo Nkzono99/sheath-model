@@ -2,31 +2,36 @@
 
 Three model families share the input types:
 
-* the steady connected model (default): a steady sheath over a sunlit sphere or disk,
-  connected to the solar wind through a magnetized exterior with transverse flow;
+* the cross-flow model (default): a steady sheath over a sunlit sphere or disk, connected to
+  the solar wind through a magnetized exterior whose flow across the field carries the
+  disturbance off the sunlit face;
 * the fixed-reservoir model: the far electron distribution is held fixed, closed by a
   finite column or a quasineutral outer region with electron replacement;
 * the Zhao model: the background normalization is solved for a semi-infinite sheath.
 
 The remaining tools check the steady assumptions (necessary conditions, a time-dependent
 plane) and handle oblique fields and three-dimensional geometry.
+
+The names of the cross-flow model up to version 0.6 (``solve_steady_sphere``,
+``SteadySheath``, ``STEADY_DEFAULT_RADIUS_M`` and so on) still resolve to the current
+objects with a ``DeprecationWarning`` and will be removed in a later release.
 """
 
-# Inputs shared by the fixed-reservoir and steady connected models.
+# Inputs shared by the fixed-reservoir and cross-flow models.
 from .branch import (
     BinnedEmission, EmissionSpectrum, FixedReservoir, KappaElectrons, KineticWind, MaxwellianElectrons,
     MaxwellianEmission, lambertian_emission,
 )
 
-# Steady connected model (default).
+# Cross-flow model (default).
 from .projected import (
-    STEADY_DEFAULT_RADIUS_M, STEADY_DEFAULT_SOLAR_COSINE, STEADY_DEFAULT_TRANSVERSE_SPEED_MPS,
-    ExteriorPlane, ProjectionWeights, SteadyProfile, SteadySheath,
-    disk_projection_weights, solve_steady_disk, solve_steady_sphere, sphere_projection_weights,
+    CROSSFLOW_DEFAULT_RADIUS_M, CROSSFLOW_DEFAULT_SOLAR_COSINE, CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS,
+    ExteriorPlane, ProjectionWeights, CrossflowProfile, CrossflowSheath,
+    disk_projection_weights, solve_crossflow_disk, solve_crossflow_sphere, sphere_projection_weights,
 )
-from .valley import InnerLayer, similarity_drop_lower_bound, solve_steady_layer
-from .steady_exterior import SteadyExterior, solve_steady_exterior
-from .frozen import SteadyWallState, edge_inward_table, solve_steady_at_wall
+from .valley import InnerLayer, similarity_drop_lower_bound, solve_crossflow_layer
+from .steady_exterior import CrossflowExterior, solve_crossflow_exterior
+from .frozen import CrossflowWallState, edge_inward_table, solve_crossflow_at_wall
 
 # Fixed-reservoir model.
 from .branch import BranchCriterion, classify_branch, turning_field_difference
@@ -70,13 +75,13 @@ __all__ = [
     # Inputs
     "FixedReservoir", "MaxwellianElectrons", "KappaElectrons", "KineticWind",
     "EmissionSpectrum", "MaxwellianEmission", "BinnedEmission", "lambertian_emission",
-    # Steady connected model
-    "STEADY_DEFAULT_RADIUS_M", "STEADY_DEFAULT_TRANSVERSE_SPEED_MPS", "STEADY_DEFAULT_SOLAR_COSINE",
-    "solve_steady_layer", "InnerLayer",
-    "solve_steady_sphere", "solve_steady_disk", "SteadySheath", "SteadyProfile", "ExteriorPlane",
-    "solve_steady_exterior", "SteadyExterior",
+    # Cross-flow model
+    "CROSSFLOW_DEFAULT_RADIUS_M", "CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS", "CROSSFLOW_DEFAULT_SOLAR_COSINE",
+    "solve_crossflow_layer", "InnerLayer",
+    "solve_crossflow_sphere", "solve_crossflow_disk", "CrossflowSheath", "CrossflowProfile", "ExteriorPlane",
+    "solve_crossflow_exterior", "CrossflowExterior",
     "ProjectionWeights", "disk_projection_weights", "sphere_projection_weights",
-    "solve_steady_at_wall", "SteadyWallState", "edge_inward_table",
+    "solve_crossflow_at_wall", "CrossflowWallState", "edge_inward_table",
     "similarity_drop_lower_bound",
     # Fixed-reservoir model
     "BranchCriterion", "classify_branch", "turning_field_difference",
@@ -105,3 +110,28 @@ __all__ = [
     # Shared helpers
     "ion_density_ratio", "ion_critical_potential",
 ]
+
+# Names of the cross-flow model up to version 0.6, kept with a warning until a later release.
+_DEPRECATED = {
+    "solve_steady_layer": "solve_crossflow_layer",
+    "solve_steady_sphere": "solve_crossflow_sphere",
+    "solve_steady_disk": "solve_crossflow_disk",
+    "solve_steady_exterior": "solve_crossflow_exterior",
+    "solve_steady_at_wall": "solve_crossflow_at_wall",
+    "SteadySheath": "CrossflowSheath",
+    "SteadyProfile": "CrossflowProfile",
+    "SteadyExterior": "CrossflowExterior",
+    "SteadyWallState": "CrossflowWallState",
+    "STEADY_DEFAULT_RADIUS_M": "CROSSFLOW_DEFAULT_RADIUS_M",
+    "STEADY_DEFAULT_TRANSVERSE_SPEED_MPS": "CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS",
+    "STEADY_DEFAULT_SOLAR_COSINE": "CROSSFLOW_DEFAULT_SOLAR_COSINE",
+}
+
+
+def __getattr__(name):
+    current = _DEPRECATED.get(name)
+    if current is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    import warnings
+    warnings.warn(f"sheath_model.{name} is deprecated; use sheath_model.{current}", DeprecationWarning, stacklevel=2)
+    return globals()[current]

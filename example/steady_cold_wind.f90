@@ -1,5 +1,5 @@
 ! SPDX-License-Identifier: MIT
-!> Steady connected model in a cold wind: the layer falls from the wall to the edge (Type B) and the
+!> Cross-flow model in a cold wind: the layer falls from the wall to the edge (Type B) and the
 !! exterior returns the slowest emitted electrons. Prints the layer, the similarity profile of the
 !! exterior from the edge to the wind, and the potential over the sunlit lunar sphere.
 program steady_cold_wind
@@ -7,9 +7,9 @@ program steady_cold_wind
   implicit none
   real(dp), parameter :: qe = 1.602176634e-19_dp, me = 9.1093837015e-31_dp
   type(fixed_reservoir_input) :: wind
-  type(steady_exterior) :: exterior
-  type(steady_sheath) :: sheath
-  type(steady_profile) :: profile
+  type(crossflow_exterior) :: exterior
+  type(crossflow_sheath) :: sheath
+  type(crossflow_profile) :: profile
   real(dp) :: thermal_speed
   integer(i32) :: status
   integer :: k
@@ -25,7 +25,7 @@ program steady_cold_wind
   wind%emission = wind%emission%with_outward_flux(36e-6_dp/qe, me)
 
   ! The layer of the nonlinear edge condition and the exterior that follows it.
-  call solve_steady_exterior(wind, exterior, status, message)
+  call solve_crossflow_exterior(wind, exterior, status, message)
   if (status /= SHEATH_OK) error stop trim(message)
   print '(3a,f8.3,a,f8.3,a,f6.2,a)', 'Type ', exterior%layer%branch, ': wall ', exterior%layer%wall_potential_v, &
       ' V, edge ', exterior%layer%edge_potential_v, ' V, returned ', &
@@ -41,7 +41,7 @@ program steady_cold_wind
   end do
 
   ! The same layer and exterior over the sunlit lunar sphere (the linear exterior has no layer in this wind).
-  call solve_steady_sphere(wind, sheath, status, message, exterior='nonlinear')
+  call solve_crossflow_sphere(wind, sheath, status, message, exterior='nonlinear')
   if (status /= SHEATH_OK) error stop trim(message)
   call sheath%profile_at([0.0_dp, 100.0_dp, 1e5_dp, 1e6_dp, 1e7_dp, 1e8_dp], profile, status, message)
   if (status /= SHEATH_OK) error stop trim(message)

@@ -2,7 +2,7 @@
 !> Conditions that a fixed-reservoir outer sheath imposes on a simulator's matching plane, and the zero-current
 !! iteration that follows the electrons observed leaving it. The plane is the outer model's wall (z = 0).
 !! Electrons crossing the plane outward, of any origin, form the outer model's emitted source.
-!! The outer sheath is closed as solver%closure selects: steady (default) or steady_linear, presheath or
+!! The outer sheath is closed as solver%closure selects: crossflow (default) or crossflow_linear, presheath or
 !! finite_column. Potentials are relative to the far reservoir at 0 V; number fluxes are positive in their named
 !! direction.
 module sheath_model_fixed_matching
@@ -17,8 +17,8 @@ module sheath_model_fixed_matching
   use sheath_model_fixed_results, only: finite_column_result, presheath_result, outer_well_seed
   use sheath_model_fixed_reservoir, only: fixed_reservoir_solver, presheath_branch_order
   use sheath_model_fixed_orbits, only: fixed_orbits
-  use sheath_model_valley, only: inner_layer, solve_steady_layer
-  use sheath_model_frozen, only: steady_wall_state, steady_states_from_table, edge_inward_table
+  use sheath_model_valley, only: inner_layer, solve_crossflow_layer
+  use sheath_model_frozen, only: crossflow_wall_state, steady_states_from_table, edge_inward_table
   use sheath_model_quadrature, only: sort_unique
   use sheath_model_selection, only: select_combined_candidate
   implicit none
@@ -29,7 +29,7 @@ module sheath_model_fixed_matching
   public :: plane_electron_reflection_threshold_ev
   public :: matching_states_at, select_combined_matching_conditions
 
-  integer, parameter :: state_version = 4
+  integer, parameter :: state_version = 5
   !> Bins of the far electrons that turn below the plane in a plane source built from a surface solution.
   integer, parameter :: turning_bins = 48
 
@@ -38,20 +38,20 @@ module sheath_model_fixed_matching
   !! K >= phi_loc - min(phi_loc, electron_path_minimum_v) and come back unchanged for
   !! K <= phi_loc - electron_reflection_potential_v. In between (presheath B_out, B_nw and A with a positive valley)
   !! they turn in the outer region and are replaced: the outer model absorbs them and returns the replaced_return_*
-  !! spectrum instead. In the steady closures the electrons that enter come from the sheath edge, binned in the
+  !! spectrum instead. In the cross-flow closures the electrons that enter come from the sheath edge, binned in the
   !! exterior_inward_* table, not from the far components.
   type :: fixed_reservoir_matching_conditions
     logical :: valid = .false.
-    !> 'steady', 'steady_linear', 'presheath' or 'finite_column', and the branch (A, B, C for steady; A, C for
-    !! steady_linear; A, B_out, B_nw, C for the presheath; A, B, C for the column).
-    character(len=13) :: closure = ''
+    !> 'crossflow', 'crossflow_linear', 'presheath' or 'finite_column', and the branch (A, B, C for crossflow; A, C for
+    !! crossflow_linear; A, B_out, B_nw, C for the presheath; A, B, C for the column).
+    character(len=16) :: closure = ''
     character(len=5) :: branch = ''
     !> phi_H [V] and E(H+)=-dphi/dz [V/m].
     real(dp) :: plane_potential_v = 0.0_dp
     real(dp) :: plane_field_v_m = 0.0_dp
     !> Lowest potential an electron passes between the plane and the far reservoir besides the plane itself, at
     !! most 0 V: the valley for A and B_out (for the presheath, also an outer potential below it), otherwise 0
-    !! (presheath: the lowest outer potential). Ions pass nothing above 0 V. The steady closures have no static
+    !! (presheath: the lowest outer potential). Ions pass nothing above 0 V. The cross-flow closures have no static
     !! path beyond the sheath edge: this is the lowest potential between the plane and the edge (the valley for A,
     !! the plane for C), and it may lie above 0 V.
     real(dp) :: electron_path_minimum_v = 0.0_dp
@@ -78,7 +78,7 @@ module sheath_model_fixed_matching
     !> Replaced electrons returning to the plane, binned in far energy E [eV] (normal energy at the plane is
     !! E + phi_loc), with the number flux [m^-2 s^-1] of each bin. Empty when nothing is replaced.
     real(dp), allocatable :: replaced_return_energy_edges_ev(:), replaced_return_flux_m2_s(:)
-    !> Steady closures: the whole incoming distribution at the sheath edge, binned in E = K - phi_loc [eV] as the
+    !> Cross-flow closures: the whole incoming distribution at the sheath edge, binned in E = K - phi_loc [eV] as the
     !! replaced-return table (K the normal energy where the static sheath potential is phi_loc), with the number
     !! flux [m^-2 s^-1] of each bin. The table starts at minus the edge potential; the bins above the access energy
     !! reach the plane, and their sum at phi_loc = plane_potential_v is electron_inward_flux_m2_s. A candidate of
@@ -90,7 +90,7 @@ module sheath_model_fixed_matching
   end type fixed_reservoir_matching_conditions
 
   interface evaluate_matching_conditions
-    module procedure matching_from_column, matching_from_presheath, matching_from_steady
+    module procedure matching_from_column, matching_from_presheath, matching_from_crossflow
   end interface evaluate_matching_conditions
   interface matching_states_at
     module procedure fixed_matching_states_at
@@ -117,7 +117,7 @@ module sheath_model_fixed_matching
   !> Zero-current fixed-reservoir root that follows the observed emitted source. An explicit branch is the only
   !! one tried. With auto, initialize tries initial_order (default from the branch criterion) and update tries the
   !! current branch first, then the branch it joins continuously (continuation_order), then the rest, seeding B_out
-  !! from the current outer valley. A steady closure has one zero-current root for a source (A, C or, with the
+  !! from the current outer valley. A cross-flow closure has one zero-current root for a source (A, C or, with the
   !! nonlinear edge condition, B with emitted electrons returned by the exterior); an explicit
   !! branch only accepts it when it matches. initialize_from_wall starts
   !! from the surface solution seen on a plane above the emitting surface.
@@ -151,16 +151,17 @@ contains
   !> Exterior candidates at a prescribed plane potential [V] for solver%closure, with the plane current left free
   !! (net_current_a_m2): finite column B above 0 V or C below plus every turning root (A) on the valley scan;
   !! presheath C and A below 0 V, A, B_out (when A is not found) and B_nw above. seed continues a nearby outer
-  !! valley (B_out). A steady closure freezes the exterior of a zero-current root and solves the inner layer alone
-  !! (solve_steady_at_wall): A on a valley scan and C. The root is frozen, the valid zero-current conditions of the
+  !! valley (B_out). A cross-flow closure freezes the exterior of a zero-current root and solves the inner layer alone
+  !! (solve_crossflow_at_wall): A on a valley scan and C. The root is frozen, the valid zero-current conditions of the
   !! same closure whose exterior_inward_* table is kept (from the matching iteration or
   !! evaluate_matching_conditions); without it the root is solved here for the reservoir's source, at the cost of
-  !! a steady solve per call. A root of branch B cannot be frozen (SHEATH_INVALID_ARGUMENT). These candidates carry
+  !! a cross-flow solve per call. A root of branch B cannot be frozen (SHEATH_INVALID_ARGUMENT). These candidates carry
   !! the frozen table and hold only while the exterior has not answered the changed outflow.
   !! Empty with SHEATH_NO_PHYSICAL_SOLUTION when none is found; a finite scan can miss roots.
-  subroutine fixed_matching_states_at(reservoir, solver, plane_potential_v, candidates, status, message, seed, frozen)
+  subroutine fixed_matching_states_at(reservoir, solver_in, plane_potential_v, candidates, status, message, seed, frozen)
     type(fixed_reservoir_input), intent(in) :: reservoir
-    type(fixed_reservoir_solver), intent(in) :: solver
+    type(fixed_reservoir_solver), intent(in) :: solver_in
+    type(fixed_reservoir_solver) :: solver
     real(dp), intent(in) :: plane_potential_v
     type(fixed_reservoir_matching_conditions), allocatable, intent(out) :: candidates(:)
     integer(i32), intent(out) :: status
@@ -170,16 +171,17 @@ contains
     type(finite_column_result), allocatable :: columns(:)
     type(presheath_result), allocatable :: solutions(:)
     type(inner_layer) :: steady
-    type(steady_wall_state), allocatable :: states(:)
+    type(crossflow_wall_state), allocatable :: states(:)
     type(fixed_reservoir_matching_conditions) :: trial
     real(dp), allocatable :: edges(:), flux(:)
     integer(i32) :: st
     integer :: i
     character(len=256) :: attempt
+    solver = current_closure(solver_in)
     allocate (candidates(0))
     status = SHEATH_INVALID_ARGUMENT
-    message = 'Only the steady closures freeze an exterior.'
-    if (present(frozen) .and. .not. steady_closure(solver%closure)) return
+    message = 'Only the cross-flow closures freeze an exterior.'
+    if (present(frozen) .and. .not. crossflow_closure(solver%closure)) return
     select case (trim(solver%closure))
     case ('finite_column')
       message = 'Only the presheath closure uses an outer-well seed.'
@@ -197,11 +199,11 @@ contains
         call evaluate_matching_conditions(reservoir, solutions(i), trial, st, attempt)
         if (st == SHEATH_OK) candidates = [candidates, trial]
       end do
-    case ('steady', 'steady_linear')
+    case ('crossflow', 'crossflow_linear')
       message = 'Only the presheath closure uses an outer-well seed.'
       if (present(seed)) return
       if (present(frozen)) then
-        message = 'frozen must hold valid zero-current conditions of the same steady closure.'
+        message = 'frozen must hold valid zero-current conditions of the same cross-flow closure.'
         if (.not. frozen%valid .or. trim(frozen%closure) /= trim(solver%closure)) return
         if (.not. allocated(frozen%exterior_inward_flux_m2_s)) return
         message = 'A frozen exterior needs a zero-current root of branch A or C.'
@@ -209,7 +211,7 @@ contains
         edges = frozen%exterior_inward_energy_edges_ev
         flux = frozen%exterior_inward_flux_m2_s
       else
-        call solve_steady(solver, reservoir, steady, status, message)
+        call solve_crossflow(solver, reservoir, steady, status, message)
         if (status /= SHEATH_OK) return
         status = SHEATH_INVALID_ARGUMENT
         message = 'A frozen exterior needs a zero-current root of branch A or C.'
@@ -219,12 +221,12 @@ contains
       call steady_states_from_table(reservoir, edges, flux, plane_potential_v, states, status, message)
       if (status /= SHEATH_OK) return
       do i = 1, size(states)
-        call steady_conditions(reservoir, solver%closure, edges, flux, states(i)%branch, states(i)%wall_potential_v, &
+        call crossflow_conditions(reservoir, solver%closure, edges, flux, states(i)%branch, states(i)%wall_potential_v, &
             states(i)%wall_field_v_m, states(i)%minimum_potential_v, trial, st, attempt)
         if (st == SHEATH_OK) candidates = [candidates, trial]
       end do
     case default
-      message = 'closure must be steady, steady_linear, presheath or finite_column.'
+      message = 'closure must be crossflow, crossflow_linear, presheath or finite_column.'
       return
     end select
     status = SHEATH_NUMERICAL_FAILURE
@@ -258,12 +260,12 @@ contains
   end subroutine fixed_select_combined
 
   !> Lowest E = K - phi_loc [eV] of an entering electron that reaches a plane at local potential plane_potential_v:
-  !! -min(phi_loc, path minimum, 0) from the far reservoir; in the steady closures, which start the electrons at the
+  !! -min(phi_loc, path minimum, 0) from the far reservoir; in the cross-flow closures, which start the electrons at the
   !! sheath edge, -min(phi_loc, path minimum).
   pure real(dp) function fixed_electron_access_energy_ev(conditions, plane_potential_v) result(energy_ev)
     type(fixed_reservoir_matching_conditions), intent(in) :: conditions
     real(dp), intent(in) :: plane_potential_v
-    if (steady_closure(conditions%closure)) then
+    if (crossflow_closure(conditions%closure)) then
       energy_ev = -min(plane_potential_v, conditions%electron_path_minimum_v)
     else
       energy_ev = -min(plane_potential_v, conditions%electron_path_minimum_v, 0.0_dp)
@@ -298,9 +300,9 @@ contains
   end function plane_electron_reflection_threshold_ev
 
   !> Number flux [1/(m^2 s)] of entering electrons reaching a plane at local potential plane_potential_v: the inward
-  !! half of the reservoir components above the access energy, or in the steady closures the exterior_inward_*
+  !! half of the reservoir components above the access energy, or in the cross-flow closures the exterior_inward_*
   !! bins above it (a partial bin linear in E). A nonpositive electron_mass_kg uses the mass stored in the
-  !! conditions; the steady closures do not use it.
+  !! conditions; the cross-flow closures do not use it.
   pure real(dp) function fixed_electron_inward_flux_m2_s(conditions, plane_potential_v, electron_mass_kg) result(flux)
     type(fixed_reservoir_matching_conditions), intent(in) :: conditions
     real(dp), intent(in) :: plane_potential_v, electron_mass_kg
@@ -308,7 +310,7 @@ contains
     mass = electron_mass_kg
     if (.not. mass > 0.0_dp) mass = conditions%electron_mass_kg
     flux = 0.0_dp
-    if (steady_closure(conditions%closure)) then
+    if (crossflow_closure(conditions%closure)) then
       if (allocated(conditions%exterior_inward_flux_m2_s)) flux = table_above(conditions%exterior_inward_energy_edges_ev, &
           conditions%exterior_inward_flux_m2_s, fixed_electron_access_energy_ev(conditions, plane_potential_v))
       return
@@ -363,11 +365,12 @@ contains
     if (size(root%replaced_return_bin_flux_m2_s) > 0) call replaced_return(root, conditions, status, message)
   end subroutine matching_from_presheath
 
-  !> Conditions of a steady inner layer (solve_steady_layer) for the input it was solved with. The plane is the wall
-  !! of the layer (leading order: potential, field, path minimum), the entering electrons are the incoming
-  !! distribution at the sheath edge (exterior_inward_*), and every emitted electron that passes the minimum leaves
-  !! for good. The closure is steady for a layer with the nonlinear edge condition and steady_linear otherwise.
-  subroutine matching_from_steady(input, root, conditions, status, message)
+  !> Conditions of an inner layer of the cross-flow model (solve_crossflow_layer) for the input it was solved with.
+  !! The plane is the wall of the layer (leading order: potential, field, path minimum), the entering electrons are
+  !! the incoming distribution at the sheath edge (exterior_inward_*), and every emitted electron that passes the
+  !! minimum leaves for good. The closure is crossflow for a layer with the nonlinear edge condition and
+  !! crossflow_linear otherwise.
+  subroutine matching_from_crossflow(input, root, conditions, status, message)
     type(fixed_reservoir_input), intent(in) :: input
     type(inner_layer), intent(in) :: root
     type(fixed_reservoir_matching_conditions), intent(out) :: conditions
@@ -375,19 +378,19 @@ contains
     character(len=*), intent(out) :: message
     real(dp), allocatable :: edges(:), flux(:)
     status = SHEATH_INVALID_ARGUMENT
-    message = 'Matching conditions need a solved steady layer.'
+    message = 'Matching conditions need a solved cross-flow layer.'
     if (.not. allocated(root%inward_speed_mps) .or. .not. allocated(root%electric_field_v_m)) return
     if (size(root%inward_speed_mps) == 0 .or. size(root%electric_field_v_m) == 0) return
     call edge_inward_table(root, input%electron_mass_kg, edges, flux)
-    call steady_conditions(input, merge('steady_linear', 'steady       ', trim(root%exterior) == 'linear'), edges, flux, &
-        root%branch, root%wall_potential_v, root%electric_field_v_m(1), root%minimum_potential_v, conditions, &
+    call crossflow_conditions(input, merge('crossflow_linear', 'crossflow       ', trim(root%exterior) == 'linear'), &
+        edges, flux, root%branch, root%wall_potential_v, root%electric_field_v_m(1), root%minimum_potential_v, conditions, &
         status, message)
-  end subroutine matching_from_steady
+  end subroutine matching_from_crossflow
 
-  !> Plane conditions of a steady closure whose entering electrons are the edge table (edge_inward_table): a wall at
+  !> Plane conditions of a cross-flow closure whose entering electrons are the edge table (edge_inward_table): a wall at
   !! wall with field field, below which the lowest layer potential is minimum. The zero-current root uses its own
   !! table; a layer solved at a prescribed wall keeps the table of the root whose exterior is frozen.
-  subroutine steady_conditions(input, closure, edges, flux, branch, wall, field, minimum, conditions, status, message)
+  subroutine crossflow_conditions(input, closure, edges, flux, branch, wall, field, minimum, conditions, status, message)
     type(fixed_reservoir_input), intent(in) :: input
     character(len=*), intent(in) :: closure, branch
     real(dp), intent(in) :: edges(:), flux(:), wall, field, minimum
@@ -405,17 +408,17 @@ contains
     conditions%net_current_a_m2 = qe*(conditions%electron_inward_flux_m2_s - conditions%ion_inward_flux_m2_s &
         - conditions%emitted_outward_flux_m2_s + conditions%emitted_reflected_flux_m2_s)
     status = SHEATH_NUMERICAL_FAILURE
-    message = 'Steady edge distribution is non-finite or negative.'
+    message = 'Cross-flow edge distribution is non-finite or negative.'
     if (.not. all(ieee_is_finite(conditions%exterior_inward_flux_m2_s)) .or. &
         any(conditions%exterior_inward_flux_m2_s < 0.0_dp) .or. &
         .not. ieee_is_finite(conditions%electron_inward_flux_m2_s)) return
-    message = 'The energy bins of the steady edge distribution do not ascend.'
+    message = 'The energy bins of the cross-flow edge distribution do not ascend.'
     if (size(edges) /= size(flux) + 1 .or. size(flux) < 1) return
     if (.not. all(edges(2:) > edges(:size(edges) - 1))) return
     conditions%valid = .true.
     status = SHEATH_OK
     message = ''
-  end subroutine steady_conditions
+  end subroutine crossflow_conditions
 
   !> Sum of the bins above energy, with the partial bin linear in energy. Bins ascend and adjoin.
   pure real(dp) function table_above(edges, flux, energy) result(total)
@@ -432,30 +435,44 @@ contains
     end do
   end function table_above
 
-  pure logical function steady_closure(closure)
+  pure logical function crossflow_closure(closure)
     character(len=*), intent(in) :: closure
-    steady_closure = trim(closure) == 'steady' .or. trim(closure) == 'steady_linear'
-  end function steady_closure
+    crossflow_closure = trim(closure) == 'crossflow' .or. trim(closure) == 'crossflow_linear'
+  end function crossflow_closure
+
+  !> The solver settings with a deprecated closure keyword replaced by its current name: 'steady' is 'crossflow' and
+  !! 'steady_linear' is 'crossflow_linear'. The deprecated keywords will be removed in a later release.
+  pure function current_closure(solver_in) result(solver)
+    type(fixed_reservoir_solver), intent(in) :: solver_in
+    type(fixed_reservoir_solver) :: solver
+    solver = solver_in
+    select case (trim(solver_in%closure))
+    case ('steady')
+      solver%closure = 'crossflow'
+    case ('steady_linear')
+      solver%closure = 'crossflow_linear'
+    end select
+  end function current_closure
 
   pure logical function known_closure(closure)
     character(len=*), intent(in) :: closure
-    known_closure = steady_closure(closure) .or. trim(closure) == 'presheath' .or. trim(closure) == 'finite_column'
+    known_closure = crossflow_closure(closure) .or. trim(closure) == 'presheath' .or. trim(closure) == 'finite_column'
   end function known_closure
 
-  !> The zero-current inner layer of solver%closure: steady has the nonlinear edge condition, steady_linear the
+  !> The zero-current inner layer of solver%closure: crossflow has the nonlinear edge condition, crossflow_linear the
   !! linear exterior.
-  subroutine solve_steady(solver, input, root, status, message)
+  subroutine solve_crossflow(solver, input, root, status, message)
     type(fixed_reservoir_solver), intent(in) :: solver
     type(fixed_reservoir_input), intent(in) :: input
     type(inner_layer), intent(out) :: root
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
-    if (trim(solver%closure) == 'steady') then
-      call solve_steady_layer(input, root, status, message, exterior='nonlinear')
+    if (trim(solver%closure) == 'crossflow') then
+      call solve_crossflow_layer(input, root, status, message, exterior='nonlinear')
     else
-      call solve_steady_layer(input, root, status, message, exterior='linear')
+      call solve_crossflow_layer(input, root, status, message, exterior='linear')
     end if
-  end subroutine solve_steady
+  end subroutine solve_crossflow
 
   subroutine fill_conditions(model, input, closure, branch, wall, field, minimum, reflection, conditions, status, message)
     type(fixed_orbits), intent(in) :: model
@@ -520,25 +537,27 @@ contains
   end subroutine replaced_return
 
   !> Solve the first root with reservoir%emission as the emitted source. branch is auto (default) or one branch of
-  !! the closure (steady: A, B, C; steady_linear: A, C; finite_column: A, B, C; presheath: A, B_out, B_nw, C).
+  !! the closure (crossflow: A, B, C; crossflow_linear: A, C; finite_column: A, B, C; presheath: A, B_out, B_nw, C).
   !! initial_order lists branches separated by spaces for auto; the default is the column's monotone-first search
-  !! or, for the presheath, the order of presheath_branch_order (that of solve_presheath with branch auto). A steady
+  !! or, for the presheath, the order of presheath_branch_order (that of solve_presheath with branch auto). A cross-flow
   !! closure solves once and accepts its root when it is in the order.
-  subroutine initialize(self, reservoir, solver, status, message, branch, initial_order)
+  subroutine initialize(self, reservoir, solver_in, status, message, branch, initial_order)
     class(fixed_reservoir_matching_iteration), intent(out) :: self
     type(fixed_reservoir_input), intent(in) :: reservoir
-    type(fixed_reservoir_solver), intent(in) :: solver
+    type(fixed_reservoir_solver), intent(in) :: solver_in
+    type(fixed_reservoir_solver) :: solver
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
     character(len=*), intent(in), optional :: branch, initial_order
     character(len=64) :: order
     type(outer_well_seed) :: no_seed
 
+    solver = current_closure(solver_in)
     self%reservoir = reservoir
     self%solver = solver
     if (present(branch)) self%policy = branch
     status = SHEATH_INVALID_ARGUMENT
-    message = 'closure must be steady, steady_linear, presheath or finite_column.'
+    message = 'closure must be crossflow, crossflow_linear, presheath or finite_column.'
     if (.not. known_closure(solver%closure)) return
     message = 'branch must be auto or a branch of the closure.'
     if (.not. allowed(solver%closure, self%policy, .true.)) return
@@ -570,14 +589,15 @@ contains
   !! passes a lower potential than the plane) must reproduce the surface potential at the plane within
   !! potential_tolerance_v [V] (default 1e-3). Otherwise the status is SHEATH_NUMERICAL_FAILURE and the iteration
   !! stays uninitialized. The branch policy is auto, and the stored source, root and conditions are those of the
-  !! plane problem, so update, write_state and read_state continue as after initialize. In the steady closures the
+  !! plane problem, so update, write_state and read_state continue as after initialize. In the cross-flow closures the
   !! plane lies in the inner layer of the surface root, and the electrons that turn below the plane come from its
   !! edge distribution.
-  subroutine initialize_from_wall(self, reservoir, solver, plane_height_m, status, message, initial_order, &
+  subroutine initialize_from_wall(self, reservoir, solver_in, plane_height_m, status, message, initial_order, &
       potential_tolerance_v)
     class(fixed_reservoir_matching_iteration), intent(out) :: self
     type(fixed_reservoir_input), intent(in) :: reservoir
-    type(fixed_reservoir_solver), intent(in) :: solver
+    type(fixed_reservoir_solver), intent(in) :: solver_in
+    type(fixed_reservoir_solver) :: solver
     real(dp), intent(in) :: plane_height_m
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
@@ -595,8 +615,9 @@ contains
     real(dp) :: tolerance, wall, plane, field, lowest
     logical :: ok
 
+    solver = current_closure(solver_in)
     status = SHEATH_INVALID_ARGUMENT
-    message = 'closure must be steady, steady_linear, presheath or finite_column.'
+    message = 'closure must be crossflow, crossflow_linear, presheath or finite_column.'
     if (.not. known_closure(solver%closure)) return
     message = 'The plane height must be positive and finite, and so must a finite column above the plane.'
     if (.not. (ieee_is_finite(plane_height_m) .and. plane_height_m > 0.0_dp)) return
@@ -626,7 +647,7 @@ contains
     status = SHEATH_INVALID_ARGUMENT
     if (trim(solver%closure) == 'finite_column') then
       call profile_at(column%z_m, column%potential_v, column%field_v_m, plane_height_m, plane, field, lowest, ok)
-    else if (steady_closure(solver%closure)) then
+    else if (crossflow_closure(solver%closure)) then
       call profile_at(steady%z_m, steady%potential_v, steady%electric_field_v_m, plane_height_m, &
           plane, field, lowest, ok)
     else
@@ -638,7 +659,7 @@ contains
     wall = surface%plane_potential_v
     branch = surface%branch
     if (lowest < plane) branch = 'C'
-    if (steady_closure(solver%closure)) then
+    if (crossflow_closure(solver%closure)) then
       call plane_source_from_surface(reservoir, wall, plane, lowest, self%reservoir, status, message, &
           surface%exterior_inward_energy_edges_ev, surface%exterior_inward_flux_m2_s)
     else
@@ -760,22 +781,24 @@ contains
 
   !> Restore a state written by write_state for the supplied reservoir and solver. The saved branch is re-solved
   !! with the saved source (B_out from its saved seed); a different branch or no root is an error, not a fallback.
-  subroutine read_state(self, unit, reservoir, solver, status, message)
+  subroutine read_state(self, unit, reservoir, solver_in, status, message)
     class(fixed_reservoir_matching_iteration), intent(out) :: self
     integer, intent(in) :: unit
     type(fixed_reservoir_input), intent(in) :: reservoir
-    type(fixed_reservoir_solver), intent(in) :: solver
+    type(fixed_reservoir_solver), intent(in) :: solver_in
+    type(fixed_reservoir_solver) :: solver
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
     type(outer_well_seed) :: seed
     type(emission_source) :: saved_source
-    character(len=13) :: closure
+    character(len=16) :: closure
     character(len=10) :: replacement
     character(len=5) :: branch
     integer :: version, iostat, n
     integer(i32) :: solves
     real(dp) :: change
 
+    solver = current_closure(solver_in)
     status = SHEATH_INVALID_ARGUMENT
     message = 'Could not read a fixed-reservoir matching state of a supported version.'
     read (unit, iostat=iostat) version, closure, replacement, self%policy, self%current, solves, change, &
@@ -847,7 +870,7 @@ contains
   !! Maxwellian; otherwise the outward flux above each edge is evaluated exactly and the source is binned: the
   !! surface spectrum's edges shifted to the plane, a partial bin split near the cut, 48 bins of the turning far
   !! electrons clustered toward the cut, and for a Maxwellian, bins growing from T/256 to 48 T above the cut.
-  !! With table_edges and table_flux (a steady root's exterior_inward_* table) the turning electrons come from that
+  !! With table_edges and table_flux (a cross-flow root's exterior_inward_* table) the turning electrons come from that
   !! table instead of the far components.
   subroutine plane_source_from_surface(reservoir, wall, plane, lowest, input, status, message, table_edges, table_flux)
     type(fixed_reservoir_input), intent(in) :: reservoir
@@ -913,7 +936,7 @@ contains
     end function inward_above
   end subroutine plane_source_from_surface
 
-  !> Try branches in order and return the first root with valid conditions. A steady closure solves once and
+  !> Try branches in order and return the first root with valid conditions. A cross-flow closure solves once and
   !! accepts its root when auto or its branch is in the order.
   subroutine solve_in_order(solver, input, order, seed, use_seed, column, presheath, steady, matching, status, message)
     type(fixed_reservoir_solver), intent(in) :: solver
@@ -935,15 +958,15 @@ contains
     call split_words(order, words, count)
     message = ''
     status = SHEATH_NUMERICAL_FAILURE
-    if (steady_closure(solver%closure)) then
-      call solve_steady(solver, input, steady, status, message)
+    if (crossflow_closure(solver%closure)) then
+      call solve_crossflow(solver, input, steady, status, message)
       if (status == SHEATH_OK) call evaluate_matching_conditions(input, steady, matching, status, message)
       if (status /= SHEATH_OK) return
       do i = 1, count
         if (trim(words(i)) == 'auto' .or. trim(words(i)) == trim(matching%branch)) return
       end do
       status = SHEATH_NO_PHYSICAL_SOLUTION
-      message = 'The steady root is '//trim(matching%branch)//', not '//trim(order)//'.'
+      message = 'The cross-flow root is '//trim(matching%branch)//', not '//trim(order)//'.'
       matching = empty
       return
     end if
@@ -969,7 +992,7 @@ contains
     end do
   end subroutine solve_in_order
 
-  !> Default auto order: the column's own search and the steady solve (auto), or presheath_branch_order for the
+  !> Default auto order: the column's own search and the cross-flow solve (auto), or presheath_branch_order for the
   !! presheath.
   subroutine default_order(solver, input, order, status, message)
     type(fixed_reservoir_solver), intent(in) :: solver
@@ -990,14 +1013,14 @@ contains
   !> Current branch first, then the branch it joins continuously, then the rest. Below 0 V, A and C are one
   !! zero-current family: the valley above the plane reaches the plane where E(H+) changes sign, so A on a negative
   !! plane tries C next and C tries A next (then the monotone B_nw before the outer valley B_out). Otherwise the
-  !! rest follow in the closure's order (A, B, C; A, B_out, B_nw, C). A steady closure has a single root (auto).
+  !! rest follow in the closure's order (A, B, C; A, B_out, B_nw, C). A cross-flow closure has a single root (auto).
   function continuation_order(closure, current, plane_potential_v) result(order)
     character(len=*), intent(in) :: closure, current
     real(dp), intent(in) :: plane_potential_v
     character(len=64) :: order
     character(len=5) :: words(4)
     integer :: i, count
-    if (steady_closure(closure)) then
+    if (crossflow_closure(closure)) then
       order = 'auto'
       return
     end if
@@ -1025,9 +1048,9 @@ contains
     logical, intent(in) :: allow_auto
     allowed = allow_auto .and. trim(branch) == 'auto'
     if (allowed) return
-    if (trim(closure) == 'finite_column' .or. trim(closure) == 'steady') then
+    if (trim(closure) == 'finite_column' .or. trim(closure) == 'crossflow') then
       allowed = trim(branch) == 'A' .or. trim(branch) == 'B' .or. trim(branch) == 'C'
-    else if (steady_closure(closure)) then
+    else if (crossflow_closure(closure)) then
       allowed = trim(branch) == 'A' .or. trim(branch) == 'C'
     else
       allowed = trim(branch) == 'A' .or. trim(branch) == 'B_out' .or. trim(branch) == 'B_nw' .or. trim(branch) == 'C'
