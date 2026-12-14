@@ -33,8 +33,10 @@ from .valley import InnerLayer, similarity_drop_lower_bound, solve_crossflow_lay
 from .steady_exterior import CrossflowExterior, solve_crossflow_exterior
 from .frozen import CrossflowWallState, edge_inward_table, solve_crossflow_at_wall
 
-# Dark wall fed by an ion rarefaction wave (low sun and the night side).
-from .rarefaction import RarefactionProfile, RarefactionSheath, RarefactionWind, solve_rarefaction_sheath
+# Negative wall fed by an ion rarefaction wave (low sun and the night side).
+from .rarefaction import (
+    RarefactionProfile, RarefactionSheath, RarefactionWind, solve_rarefaction_at_wall, solve_rarefaction_sheath,
+)
 
 # Fixed-reservoir model.
 from .branch import BranchCriterion, classify_branch, turning_field_difference
@@ -86,8 +88,9 @@ __all__ = [
     "ProjectionWeights", "disk_projection_weights", "sphere_projection_weights",
     "solve_crossflow_at_wall", "CrossflowWallState", "edge_inward_table",
     "similarity_drop_lower_bound",
-    # Dark wall fed by an ion rarefaction wave
-    "RarefactionWind", "solve_rarefaction_sheath", "RarefactionSheath", "RarefactionProfile",
+    # Negative wall fed by an ion rarefaction wave
+    "RarefactionWind", "solve_rarefaction_sheath", "solve_rarefaction_at_wall", "RarefactionSheath",
+    "RarefactionProfile",
     # Fixed-reservoir model
     "BranchCriterion", "classify_branch", "turning_field_difference",
     "FiniteColumnSolution", "solve_finite_column",

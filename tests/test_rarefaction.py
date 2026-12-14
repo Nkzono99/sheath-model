@@ -5,7 +5,8 @@ import numpy as np
 from scipy.integrate import quad
 
 from sheath_model import (
-    FixedReservoir, MaxwellianElectrons, RarefactionWind, solve_rarefaction_sheath,
+    BinnedEmission, FixedReservoir, MaxwellianElectrons, MaxwellianEmission, RarefactionWind,
+    solve_rarefaction_at_wall, solve_rarefaction_sheath,
 )
 from sheath_model._constants import EPS0, ME, MP, QE
 
@@ -25,6 +26,13 @@ def reflected_density(wind, scale, wall_v, potential_v):
         total += quad(phase, 0., math.inf, epsabs=0., epsrel=1.e-13)[0]
         total += quad(phase, 0., turn, epsabs=0., epsrel=1.e-13)[0]
     return scale * total
+
+
+def emitted_density(emission, mass_kg, gain_v):
+    """Density of the emitted electrons after a potential rise, from their flux per normal energy."""
+    unit = math.sqrt(2 * QE / mass_kg)
+    return quad(lambda root: 2 * root * float(emission.differential_flux(root * root))
+                / (unit * math.sqrt(root * root + gain_v)), 0., math.inf, epsabs=0., epsrel=1.e-12)[0]
 
 
 class RarefactionSheathTests(unittest.TestCase):
@@ -140,6 +148,86 @@ class RarefactionSheathTests(unittest.TestCase):
             if ti == 0.:
                 fall = s.edge_potential_v - s.wall_potential_v
                 self.assertAlmostEqual(s.ion_wall_energy_ev, MP * s.edge_speed_mps**2 / (2 * QE) + fall, delta=1.e-9)
+
+    def test_emitting_wall_balances(self):
+        # Low sun: photoelectrons from a wall that the ions reach through the wave.
+        wind = RarefactionWind((MaxwellianElectrons(7.e6, 10.), MaxwellianElectrons(1.7e6, 30.)), 1.2e4, 4., 1.)
+        emission = MaxwellianEmission(6.e11, 2.2)
+        s = solve_rarefaction_sheath(wind, emission)
+        dark = solve_rarefaction_sheath(wind)
+        scale, wall, edge = s.electron_normalization, s.wall_potential_v, s.edge_potential_v
+        self.assertLess(dark.wall_potential_v, wall)
+        self.assertLess(wall, edge)
+        self.assertLess(edge, 0.)
+        # Zero current with every emitted electron escaping.
+        self.assertEqual(s.emitted_flux_m2_s, emission.flux_m2_s)
+        self.assertAlmostEqual(s.electron_flux_m2_s / (s.ion_flux_m2_s + emission.flux_m2_s), 1., delta=1.e-11)
+        self.assertAlmostEqual(s.net_current_a_m2 / (QE * emission.flux_m2_s), 0., delta=1.e-11)
+        absorbed = sum(scale * c.density_m3 * math.sqrt(QE * c.temperature_ev / (2 * math.pi * ME))
+                       * math.exp(wall / c.temperature_ev) for c in wind.electrons)
+        self.assertAlmostEqual(s.electron_flux_m2_s / absorbed, 1., delta=1.e-12)
+        # Neutral above the wave and at the edge, with both electron populations from their distributions.
+        def electrons(potential):
+            return (reflected_density(wind, scale, wall, potential)
+                    + emitted_density(emission, wind.electron_mass_kg, potential - wall))
+        self.assertAlmostEqual(electrons(0.) / wind.ion_density_m3, 1., delta=1.e-10)
+        self.assertAlmostEqual(electrons(edge) / s.edge_density_m3, 1., delta=1.e-10)
+        np.testing.assert_allclose(s.wave_density_m3[::64], [electrons(v) for v in s.wave_potential_v[::64]],
+                                   rtol=1.e-10)
+        # Sonic edge with the slope of the whole electron density.
+        step = 1.e-4
+        slope = (electrons(edge + step) - electrons(edge - step)) / (2 * step)
+        sound = math.sqrt(QE / MP * (s.edge_density_m3 / slope + 4.))
+        self.assertAlmostEqual(s.edge_speed_mps / sound, 1., delta=1.e-7)
+        # Poisson in the sheath, where the emitted electrons add their charge. Their density has a
+        # square-root cusp at the wall, which the differences next to it do not resolve.
+        p = s.profile(points=400, closest=1.e-2)
+        self.assertAlmostEqual(p.electron_density_m3[0] / electrons(wall), 1., delta=1.e-10)
+        charge = QE * (p.ion_density_m3 - p.electron_density_m3)
+        change = np.gradient(p.electric_field_v_m**2, p.potential_v)
+        np.testing.assert_allclose(change[6:-1], (-2 * charge / EPS0)[6:-1], rtol=2.e-3)
+        # A vanishing emission is the dark wall.
+        faint = solve_rarefaction_sheath(wind, MaxwellianEmission(1.e-3, 2.2))
+        self.assertAlmostEqual(faint.wall_potential_v, dark.wall_potential_v, delta=1.e-9)
+        none = solve_rarefaction_sheath(wind, MaxwellianEmission(0., 2.2))
+        self.assertIsNone(none.emission)
+        self.assertEqual(none.wall_potential_v, dark.wall_potential_v)
+
+    def test_wall_held_at_a_potential(self):
+        wind = RarefactionWind((MaxwellianElectrons(self.density, self.te),), 1.6e4)
+        emission = MaxwellianEmission(5.e11, 2.2)
+        floating = solve_rarefaction_sheath(wind, emission)
+        held = solve_rarefaction_at_wall(wind, floating.wall_potential_v, emission)
+        self.assertEqual(held.wall_field_v_m, floating.wall_field_v_m)
+        self.assertEqual(held.edge_potential_v, floating.edge_potential_v)
+        # A wall above the floating potential collects more electrons: the current away from it is positive.
+        above = solve_rarefaction_at_wall(wind, floating.wall_potential_v + 3., emission)
+        below = solve_rarefaction_at_wall(wind, floating.wall_potential_v - 3., emission)
+        self.assertGreater(above.net_current_a_m2, 0.)
+        self.assertLess(below.net_current_a_m2, 0.)
+        self.assertLess(abs(above.wall_field_v_m), abs(below.wall_field_v_m))
+        for state in (above, below):
+            self.assertAlmostEqual(
+                state.net_current_a_m2 / (QE * (state.electron_flux_m2_s - state.ion_flux_m2_s - emission.flux_m2_s)),
+                1., delta=1.e-12)
+        # The sheath edge follows the wall.
+        self.assertLess(above.edge_potential_v, 0.)
+        self.assertGreater(above.edge_potential_v, floating.edge_potential_v)
+        with self.assertRaisesRegex(ArithmeticError, "not below the plasma"):
+            solve_rarefaction_at_wall(wind, 1.)
+        with self.assertRaises(ValueError):
+            solve_rarefaction_at_wall(wind, math.nan)
+
+    def test_strong_emission_is_refused(self):
+        # High sun: the photoelectrons outrun the ions and the wall would rise above a potential minimum.
+        wind = RarefactionWind((MaxwellianElectrons(self.density, self.te),), 1.6e5)
+        with self.assertRaises(ArithmeticError):
+            solve_rarefaction_sheath(wind, MaxwellianEmission(5.4e12, 2.2))
+        slow = RarefactionWind((MaxwellianElectrons(self.density, self.te),), 0.)
+        with self.assertRaises(ArithmeticError):
+            solve_rarefaction_sheath(slow, MaxwellianEmission(5.4e12, 2.2))
+        with self.assertRaises(ValueError):
+            solve_rarefaction_sheath(slow, BinnedEmission((0., 1., 2.), (1.e9, 1.e9)))
 
     def test_two_temperature_limits(self):
         # A cold dense and a hot thin component. Far enough down the wave the sound speed rises
