@@ -1,6 +1,7 @@
-"""Draw the computed figures of the steady connected model pages (docs/model/steady/).
+"""Draw the figures of the steady connected model pages (docs/model/steady/).
 
-Every curve is evaluated with the Python package: the structure of index.md, the edge
+The schematic of index.md shows the geometry and the conditions. Every curve of the other
+figures is evaluated with the Python package: the structure of index.md, the edge
 distribution of inner-layer.md, and the projected recovery and the similarity profiles of
 exterior.md.
 
@@ -12,7 +13,7 @@ import math
 from pathlib import Path
 
 from plot_model_fixed import GREEN, heading, panel_title, signed, style, use_japanese_font
-from plot_schematics import BLUE, GRID, INK, MUTED, ORANGE, save
+from plot_schematics import BLUE, GRID, INK, MUTED, ORANGE, OUTER, save, smooth_curve
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -37,6 +38,103 @@ def wind(temperature_ev=12.0):
 def emission(current_ua_m2):
     """Half-Maxwellian emission of 2.2 eV with the given current density [uA/m^2]."""
     return MaxwellianEmission(current_ua_m2 * 1e-6 / QE, 2.2)
+
+
+def schematic(output):
+    """Geometry of the model and the potential along one field line (not computed)."""
+    fig, (plane, line) = plt.subplots(1, 2, figsize=(11.8, 5.5), gridspec_kw={"width_ratios": (1.18, 1)})
+    fig.subplots_adjust(left=0.035, right=0.975, top=0.80, bottom=0.12, wspace=0.10)
+    heading(fig, "定常接続モデル：日照面の上のシースを太陽風へつなぐ", y=0.93)
+    fig.text(0.975, 0.94, "模式図", ha="right", size=10, color=MUTED)
+    for axis in (plane, line):
+        axis.set(xticks=[], yticks=[])
+        axis.spines[:].set_visible(False)
+
+    # Left: the plane of the transverse flow (to the right) and the field (up).
+    panel_title(plane, "横流れと磁力線の面")
+    plane.set(xlim=(0, 10), ylim=(-1.25, 6.2))
+    start, end, top = 2.6, 7.4, 4.7
+    plane.vlines(np.arange(0.8, 9.7, 1.2), 0, 5.35, color=GRID, lw=1, zorder=1)
+    plane.text(9.2, 5.48, "磁力線", ha="center", size=10, color=MUTED)
+    # Lines of equal height / elapsed time leave the upwind end of the sunlit surface.
+    shades = ("#9CC7E4", "#BBD9EC", "#D6E8F3", OUTER)
+    levels = np.linspace(0, top, len(shades) + 1)
+    for low, high, shade in zip(levels[:-1], levels[1:], shades):
+        plane.fill([start, end, end], [0, low, high], color=shade, lw=0, zorder=2)
+        plane.plot([start, end], [0, high], color="white", lw=1, zorder=3)
+    plane.fill([end, 9.3, 9.3, end], [0, 0, top, top], color=OUTER, alpha=0.45, lw=0, zorder=2)
+    plane.annotate("", (9.25, 3.0), (7.75, 3.0), arrowprops={"arrowstyle": "->", "color": MUTED, "lw": 1.3}, zorder=4)
+    plane.text(8.45, 3.18, "日照面の外へ", ha="center", size=9.5, color=MUTED, zorder=4)
+    plane.text(end - 0.12, 0.62, "端の電位", ha="right", va="center", size=10, color=INK, zorder=4)
+    plane.text(end - 0.12, 4.0, "0 V へ", ha="right", va="center", size=10, color=INK, zorder=4)
+    plane.fill_between([start, end], 0, 0.2, color=BLUE, lw=0, zorder=4)
+    plane.plot([0.3, 9.7], [0, 0], color=INK, lw=1.2, zorder=5)
+    plane.plot([start, end], [0, 0], color=ORANGE, lw=4.5, solid_capstyle="butt", zorder=6)
+    plane.text(0.5 * (start + end), -0.34, "日照面（半径 R の球の昼側または円板）", ha="center", va="top",
+               size=10.5, color=INK)
+    for x in (3.0, 3.5):
+        plane.annotate("", (x, 0.95), (x, 0.24), arrowprops={"arrowstyle": "->", "color": ORANGE, "lw": 1.5}, zorder=6)
+    plane.text(2.45, 0.62, "放出電子", ha="right", va="center", size=10, color=INK, zorder=6,
+               bbox={"facecolor": "white", "edgecolor": "none", "pad": 1.5})
+    plane.annotate("", (3.6, 5.8), (0.5, 5.8), arrowprops={"arrowstyle": "->", "color": MUTED, "lw": 1.6})
+    plane.text(0.5, 5.92, "太陽風の横流れ（速さ C）", size=10.5, color=MUTED)
+    for x in (1.1, 1.7):
+        plane.annotate("", (x, 2.5), (x, 4.2), arrowprops={"arrowstyle": "->", "color": MUTED, "lw": 1.3})
+    plane.text(1.4, 2.32, "風の電子とイオン\n（磁力線に沿って入る）", ha="center", va="top", size=9.5, color=MUTED,
+               linespacing=1.4, bbox={"facecolor": "white", "edgecolor": "none", "pad": 1.5})
+    plane.text(1.4, 4.75, "未擾乱の風 0 V", ha="center", size=10, color=INK,
+               bbox={"facecolor": "white", "edgecolor": "none", "pad": 1.5})
+    # One column of plasma: elapsed time since it came above the sunlit surface, and a height.
+    column, height = 5.3, top * (5.3 - start) / (end - start) * 0.5
+    plane.annotate("", (column, -0.92), (start, -0.92), arrowprops={"arrowstyle": "<->", "color": MUTED, "lw": 1.1})
+    plane.text(0.5 * (start + column), -1.06, "経過時間 t ＝ 距離 ÷ C", ha="center", va="top", size=10, color=INK)
+    plane.annotate("", (column, height), (column, 0.22), arrowprops={"arrowstyle": "<->", "color": INK, "lw": 1.1},
+                   zorder=6)
+    plane.text(column + 0.12, 0.6 * height, "高さ h", size=10, color=INK, va="center", zorder=6)
+    plane.annotate("外側（準中性、電子は磁化）\n電位は h ÷ t だけで決まる", (5.45, 2.05), (2.75, 4.75), size=10.5,
+                   color=INK, va="center", linespacing=1.5, zorder=7,
+                   bbox={"facecolor": "white", "edgecolor": "none", "pad": 2},
+                   arrowprops={"arrowstyle": "-", "color": MUTED, "shrinkB": 2})
+    plane.annotate("内層\n（デバイ長の程度）", (end - 0.25, 0.1), (7.75, 1.25), size=10.5, color=INK, zorder=7,
+                   linespacing=1.45, va="center",
+                   arrowprops={"arrowstyle": "-", "color": MUTED, "shrinkB": 1})
+
+    # Right: the potential along one field line, wall to wind (Type A).
+    panel_title(line, "磁力線に沿った電位（谷のある Type A）")
+    line.set(xlim=(-0.05, 1.04), ylim=(-1.08, 1.06))
+    edge, far = 0.40, 0.88
+    wall, valley, plateau = (0.0, 0.62), (0.15, -0.66), -0.46
+    line.axvspan(edge, 1.04, color=OUTER, zorder=0)
+    line.axvline(0, color=INK, lw=1.2)
+    line.axvline(edge, color=GRID, lw=1)
+    line.axhline(0, color=GRID, ls="--", lw=1)
+    smooth_curve(line, wall, valley, BLUE, power=0.5)
+    smooth_curve(line, valley, (edge, plateau), BLUE)
+    line.plot([edge, 0.56], [plateau, plateau], color=BLUE, lw=2.4)
+    smooth_curve(line, (0.56, plateau), (far, 0.0), BLUE)
+    line.plot([far, 1.0], [0, 0], color=BLUE, lw=2.4)
+    for point in (wall, valley, (edge, plateau), (0.97, 0.0)):
+        line.plot(*point, "o", ms=6.5, color=BLUE, mec="white", mew=1, zorder=5, clip_on=False)
+    notes = (
+        (wall, (0.045, 0.66), "壁の電位 W", "壁の零電流で決まる"),
+        (valley, (0.035, -0.86), "谷", "電場 0。遅い放出\n電子を壁へ戻す"),
+        ((edge, plateau), (0.43, -0.66), "端の電位", "中性で電場 0。入ってくる電子は\n軌道を風までたどって決める"),
+        ((0.97, 0.0), (0.66, 0.20), "遠方の風 0 V", "中性・電流 0 の入力"),
+    )
+    for point, (x, y), name, condition in notes:
+        line.text(x, y, name, size=11, weight="bold", color=INK, va="bottom")
+        line.text(x, y - 0.025, condition, size=9.5, color=MUTED, va="top", linespacing=1.45)
+    line.text(0.5 * edge, 0.93, "内層", ha="center", size=11, weight="bold", color=INK)
+    line.text(0.5 * edge, 0.83, "Poisson 方程式", ha="center", size=9.5, color=MUTED)
+    line.text(0.5 * (edge + 1.04), 0.93, "外側", ha="center", size=11, weight="bold", color=INK)
+    line.text(0.5 * (edge + 1.04), 0.83, "準中性。高さの尺度は R × 電子の熱速度 ÷ C", ha="center", size=9.5,
+              color=MUTED)
+    for x, label, align in ((0.0, "壁", "left"), (edge, "端", "center"), (1.0, "風", "right")):
+        line.text(x, -0.03, label, transform=line.get_xaxis_transform(), ha=align, va="top", size=10.5, color=MUTED)
+
+    fig.text(0.975, 0.03, "距離と電位差は模式的。内層は月面で約 10 m、外側は月半径の程度", ha="right", size=9.5,
+             color=MUTED)
+    save(fig, output, "steady_connection_schematic")
 
 
 def structure(output):
@@ -195,6 +293,7 @@ def similarity(output):
 
 
 FIGURES = {
+    "schematic": schematic,
     "structure": structure,
     "edge": edge,
     "exterior": exterior,
