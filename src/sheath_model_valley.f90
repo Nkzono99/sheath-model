@@ -71,7 +71,12 @@ module sheath_model_valley
 
   type :: valley_model
     integer :: order
-    logical :: linear_exterior
+    logical :: linear_exterior, line_contact = .false.
+    logical :: reduced_wind = .false.
+    ! (cs / ion entry speed)^2 inside a cold accelerating layer, zero for frozen ions.
+    real(dp) :: ion_response = 0
+    ! Field energy at the incoming edge in units n0*Te, including the factor 1/2.
+    real(dp) :: edge_energy = 0
     real(dp), allocatable :: inner(:)
     real(dp) :: n0, v0, temp, drift, far_stress
     real(dp), allocatable :: fraction(:), mean(:), sigma(:), tail(:)
@@ -215,7 +220,9 @@ contains
     call fit_valley(input, linear, m, result, status, message)
   end subroutine solve_crossflow_layer
 
-  subroutine fit_valley(input, linear_exterior, m, result, status, message)
+  subroutine fit_valley(input, linear_exterior, m, result, status, message, line_mobile_ions, line_field)
+    logical, intent(in), optional :: line_mobile_ions
+    real(dp), intent(in), optional :: line_field
     type(fixed_reservoir_input), intent(in) :: input
     logical, intent(in) :: linear_exterior
     type(valley_model), intent(out) :: m
@@ -223,6 +230,7 @@ contains
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
     type(inner_layer) :: coarse
+    real(dp), allocatable :: original_tail(:)
     real(dp) :: cutoff, r(3), energy, pressure, ratio(3), field_unit
     integer :: j
     integer(i32) :: first_status
@@ -234,6 +242,25 @@ contains
     j = lbound(input%electrons, 1) + maxloc(input%electrons%density_m3, dim=1) - 1
     m%temp = input%electrons(j)%temperature_ev
     m%linear_exterior = linear_exterior
+    m%line_contact = present(line_mobile_ions)
+    if (present(line_mobile_ions)) then
+      if (line_mobile_ions) then
+        if (.not. linear_exterior .or. input%ion_temperature_ev /= 0) then
+          status = SHEATH_INVALID_ARGUMENT
+          message = 'An accelerating field-line layer requires cold ions and a linear exterior.'
+          return
+        end if
+        m%ion_response = qe*m%temp/(input%ion_mass_kg*input%ion_entry_speed_mps**2)
+      end if
+    end if
+    if (present(line_field)) then
+      status = SHEATH_INVALID_ARGUMENT
+      message = 'The imposed field must be a finite magnitude on a moving cold-ion contact.'
+      if (.not. ieee_is_finite(line_field)) return
+      if (line_field < 0 .or. line_field > sqrt(huge(1._dp))) return
+      if (line_field > 0 .and. m%ion_response <= 0) return
+      m%edge_energy = 0.5_dp*line_field**2
+    end if
     if (linear_exterior) then
       m%inner = linear_inner
     else
@@ -248,14 +275,32 @@ contains
     call m%source%initialize(input%emission, input%electron_mass_kg, m%n0*m%v0)
     status = SHEATH_INVALID_ARGUMENT
     message = 'A steady layer requires positive emission.'
-    if (m%source%total <= 0) return
+    if (m%source%total <= 0) then
+      ! The experimental field-line limit has no emitted population
+      ! after sunset. The linear C equations remain regular there.
+      if (.not. m%line_contact .or. .not. linear_exterior .or. m%source%binned) return
+      if (m%source%temperature <= 0 .or. m%source%total < 0) return
+    end if
     cutoff = maxval(m%mean + 8.5_dp*m%sigma)
     m%tail = [0.0003_dp, 0.01_dp, 0.08_dp, 0.25_dp, 0.75_dp, 1.5_dp, 3.0_dp, 5.0_dp, 8.0_dp]
     do while (m%tail(size(m%tail)) < cutoff)
       m%tail = [m%tail, 1.5_dp*m%tail(size(m%tail))]
     end do
+    if (m%line_contact .and. m%drift >= 1) original_tail = m%tail
     call resolve_beams(m)
     call both(.false.)
+    if (status /= SHEATH_OK .and. allocated(original_tail)) then
+      first_status = status
+      first_message = message
+      call move_alloc(original_tail, m%tail)
+      m%reduced_wind = .true.
+      call resolve_beams(m)
+      call both(.false.)
+      if (status /= SHEATH_OK) then
+        status = first_status
+        message = first_message
+      end if
+    end if
     if (status /= SHEATH_OK .and. .not. linear_exterior) then
       ! Next to the transition between A and B neither a valley nor returned electrons are resolved.
       first_status = status
@@ -270,6 +315,8 @@ contains
     r = [result%edge_potential_v, result%minimum_potential_v, result%wall_potential_v]
     energy = input%ion_mass_kg*input%ion_entry_speed_mps**2/(2*qe)
     pressure = input%ion_temperature_ev*input%ion_pressure_factor
+    ! In the mobile trial the incident speed is prescribed at the edge.
+    if (m%ion_response > 0) r = r - r(1)
     do j = 1, 3
       ratio(j) = ion_density_ratio(r(j), energy, pressure)
     end do
@@ -296,7 +343,9 @@ contains
       logical :: together
       models = m
       models%order = [12, 16]
-      m%order = 16
+      ! A small barrier is particularly sensitive to velocity quadrature.
+      if (m%reduced_wind) models%order = [20, 24]
+      m%order = models(2)%order
       together = .false.
 !$    together = omp_get_max_threads() > 1
       if (together) then
@@ -342,7 +391,9 @@ contains
     type(inner_layer), intent(out) :: result
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
-    if (marginal) then
+    if (m%reduced_wind) then
+      call drifting_minimum(m, result, status, message)
+    else if (marginal) then
       call marginal_layer(m, result, status, message)
     else
       call solve(m, result, status, message)
@@ -367,6 +418,7 @@ contains
     do i = 1, size(m%tail)
       high = m%tail(i)
       parts = 1
+      if (m%reduced_wind) parts = min(5, ceiling((high - low)/1.5_dp))
       do j = 1, size(m%mean)
         associate (d => m%mean(j), sigma => m%sigma(j))
           if (d + 8.5_dp*sigma > low .and. d - 8.5_dp*sigma - 2 < high) &
@@ -565,7 +617,11 @@ contains
     r(n + 1) = s%wind(n + 1) + sum(s%flux/v) - 1
     r(n + 2) = s%wind(n + 2) - sum(s%flux)
     ! At a wall minimum a=0 replaces the zero-field stress constraint.
-    if (.not. wall_minimum) r(n + 3) = (s%wind(n + 3) + dot_product(s%flux, v - s%q))/(s%b*s%b) - 0.5_dp
+    ! Between edge and minimum include the electric stress at the edge.
+    ! For cold ions the integral of (1+2 chi D)^(-1/2) over a drop D
+    ! equals 2 D / (1+sqrt(1+2 chi D)), here D = b^2/2.
+    if (.not. wall_minimum) r(n + 3) = (s%wind(n + 3) + dot_product(s%flux, v - s%q))/(s%b*s%b) &
+        - 1/(1 + sqrt(1 + m%ion_response*s%b**2)) - m%edge_energy/s%b**2
   end subroutine add_emission
 
   !> An inner valley (A), a layer rising from the wall (C), or a layer falling to the edge with emitted electrons
@@ -771,7 +827,11 @@ contains
     real(dp), allocatable :: normal(:, :), jt(:, :)
     integer :: j, n, iter, k
     logical :: ok, wall_minimum
+    real(dp) :: log_minimum
 
+    ! Angular sweeps resolve valleys shallower than the usual search
+    ! window. Retain both independent quadratures and the profile test.
+    log_minimum = merge(log(1.e-10_dp), -10._dp, m%line_contact)
     wall_minimum = a <= 0
     converged = .false.
     call panels([b*m%inner, b + m%tail], m%order, u, w)
@@ -829,7 +889,7 @@ contains
       step = step/scale
       do k = 1, 16
         h = x + step
-        if ((wall_minimum .or. (h(n - 1) > -10 .and. h(n - 1) < 3)) .and. h(n) > -6 .and. h(n) < 2) then
+        if ((wall_minimum .or. (h(n - 1) > log_minimum .and. h(n - 1) < 3)) .and. h(n) > -6 .and. h(n) < 2) then
           ! The accepted trial also supplies the next iterate's wind Jacobian.
           call evaluate(m, h, wall_minimum, test, rp, jac)
           if (norm2(rp) < norm2(r)) exit
@@ -842,6 +902,133 @@ contains
       r = rp
     end do
   end subroutine iterate
+
+  !> Least squares by Householder reflections of the scaled Jacobian.
+  !! Avoid squaring the condition number in the drifting contact limit.
+  subroutine qr_step(a, r, step, ok)
+    real(dp), intent(inout) :: a(:, :)
+    real(dp), intent(in) :: r(:)
+    real(dp), intent(out) :: step(:)
+    logical, intent(out) :: ok
+    real(dp) :: sign_norm, beta, rhs(size(r)), proj
+    integer :: i, j, n
+    n = size(step)
+    ok = .false.
+    rhs = -r
+    do i = 1, n
+      sign_norm = sign(norm2(a(i:, i)), a(i, i))
+      if (.not. ieee_is_finite(sign_norm) .or. abs(sign_norm) <= 1.e-14_dp) return
+      a(i, i) = a(i, i) + sign_norm
+      beta = 1/(sign_norm*a(i, i))
+      do j = i + 1, n
+        proj = beta*dot_product(a(i:, i), a(i:, j))
+        a(i:, j) = a(i:, j) - proj*a(i:, i)
+      end do
+      proj = beta*dot_product(a(i:, i), rhs(i:))
+      rhs(i:) = rhs(i:) - proj*a(i:, i)
+      a(i, i) = -sign_norm
+    end do
+    do i = n, 1, -1
+      step(i) = rhs(i)/a(i, i)
+      rhs(:i - 1) = rhs(:i - 1) - step(i)*a(:i - 1, i)
+    end do
+    ok = all(ieee_is_finite(step))
+  end subroutine qr_step
+
+  !> The incoming shift of a linear solution is a Cauchy transform of
+  !! the outgoing spectrum, with kernel 1/(u+v). At high drift, fitting
+  !! one independent shift per incident node becomes ill-conditioned.
+  !! For a wall minimum (C), fix b and project the *linear* shift onto
+  !! Chebyshev polynomials of a compactified sqrt(u). The common factor
+  !! gives a 1/u tail. Retain every velocity equation and both moments.
+  subroutine projected_wind(m, y, r, x, ok)
+    type(valley_model), intent(in) :: m
+    real(dp), intent(in) :: y
+    real(dp), intent(out) :: r(:), x(:)
+    logical, intent(out) :: ok
+    integer, parameter :: modes = 22
+    real(dp), parameter :: width = 0.06_dp
+    type(trial) :: base
+    real(dp), allocatable :: basis(:, :), jac(:, :), t(:), block(:, :)
+    real(dp) :: coefficients(modes)
+    integer :: i, n
+
+    n = size(x) - 1
+    allocate (jac(size(r), n + 1), basis(n, modes))
+    x(:n) = 0
+    x(n + 1) = y
+    call evaluate(m, x, .true., base, r, jac)
+    t = (sqrt(base%u) - sqrt(width))/(sqrt(base%u) + sqrt(width))
+    basis(:, 1) = 1/(base%u + width)
+    basis(:, 2) = t*basis(:, 1)
+    do i = 3, modes
+      basis(:, i) = 2*t*basis(:, i - 1) - basis(:, i - 2)
+    end do
+    block = matmul(jac(:, :n), basis)
+    call qr_step(block, r, coefficients, ok)
+    if (.not. ok) return
+    x(:n) = matmul(basis, coefficients)
+    r = r + matmul(jac(:, :n), x(:n))
+  end subroutine projected_wind
+
+  !> Variable projection leaves one nonlinear parameter y = log(b).
+  !! Repeat the linear elimination at each displaced y. The initial
+  !! guess only sets a scale for the rapidly shrinking reflected beam.
+  !! The full incoming residual, Poisson integral, two independent
+  !! quadratures and outgoing mode reconstruction still have to pass.
+  subroutine drifting_minimum(m, result, status, message)
+    type(valley_model), intent(in) :: m
+    type(inner_layer), intent(out) :: result
+    integer(i32), intent(out) :: status
+    character(*), intent(out) :: message
+    type(trial) :: s
+    real(dp), parameter :: delta = 1.e-4_dp
+    real(dp), allocatable :: r(:), rp(:), x(:), xp(:), g(:)
+    real(dp) :: y, step, best, value
+    integer :: n, iter, j
+    logical :: ok
+
+    status = SHEATH_NUMERICAL_FAILURE
+    message = 'Unresolved drifting contact.'
+    n = (size(m%inner) + size(m%tail) - 1)*m%order + 1
+    allocate (r(n + 1), rp(n + 1), x(n), xp(n))
+    y = max(log(0.0025_dp), log(0.55_dp) - 0.375_dp*m%drift**2)
+    call projected_wind(m, y, r, x, ok)
+    if (.not. ok) return
+    best = norm2(r)
+    do iter = 1, 12
+      if (iter > 1 .and. best < 1.e-11_dp) exit
+      call projected_wind(m, y + delta, rp, xp, ok)
+      if (.not. ok) return
+      g = (rp - r)/delta
+      if (dot_product(g, g) <= tiny(1._dp)) exit
+      step = -dot_product(r, g)/dot_product(g, g)
+      if (.not. ieee_is_finite(step)) return
+      if (abs(step) < 1.e-7_dp) exit
+      step = max(-0.7_dp, min(0.7_dp, step))
+      do j = 1, 6
+        if (y + step > -6 .and. y + step < 2) then
+          call projected_wind(m, y + step, rp, xp, ok)
+          if (.not. ok) return
+          value = norm2(rp)
+          if (value < best) exit
+        end if
+        step = step/2
+      end do
+      if (j > 6) then
+        ! A minimum pinned to the search bound does not determine b.
+        if (y + 2*step <= -6 .or. y + 2*step >= 2 .or. iter == 1) return
+        exit
+      end if
+      best = value
+      y = y + step
+      r = rp
+      x = xp
+    end do
+    call evaluate(m, x, .true., s, r)
+    if (.not. all(ieee_is_finite(r)) .or. maxval(abs(r)) >= 1.e-8_dp) return
+    call candidate(m, s, result, status, message)
+  end subroutine drifting_minimum
 
   subroutine candidate(m, s, result, status, message)
     type(valley_model), intent(in) :: m
@@ -939,7 +1126,10 @@ contains
         call correct_threshold(h(i), s%q(:r), span*ws(:r)*s%q(:r), span, &
             s%flux(1)/(span*ws(1)*s%q(1)), ph(i), step)
       end if
-      rise = rise + step - 1
+      ! Integrate the ion density between the minimum and this point.
+      ! The same expression covers both sides of a Type A minimum.
+      if (1 + m%ion_response*(s%b**2 - 2*y(i)) <= 0) return
+      rise = rise + step - 2/(sqrt(1 + m%ion_response*s%b**2) + sqrt(1 + m%ion_response*(s%b**2 - 2*y(i))))
       if (i < 0) then
         cut = max(0.0_dp, s%a - y(i))
         if (m%source%binned) then
@@ -956,7 +1146,8 @@ contains
         if (first == 0) then
           ! The wall field can be nonzero. Use x = xmax*(i/n)^2
           ! and integrate the stress difference from the neutral edge.
-          rise = edge_action(s, k - 1, c(i), pressure)
+          rise = edge_action(s, k - 1, c(i), pressure, m%ion_response)
+          if (m%edge_energy > 0) rise = rise + m%edge_energy/(0.5_dp*c(i)**2)**2
           if (.not. (rise > 0 .and. sw(i) >= 0 .and. ph(i) >= 0)) return
           field(i) = -0.5_dp*c(i)**2*sqrt(2*rise)
           dz(i) = 2*xmax*real(i, dp)/n*tanh(xmax*t)*sqrt(2/rise)
@@ -964,7 +1155,7 @@ contains
         else if (h(i) >= 0.5_dp*s%b) then
           ! Near the edge subtract the neutral state before integration.
           drop = 0.5_dp*c(i)**2
-          rise = edge_action(s, k - 1, c(i), pressure)*drop**2/y(i)
+          rise = (edge_action(s, k - 1, c(i), pressure, m%ion_response)*drop**2 + m%edge_energy)/y(i)
         else if (i > 0) then
           rise = rise + pressure/y(i)
         end if
@@ -1103,10 +1294,10 @@ contains
 
   !> First integral divided by the square of the drop from the edge.
   !! Subtract constant and linear pressure terms before quadrature.
-  real(dp) function edge_action(s, n, c, reflected_pressure) result(value)
+  real(dp) function edge_action(s, n, c, reflected_pressure, chi) result(value)
     type(trial), intent(in) :: s
     integer, intent(in) :: n
-    real(dp), intent(in) :: c, reflected_pressure
+    real(dp), intent(in) :: c, reflected_pressure, chi
     real(dp) :: y, v
     integer :: j
     y = 0.5_dp*c*c
@@ -1119,6 +1310,9 @@ contains
       v = sqrt(s%b**2 + s%q(j)**2)
       value = value - 2*s%flux(j)/v/(v + sqrt(v*v - c*c))**2
     end do
+    ! Exact ion correction divided by D^2. This form avoids cancellation
+    ! of two O(D) terms at the neutral edge.
+    if (chi > 0) value = value - 2*chi/(1 + sqrt(1 + chi*c*c))**2
   end function edge_action
 
   !> Ascending union of two ascending lists.

@@ -16,6 +16,7 @@ module sheath_model_projected
   private
   public :: crossflow_sheath, crossflow_profile, exterior_plane, solve_crossflow_disk, solve_crossflow_sphere
 
+  public :: field_line_modes
   public :: projection_weights, disk_projection_weights, sphere_projection_weights
 
   !> Defaults of the steady geometry: the lunar radius [m], and a 468 km/s solar wind from the Sun at 45 degrees to
@@ -146,12 +147,6 @@ contains
     character(len=*), intent(out) :: message
     real(dp), optional, intent(in) :: mu
     character(len=*), optional, intent(in) :: exterior
-    real(dp) :: unit
-    type(valley_model) :: m
-    real(dp), allocatable :: u(:), w(:), f(:), v(:), wt(:), g(:), coeff(:), far(:), df(:), h(:), dr(:)
-    real(dp) :: a, b, last, recovered, moment, far_third, edge_third, flux
-    integer :: n, k, j
-    integer, parameter :: order = 12
 
     call check_geometry(radius_m, transverse_speed_mps, status, message, mu)
     if (status /= SHEATH_OK) return
@@ -164,7 +159,39 @@ contains
         return
       end if
     end if
-    call fit_valley(input, .true., m, result%layer, status, message)
+    call linear_modes(input, result, status, message, radius_m, transverse_speed_mps, mu)
+  end subroutine solve
+
+  !> Unprojected spectrum of an element of a moving field line. Zero
+  !! emission is allowed for the thermal, purely absorbing limit.
+  !! line_field is the magnitude in Te/lambda_D of a finite edge field.
+  subroutine field_line_modes(input, result, status, message, mobile_ions, line_field)
+    real(dp), intent(in), optional :: line_field
+    logical, intent(in) :: mobile_ions
+    type(fixed_reservoir_input), intent(in) :: input
+    type(crossflow_sheath), intent(out) :: result
+    integer(i32), intent(out) :: status
+    character(*), intent(out) :: message
+    call linear_modes(input, result, status, message, line_mobile_ions=mobile_ions, line_field=line_field)
+  end subroutine field_line_modes
+
+  subroutine linear_modes(input, result, status, message, radius_m, transverse_speed_mps, mu, line_mobile_ions, line_field)
+    real(dp), intent(in), optional :: line_field
+    logical, optional, intent(in) :: line_mobile_ions
+    type(fixed_reservoir_input), intent(in) :: input
+    type(crossflow_sheath), intent(out) :: result
+    integer(i32), intent(out) :: status
+    character(*), intent(out) :: message
+    real(dp), optional, intent(in) :: radius_m, transverse_speed_mps, mu
+    real(dp) :: unit
+    type(valley_model) :: m
+    real(dp), allocatable :: u(:), w(:), f(:), v(:), wt(:), g(:), coeff(:), far(:), df(:), h(:), dr(:)
+    real(dp) :: a, b, last, recovered, moment, far_third, edge_third, flux
+    integer :: n, k, j
+    integer, parameter :: order = 12
+
+    call fit_valley(input, .true., m, result%layer, status, message, line_mobile_ions=line_mobile_ions, &
+        line_field=line_field)
     if (status /= SHEATH_OK) return
     associate (l => result%layer)
       u = l%inward_speed_mps/m%v0
@@ -205,13 +232,18 @@ contains
     message = 'Exterior modes do not recover the normal energy flux.'
     if (.not. ieee_is_finite(moment - flux)) return
     if (abs(moment - flux) > 3.e-6_dp*max(1._dp, abs(flux))) return
-    result%radius_m = radius_m
-    result%transverse_speed_mps = transverse_speed_mps
-    if (present(mu)) result%solar_cosine = mu
     result%outward_speed_mps = v*m%v0
     result%outward_weights_mps = wt*m%v0
     result%outward_vdf_s_m4 = g*(m%n0/m%v0)
     result%mode_voltage_v = coeff*m%temp
+    if (.not. present(radius_m)) then
+      status = SHEATH_OK
+      message = ''
+      return
+    end if
+    result%radius_m = radius_m
+    result%transverse_speed_mps = transverse_speed_mps
+    if (present(mu)) result%solar_cosine = mu
     result%wind = far*(m%n0/m%v0)
     result%gradient = -df*(m%n0/m%temp)
     result%density = m%n0

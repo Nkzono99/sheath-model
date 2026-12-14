@@ -41,6 +41,10 @@ from .rarefaction import (
     solve_rarefaction_sheath,
 )
 
+from .field_line import (
+    FieldLineContact, FieldLineFan, FieldLineHistory, FieldLineProfile, FieldLineSlice, FieldLineWind,
+    prepare_field_line, solve_field_line_contact, solve_field_line_contacts,
+)
 from .diurnal import (
     DiurnalBoundary, DiurnalExterior, DiurnalSheath, DiurnalWind, solve_diurnal_cycle, solve_diurnal_sheath,
 )
@@ -99,6 +103,8 @@ __all__ = [
     "RarefactionWind", "RarefactionSecondaries", "solve_rarefaction_sheath", "solve_rarefaction_at_wall",
     "RarefactionSheath",
     "RarefactionProfile",
+    "FieldLineContact", "FieldLineFan", "FieldLineHistory", "FieldLineProfile", "FieldLineSlice", "FieldLineWind",
+    "prepare_field_line", "solve_field_line_contact", "solve_field_line_contacts",
     "DiurnalBoundary", "DiurnalExterior", "DiurnalSheath", "DiurnalWind", "solve_diurnal_cycle", "solve_diurnal_sheath",
     # Fixed-reservoir model
     "BranchCriterion", "classify_branch", "turning_field_difference",
