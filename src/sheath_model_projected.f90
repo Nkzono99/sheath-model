@@ -9,7 +9,7 @@ module sheath_model_projected
   use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT, SHEATH_NUMERICAL_FAILURE, &
       SHEATH_NO_PHYSICAL_SOLUTION
   use sheath_model_reservoir, only: fixed_reservoir_input
-  use sheath_model_valley, only: inner_layer, valley_model, fit_valley, incident, panels
+  use sheath_model_valley, only: inner_layer, valley_model, fit_valley, incident, panels, dark_action
   use sheath_model_quadrature, only: gauss_legendre_unit
   use sheath_model_steady_exterior, only: crossflow_exterior, exterior_of_layer, similarity_modes
   implicit none
@@ -165,17 +165,19 @@ contains
   !> Unprojected spectrum of an element of a moving field line. Zero
   !! emission is allowed for the thermal, purely absorbing limit.
   !! line_field is the magnitude in Te/lambda_D of a finite edge field.
-  subroutine field_line_modes(input, result, status, message, mobile_ions, line_field)
+  subroutine field_line_modes(input, result, status, message, mobile_ions, line_field, actions)
+    type(dark_action), optional, intent(out) :: actions(2)
     real(dp), intent(in), optional :: line_field
     logical, intent(in) :: mobile_ions
     type(fixed_reservoir_input), intent(in) :: input
     type(crossflow_sheath), intent(out) :: result
     integer(i32), intent(out) :: status
     character(*), intent(out) :: message
-    call linear_modes(input, result, status, message, line_mobile_ions=mobile_ions, line_field=line_field)
+    call linear_modes(input, result, status, message, line_mobile_ions=mobile_ions, line_field=line_field, actions=actions)
   end subroutine field_line_modes
 
-  subroutine linear_modes(input, result, status, message, radius_m, transverse_speed_mps, mu, line_mobile_ions, line_field)
+  subroutine linear_modes(input, result, status, message, radius_m, transverse_speed_mps, mu, line_mobile_ions, line_field, actions)
+    type(dark_action), optional, intent(out) :: actions(2)
     real(dp), intent(in), optional :: line_field
     logical, optional, intent(in) :: line_mobile_ions
     type(fixed_reservoir_input), intent(in) :: input
@@ -191,7 +193,7 @@ contains
     integer, parameter :: order = 12
 
     call fit_valley(input, .true., m, result%layer, status, message, line_mobile_ions=line_mobile_ions, &
-        line_field=line_field)
+        line_field=line_field, actions=actions)
     if (status /= SHEATH_OK) return
     associate (l => result%layer)
       u = l%inward_speed_mps/m%v0

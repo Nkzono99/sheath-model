@@ -3,7 +3,7 @@
 program test_numerics
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite, ieee_value, ieee_quiet_nan
   use sheath_model_constants, only: dp
-  use sheath_model_numerics, only: solve_guarded_system, residual_norm
+  use sheath_model_numerics, only: solve_guarded_system, residual_norm, solve_one_extra_row
   use sheath_model_search, only: sheath_search_options
   implicit none
   type(sheath_search_options) :: options
@@ -11,6 +11,10 @@ program test_numerics
   integer :: iterations, method
   character(len=6), parameter :: methods(*) = [character(len=6) :: 'newton', 'lm', 'auto']
   logical :: success
+
+  do method = 1, 24
+    call extra_row(method)
+  end do
 
   ! The zero leading diagonal requires pivoting; the exact solution is known.
   options%method = 'newton'
@@ -47,6 +51,29 @@ program test_numerics
   call check(residual_norm([nan]) == huge(1.0_dp), 'non-finite residual cannot converge')
   print *, 'Generic numerical kernel checks passed.'
 contains
+  subroutine extra_row(n)
+    integer, intent(in) :: n
+    real(dp) :: a(n + 1, n), b(n + 1), truth(n), solution(n)
+    integer :: i, j
+    logical :: ok
+    ! Columns have zero sum, so a constant residual is orthogonal
+    ! to their span. Make the dominant pivots cross panel boundaries.
+    do j = 1, n
+      do i = 1, n
+        a(i, j) = sin(real(i*j, dp))/n
+      end do
+      a(n + 1 - j, j) = a(n + 1 - j, j) + 2
+      a(n + 1, j) = -sum(a(:n, j))
+      truth(j) = (-1._dp)**j/j
+    end do
+    b = matmul(a, truth) + .375_dp
+    call solve_one_extra_row(a, b, solution, ok)
+    call check(ok .and. maxval(abs(solution - truth)) < 1.e-12_dp, 'orthogonal least squares residual')
+    a(:, n) = 0
+    call solve_one_extra_row(a, b, solution, ok)
+    call check(.not. ok, 'rank deficient rectangular system')
+  end subroutine extra_row
+
   subroutine linear_residual(value, residual)
     real(dp), intent(in) :: value(:)
     real(dp), intent(out) :: residual(:)

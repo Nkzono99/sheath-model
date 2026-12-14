@@ -14,6 +14,7 @@ module sheath_model_advected_modes
   use sheath_model_reservoir, only: fixed_reservoir_input, maxwellian_electrons
   use sheath_model_emission, only: binned_emission, maxwellian_emission
   use sheath_model_projected, only: crossflow_sheath, field_line_modes
+  use sheath_model_valley, only: dark_action, resample_dark_layer
   use sheath_model_sonic_transition, only: sonic_field
   use sheath_model_field_line_fan, only: field_line_fan, solve_fan
   implicit none
@@ -49,6 +50,14 @@ module sheath_model_advected_modes
   !! in units n0. Both are integrated over speed bins.
   type :: spectrum
     real(dp), allocatable :: edge(:), slope(:), area(:, :), tail(:, :), moment(:, :)
+  end type
+
+  type :: dark_reference
+    logical :: ready = .false.
+    type(field_line_contact) :: zero
+    type(field_line_profile) :: layer
+    type(dark_action) :: actions(2)
+    type(spectrum) :: modes
   end type
 
   type :: field_line_history
@@ -153,7 +162,28 @@ contains
     message = ''
   end subroutine
 
-  subroutine launch(input, p, bins, o, status, message)
+  subroutine check_width(input, p, height_m, status, message)
+    type(field_line_input), intent(in) :: input
+    type(field_line_contact), intent(inout) :: p
+    real(dp), intent(in) :: height_m
+    integer(i32), intent(out) :: status
+    character(*), intent(out) :: message
+    real(dp) :: field_unit
+    status = SHEATH_OK
+    message = ''
+    p%layer_height_m = height_m
+    if (p%transition == 'frozen') return
+    field_unit = sqrt(qe*p%density_m3*input%electron_temperature_ev/eps0)
+    p%layer_to_curvature = p%curvature*(field_unit/input%electron_temperature_ev)*height_m
+    p%thin = p%layer_to_curvature < 1
+    if (.not. p%thin) then
+      status = SHEATH_NO_PHYSICAL_SOLUTION
+      message = 'Resolved layer exceeds the local curvature length.'
+    end if
+  end subroutine
+
+  subroutine launch(input, p, bins, o, status, message, actions)
+    type(dark_action), optional, intent(out) :: actions(2)
     type(field_line_input), intent(in) :: input
     type(field_line_contact), intent(inout) :: p
     integer, intent(in) :: bins
@@ -189,19 +219,11 @@ contains
       v%emission = maxwellian_emission(0._dp, input%photo_temperature_ev)
     end if
     field_unit = sqrt(qe*p%density_m3*input%electron_temperature_ev/eps0)
-    call field_line_modes(v, o, status, message, p%transition /= 'frozen', -p%edge_field_v_m/field_unit)
+    call field_line_modes(v, o, status, message, p%transition /= 'frozen', -p%edge_field_v_m/field_unit, actions)
     if (status /= SHEATH_OK) return
     associate (l => o%layer)
-      p%layer_height_m = l%z_m(size(l%z_m))
-      if (p%transition /= 'frozen') then
-        p%layer_to_curvature = p%curvature*(field_unit/input%electron_temperature_ev)*p%layer_height_m
-        p%thin = p%layer_to_curvature < 1
-        if (.not. p%thin) then
-          status = SHEATH_NO_PHYSICAL_SOLUTION
-          message = 'Resolved layer exceeds the local curvature length.'
-          return
-        end if
-      end if
+      call check_width(input, p, l%z_m(size(l%z_m)), status, message)
+      if (status /= SHEATH_OK) return
       cut = 2*qe*(l%edge_potential_v - l%minimum_potential_v)/input%electron_mass_kg
       p%electron_flux_m2_s = p%y_r*sum(l%inward_speed_mps*l%inward_vdf_s_m4*l%speed_weights_mps, &
           mask=l%inward_speed_mps**2 >= cut)
@@ -222,7 +244,6 @@ contains
   !! 'frozen' holds their density constant in the inner layer.
   subroutine solve_field_line_contact(input, x_r, point, status, message, bins, &
       transition, profile)
-    type(field_line_fan) :: fan
     character(*), optional, intent(in) :: transition
     type(field_line_profile), optional, intent(out) :: profile
     type(field_line_input), intent(in) :: input
@@ -231,7 +252,6 @@ contains
     integer(i32), intent(out) :: status
     character(*), intent(out) :: message
     integer, optional, intent(in) :: bins
-    type(crossflow_sheath) :: o
     integer :: m
     call validate_field_line(input, [x_r], status, message)
     if (status /= SHEATH_OK) return
@@ -242,12 +262,15 @@ contains
       message = 'Expected a positive, representable emission bin count.'
       return
     end if
-    call contact_geometry(input, x_r, point, status, message, transition, fan)
-    if (status /= SHEATH_OK) return
-    call launch(input, point, m, o, status, message)
-    if (status /= SHEATH_OK .or. .not. present(profile)) return
+    call one(input, x_r, m, transition, point, status, message, profile=profile)
+  end subroutine
+
+  subroutine copy_profile(input, point, o, profile)
+    type(field_line_input), intent(in) :: input
+    type(field_line_contact), intent(in) :: point
+    type(crossflow_sheath), intent(in) :: o
+    type(field_line_profile), intent(out) :: profile
     associate (l => o%layer)
-      profile%fan = fan
       profile%height_m = l%z_m
       profile%potential_v = point%background_v + l%potential_v
       profile%field_v_m = l%electric_field_v_m
@@ -273,7 +296,7 @@ contains
     integer, optional, intent(in) :: bins
     character(*), optional, intent(in) :: transition
     type(field_line_profile), optional, intent(out) :: profiles(:)
-    integer :: i
+    integer :: m
     call validate_field_line(input, x_r, status, message)
     if (status /= SHEATH_OK) return
     status = SHEATH_INVALID_ARGUMENT
@@ -282,17 +305,96 @@ contains
     if (present(profiles)) then
       if (size(profiles) /= size(x_r)) return
     end if
-    do i = 1, size(x_r)
+    m = 32
+    if (present(bins)) m = bins
+    call contacts(input, x_r, m, transition, points, codes, status, message, .false., profiles)
+  end subroutine
+
+  !> Dispatch independent contacts and retain input order. Strict
+  !! histories report the first failure in angular order, irrespective
+  !! of the order in which workers completed their panels.
+  subroutine contacts(input, x, bins, transition, points, codes, status, message, strict, profiles, modes)
+!$  use omp_lib, only: omp_get_max_threads, omp_in_parallel
+    type(field_line_input), intent(in) :: input
+    real(dp), intent(in) :: x(:)
+    integer, intent(in) :: bins
+    character(*), optional, intent(in) :: transition
+    type(field_line_contact), intent(out) :: points(:)
+    integer(i32), intent(out) :: codes(:), status
+    character(*), intent(out) :: message
+    logical, intent(in) :: strict
+    type(field_line_profile), optional, intent(out) :: profiles(:)
+    type(spectrum), optional, intent(out) :: modes(:)
+    type(dark_reference) :: dark
+    logical, allocatable :: fatal(:)
+    character(256), allocatable :: detail(:)
+    integer :: i, workers
+
+    status = SHEATH_INVALID_ARGUMENT
+    message = 'Expected a positive, representable emission bin count.'
+    if (bins < 1 .or. bins > huge(bins)/64) return
+    if (count(x >= 0) > 1) call prepare_dark(input, bins, transition, dark)
+    allocate (detail(size(x)), fatal(size(x)))
+    workers = 1
+!$  if (.not. omp_in_parallel()) workers = min(omp_get_max_threads(), size(x))
+    !$omp parallel do schedule(dynamic, 1) if(workers > 1) num_threads(workers) default(none) &
+    !$omp& shared(input, x, bins, transition, points, codes, detail, fatal, profiles, modes, dark)
+    do i = 1, size(x)
+      fatal(i) = .false.
       if (present(profiles)) then
-        call solve_field_line_contact(input, x_r(i), points(i), codes(i), message, bins, transition, profiles(i))
+        call one(input, x(i), bins, transition, points(i), codes(i), detail(i), dark, profiles(i))
+      else if (present(modes)) then
+        call one(input, x(i), bins, transition, points(i), codes(i), detail(i), dark, mode=modes(i))
+        fatal(i) = points(i)%resolved .and. codes(i) /= SHEATH_OK
       else
-        call solve_field_line_contact(input, x_r(i), points(i), codes(i), message, bins, transition)
+        call one(input, x(i), bins, transition, points(i), codes(i), detail(i), dark)
       end if
-      if (codes(i) == SHEATH_INVALID_ARGUMENT) return
+    end do
+    !$omp end parallel do
+    do i = 1, size(x)
+      if (codes(i) == SHEATH_OK) cycle
+      if (strict .or. fatal(i) .or. codes(i) == SHEATH_INVALID_ARGUMENT) then
+        status = codes(i)
+        message = detail(i)
+        return
+      end if
     end do
     status = SHEATH_OK
     message = ''
     if (any(codes /= SHEATH_OK)) message = 'Some contacts were unresolved. Check individual codes.'
+  end subroutine
+
+  subroutine one(input, x, bins, transition, point, status, message, dark, profile, mode)
+    type(field_line_input), intent(in) :: input
+    real(dp), intent(in) :: x
+    integer, intent(in) :: bins
+    character(*), optional, intent(in) :: transition
+    type(field_line_contact), intent(out) :: point
+    integer(i32), intent(out) :: status
+    character(*), intent(out) :: message
+    type(dark_reference), optional, intent(in) :: dark
+    type(field_line_profile), optional, intent(out) :: profile
+    type(spectrum), optional, intent(out) :: mode
+    type(crossflow_sheath) :: o
+    type(field_line_fan) :: fan
+    logical :: reused
+
+    call contact_geometry(input, x, point, status, message, transition, fan)
+    if (status /= SHEATH_OK) return
+    reused = .false.
+    if (x >= 0 .and. present(dark)) then
+      if (dark%ready) call scale_dark(input, point, dark, reused, status, message, profile)
+    end if
+    if (status /= SHEATH_OK) return
+    if (reused) then
+      if (present(mode)) mode = dark%modes
+    else
+      call launch(input, point, bins, o, status, message)
+      if (status /= SHEATH_OK) return
+      if (present(mode)) call make_spectrum(input, o, mode, status, message)
+      if (present(profile)) call copy_profile(input, point, o, profile)
+    end if
+    if (present(profile)) profile%fan = fan
   end subroutine
 
   !> Replace each Gauss weight by a speed interval of the same width
@@ -331,24 +433,63 @@ contains
     message = ''
   end subroutine
 
-  !> Same dimensionless dark spectrum on the entire sonic branch.
-  !! Potentials relative to the background and normalized currents
-  !! are independent of density. No small artificial photon source.
-  subroutine scale_dark(p, zero)
+  !> On the dark side the relative speed is cs and the source is zero.
+  !! The normalized VDF and barrier are then common to all positions.
+  !! The reference lives only for the duration of this batch.
+  subroutine prepare_dark(input, bins, transition, dark)
+    type(field_line_input), intent(in) :: input
+    integer, intent(in) :: bins
+    character(*), optional, intent(in) :: transition
+    type(dark_reference), intent(out) :: dark
+    type(crossflow_sheath) :: o
+    integer(i32) :: status
+    character(256) :: message
+    call contact_geometry(input, 0._dp, dark%zero, status, message, transition)
+    if (status /= SHEATH_OK) return
+    call launch(input, dark%zero, bins, o, status, message, dark%actions)
+    if (status /= SHEATH_OK .or. dark%zero%branch /= 'C') return
+    call make_spectrum(input, o, dark%modes, status, message)
+    if (status /= SHEATH_OK) return
+    call copy_profile(input, dark%zero, o, dark%layer)
+    dark%ready = .true.
+  end subroutine
+
+  subroutine scale_dark(input, p, dark, reused, status, message, profile)
+    type(field_line_input), intent(in) :: input
     type(field_line_contact), intent(inout) :: p
-    type(field_line_contact), intent(in) :: zero
-    real(dp) :: factor
-    factor = p%density_m3/zero%density_m3
-    p%edge_v = p%background_v + (zero%edge_v - zero%background_v)
-    p%wall_v = p%background_v + (zero%wall_v - zero%background_v)
-    p%minimum_v = p%background_v + (zero%minimum_v - zero%background_v)
-    p%parallel_field_v_m = zero%parallel_field_v_m*sqrt(factor)
-    p%layer_height_m = zero%layer_height_m/sqrt(factor)
-    p%escaping_flux_m2_s = 0
-    p%electron_flux_m2_s = zero%electron_flux_m2_s*factor*p%y_r
-    p%ion_density_change = zero%ion_density_change
-    p%branch = zero%branch
-    p%resolved = .true.
+    type(dark_reference), intent(in) :: dark
+    logical, intent(out) :: reused
+    integer(i32), intent(out) :: status
+    character(*), intent(out) :: message
+    type(field_line_profile), optional, intent(out) :: profile
+    real(dp), allocatable :: z(:), field(:)
+    real(dp) :: factor, delta
+    status = SHEATH_OK
+    message = ''
+    call resample_dark_layer(dark%actions, input%electron_temperature_ev, p%density_m3, p%edge_field_v_m, z, field, reused)
+    if (.not. reused) return
+    call check_width(input, p, z(size(z)), status, message)
+    if (status /= SHEATH_OK) return
+    associate (zero => dark%zero)
+      factor = p%density_m3/zero%density_m3
+      delta = p%background_v - zero%background_v
+      p%edge_v = zero%edge_v + delta
+      p%wall_v = zero%wall_v + delta
+      p%minimum_v = zero%minimum_v + delta
+      p%parallel_field_v_m = field(1)
+      p%escaping_flux_m2_s = 0
+      p%electron_flux_m2_s = zero%electron_flux_m2_s*factor*p%y_r
+      p%ion_density_change = zero%ion_density_change
+      p%branch = zero%branch
+      p%resolved = .true.
+    end associate
+    if (.not. present(profile)) return
+    call move_alloc(z, profile%height_m)
+    call move_alloc(field, profile%field_v_m)
+    profile%potential_v = dark%layer%potential_v + delta
+    profile%electron_density_m3 = dark%layer%electron_density_m3*factor
+    profile%ion_density_m3 = dark%layer%ion_density_m3*factor
+    profile%photo_density_m3 = dark%layer%photo_density_m3
   end subroutine
 
   !> Uniform angular panels. Missing launches require an explicit
@@ -363,11 +504,9 @@ contains
     character(*), intent(out) :: message
     integer, optional, intent(in) :: bins
     logical, optional, intent(in) :: allow_partial
-    type(crossflow_sheath) :: o
-    type(field_line_contact) :: zero
-    type(spectrum) :: dark
+    real(dp), allocatable :: x(:)
     integer :: i, m, n
-    real(dp) :: x, dt
+    real(dp) :: dt
     logical :: partial
     call validate_field_line(input, [0._dp], status, message)
     if (status /= SHEATH_OK) return
@@ -379,42 +518,19 @@ contains
     status = SHEATH_INVALID_ARGUMENT
     message = 'Expected positive angular and emission bin counts.'
     if (n < 1 .or. n > huge(n)/2 .or. m < 1 .or. m > huge(m)/64) return
-    call contact_geometry(input, 0._dp, zero, status, message, transition)
-    if (status /= SHEATH_OK) return
-    if (zero%transition == 'frozen') then
-      call launch(input, zero, m, o, status, message)
-      if (status /= SHEATH_OK) return
-      call make_spectrum(input, o, dark, status, message)
-      if (status /= SHEATH_OK) return
-    end if
     history%wind = input
     allocate (history%modes(2*n), history%contact(2*n), history%code(2*n), history%x_r(0:2*n), history%y_r(0:2*n))
     history%x_r = [(sin((i - n)*(pi/2)/n), i=0, 2*n)]
     history%x_r(0) = -1
     history%x_r(2*n) = 1
     history%y_r = sqrt((1 - history%x_r)*(1 + history%x_r))
+    x = [(sin((i - n - 0.5_dp)*(pi/2)/n), i=1, 2*n)]
+    call contacts(input, x, m, transition, history%contact, history%code, status, message,.not. partial, modes=history%modes)
+    if (status /= SHEATH_OK) return
     do i = 1, 2*n
-      x = sin((i - n - 0.5_dp)*(pi/2)/n)
       dt = (history%x_r(i) - history%x_r(i - 1))*input%radius_m/input%speed_mps
-      associate (p => history%contact(i), s => history%modes(i))
-        call contact_geometry(input, x, p, status, message, transition)
-        if (status == SHEATH_OK) then
-          ! A finite edge field changes the thickness on every arc.
-          if (i <= n .or. p%transition /= 'frozen') then
-            call launch(input, p, m, o, status, message)
-            if (status == SHEATH_OK) then
-              call make_spectrum(input, o, s, status, message)
-              if (status /= SHEATH_OK) return
-            end if
-          else
-            call scale_dark(p, zero)
-            s = dark
-          end if
-        end if
-        history%code(i) = status
-        if (status == SHEATH_INVALID_ARGUMENT) return
-        if (status /= SHEATH_OK .and. .not. partial) return
-        if (status == SHEATH_OK) then
+      associate (p => history%contact(i))
+        if (history%code(i) == SHEATH_OK) then
           history%launched_column_m2 = history%launched_column_m2 + dt*p%escaping_flux_m2_s/p%y_r
         else if (i <= n) then
           history%missed_day = history%missed_day + 1

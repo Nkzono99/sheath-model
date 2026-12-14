@@ -14,9 +14,10 @@ module sheath_model_valley
   use sheath_model_similarity, only: excludes_minimum
   use sheath_model_ions, only: ion_density_ratio
   use sheath_model_quadrature, only: gauss_legendre_unit, dawson
-  use sheath_model_numerics, only: solve_guarded_linear_system
+  use sheath_model_numerics, only: solve_guarded_linear_system, solve_one_extra_row
   implicit none
   private
+  public :: dark_action, resample_dark_layer
   public :: inner_layer, solve_crossflow_layer, similarity_drop_lower_bound
   ! Shared internally with the projected steady sheath.
   public :: valley_model, fit_valley, incident, panels
@@ -90,6 +91,15 @@ module sheath_model_valley
   end type trial
 
   integer, parameter :: intervals = 128
+
+  ! The dark C solution is independent of density when expressed in
+  ! local units. Save the Poisson integral on the entire Simpson grid,
+  ! including odd nodes. A different entrance field changes the width.
+  type :: dark_action
+    private
+    logical :: valid = .false.
+    real(dp) :: drop(0:2*intervals), rise(0:2*intervals)
+  end type
   real(dp), parameter :: inner(*) = [0.0_dp, 0.0001_dp, 0.003_dp, 0.04_dp, 0.2_dp, 0.6_dp, 1.0_dp]
   ! The linear exterior resolves the integrable logarithm at the change of origin.
   real(dp), parameter :: linear_inner(*) = [inner(:size(inner) - 1), 0.92_dp, 0.99_dp, 0.999_dp, 0.9999_dp, &
@@ -220,7 +230,8 @@ contains
     call fit_valley(input, linear, m, result, status, message)
   end subroutine solve_crossflow_layer
 
-  subroutine fit_valley(input, linear_exterior, m, result, status, message, line_mobile_ions, line_field)
+  subroutine fit_valley(input, linear_exterior, m, result, status, message, line_mobile_ions, line_field, actions)
+    type(dark_action), optional, intent(out) :: actions(2)
     logical, intent(in), optional :: line_mobile_ions
     real(dp), intent(in), optional :: line_field
     type(fixed_reservoir_input), intent(in) :: input
@@ -333,10 +344,11 @@ contains
     !> Solve at both quadrature orders and require agreement; marginal takes the marginal layer instead. The
     !! two orders run together when built with OpenMP and given more than one thread.
     subroutine both(marginal)
-!$    use omp_lib, only: omp_get_max_threads
+!$    use omp_lib, only: omp_get_max_threads, omp_in_parallel
       logical, intent(in) :: marginal
       type(valley_model) :: models(2)
       type(inner_layer) :: layers(2)
+      type(dark_action) :: saved(2)
       integer(i32) :: codes(2)
       character(len=len(message)) :: texts(2)
       integer :: k
@@ -347,23 +359,24 @@ contains
       if (m%reduced_wind) models%order = [20, 24]
       m%order = models(2)%order
       together = .false.
-!$    together = omp_get_max_threads() > 1
+!$    together = omp_get_max_threads() > 1 .and. .not. omp_in_parallel()
       if (together) then
         !$omp parallel do schedule(static, 1)
         do k = 1, 2
-          call at_order(models(k), marginal, layers(k), codes(k), texts(k))
+          call at_order(models(k), marginal, layers(k), codes(k), texts(k), saved(k))
         end do
         !$omp end parallel do
       else
-        call at_order(models(1), marginal, layers(1), codes(1), texts(1))
+        call at_order(models(1), marginal, layers(1), codes(1), texts(1), saved(1))
         codes(2) = codes(1)
         texts(2) = texts(1)
-        if (codes(1) == SHEATH_OK) call at_order(models(2), marginal, layers(2), codes(2), texts(2))
+        if (codes(1) == SHEATH_OK) call at_order(models(2), marginal, layers(2), codes(2), texts(2), saved(2))
       end if
       k = merge(2, 1, codes(1) == SHEATH_OK)
       status = codes(k)
       message = texts(k)
       if (status /= SHEATH_OK) return
+      if (present(actions)) actions = saved
       coarse = layers(1)
       result = layers(2)
       field_unit = sqrt(m%temp*qe*m%n0/eps0)
@@ -385,7 +398,8 @@ contains
   end subroutine fit_valley
 
   !> The layer at the quadrature order of m: the root search, or the marginal layer.
-  subroutine at_order(m, marginal, result, status, message)
+  subroutine at_order(m, marginal, result, status, message, action)
+    type(dark_action), intent(out) :: action
     type(valley_model), intent(in) :: m
     logical, intent(in) :: marginal
     type(inner_layer), intent(out) :: result
@@ -396,7 +410,7 @@ contains
     else if (marginal) then
       call marginal_layer(m, result, status, message)
     else
-      call solve(m, result, status, message)
+      call solve(m, result, status, message, action)
     end if
   end subroutine at_order
 
@@ -636,7 +650,8 @@ contains
   !! barrier with a small edge-to-valley drop start the next attempts. The root of the linear exterior on the same
   !! grid is also close to the physical one and starts a further attempt. The last starts have a small
   !! edge-to-valley drop and the default profile.
-  subroutine solve(m, result, status, message)
+  subroutine solve(m, result, status, message, action)
+    type(dark_action), intent(out) :: action
     type(valley_model), intent(in) :: m
     type(inner_layer), intent(out) :: result
     integer(i32), intent(out) :: status
@@ -678,12 +693,15 @@ contains
       if (ratio < 1 + marginal_ratio) return
     end if
     do k = 1, size(starts, 2)
+      ! With zero emission the wall barrier column is identically zero.
+      if (m%line_contact .and. m%source%total == 0 .and. starts(2, k) > 0) cycle
       call iterate(m, starts(1, k), starts(2, k), starts(3, k), s, converged)
       if (.not. converged) cycle
       call accept(done)
       if (done) return
     end do
     if (m%linear_exterior) then
+      if (m%line_contact .and. m%source%total == 0) return
       call shallow(done)
       return
     end if
@@ -760,7 +778,7 @@ contains
       integer(i32) :: code
       done = .false.
       if (known(s, found, nfound)) return
-      call candidate(m, s, layer, code, text)
+      call candidate(m, s, layer, code, text, action)
       if (code == SHEATH_OK) then
         result = layer
         status = code
@@ -826,7 +844,7 @@ contains
     real(dp), allocatable :: x(:), r(:), rp(:), rm(:), jac(:, :), h(:), scale(:), step(:), u(:), w(:), start(:)
     real(dp), allocatable :: normal(:, :), jt(:, :)
     integer :: j, n, iter, k
-    logical :: ok, wall_minimum
+    logical :: ok, wall_minimum, direct
     real(dp) :: log_minimum
 
     ! Angular sweeps resolve valleys shallower than the usual search
@@ -847,7 +865,8 @@ contains
     end if
     n = size(x)
     allocate (r(n + 1), rp(n + 1), rm(n + 1), jac(n + 1, n), h(n), scale(n), step(n))
-    allocate (normal(n, n), jt(n, n + 1))
+    direct = m%line_contact .and. m%drift < 1
+    if (.not. direct) allocate (normal(n, n), jt(n, n + 1))
     call evaluate(m, x, wall_minimum, s, r, jac)
     do iter = 1, 24
       if (.not. all(ieee_is_finite(r))) return
@@ -874,17 +893,21 @@ contains
         if (.not. (scale(j) > 0)) return
         jac(:, j) = jac(:, j)/scale(j)
       end do
-      ! One redundant continuum constraint. Minimize the discrete residual.
-      ! Accumulate the upper triangle down contiguous columns, retaining the order of each dot product.
-      jt(:, :) = transpose(jac)
-      do j = 1, n
-        normal(:j, j) = 0
-        do k = 1, n + 1
-          normal(:j, j) = normal(:j, j) + jt(:j, k)*jt(j, k)
+      if (direct) then
+        call solve_one_extra_row(jac, -r, step, ok)
+      else
+        ! One redundant continuum constraint. Minimize the discrete residual.
+        ! Accumulate the upper triangle down contiguous columns, retaining the order of each dot product.
+        jt(:, :) = transpose(jac)
+        do j = 1, n
+          normal(:j, j) = 0
+          do k = 1, n + 1
+            normal(:j, j) = normal(:j, j) + jt(:j, k)*jt(j, k)
+          end do
+          normal(j, :j - 1) = normal(:j - 1, j)
         end do
-        normal(j, :j - 1) = normal(:j - 1, j)
-      end do
-      call solve_guarded_linear_system(n, normal, -matmul(transpose(jac), r), step, ok)
+        call solve_guarded_linear_system(n, normal, -matmul(transpose(jac), r), step, ok)
+      end if
       if (.not. ok) return
       step = step/scale
       do k = 1, 16
@@ -1030,7 +1053,8 @@ contains
     call candidate(m, s, result, status, message)
   end subroutine drifting_minimum
 
-  subroutine candidate(m, s, result, status, message)
+  subroutine candidate(m, s, result, status, message, action)
+    type(dark_action), optional, intent(out) :: action
     type(valley_model), intent(in) :: m
     type(trial), intent(in) :: s
     type(inner_layer), intent(out) :: result
@@ -1055,7 +1079,7 @@ contains
       return
     end if
     message = 'The inner profile requires a positive Poisson first integral.'
-    call inner_profile(m, s, result, ok)
+    call inner_profile(m, s, result, ok, action)
     if (.not. ok) return
 
     low = s%edge - 0.5_dp*s%b**2
@@ -1080,7 +1104,8 @@ contains
   !> Integrate Poisson from the minimum on both sides. h is the speed
   !! gained since the minimum, y=h^2/2. Use h towards the wall, and
   !! h=b*tanh(x) on the other side to resolve both zeros of the field.
-  subroutine inner_profile(m, s, result, ok)
+  subroutine inner_profile(m, s, result, ok, action)
+    type(dark_action), optional, intent(out) :: action
     type(valley_model), intent(in) :: m
     type(trial), intent(in) :: s
     type(inner_layer), intent(inout) :: result
@@ -1147,9 +1172,14 @@ contains
           ! The wall field can be nonzero. Use x = xmax*(i/n)^2
           ! and integrate the stress difference from the neutral edge.
           rise = edge_action(s, k - 1, c(i), pressure, m%ion_response)
-          if (m%edge_energy > 0) rise = rise + m%edge_energy/(0.5_dp*c(i)**2)**2
+          drop = 0.5_dp*c(i)**2
+          if (present(action) .and. m%source%total == 0) then
+            action%drop(i) = drop
+            action%rise(i) = rise
+          end if
+          if (m%edge_energy > 0) rise = rise + m%edge_energy/drop**2
           if (.not. (rise > 0 .and. sw(i) >= 0 .and. ph(i) >= 0)) return
-          field(i) = -0.5_dp*c(i)**2*sqrt(2*rise)
+          field(i) = -drop*sqrt(2*rise)
           dz(i) = 2*xmax*real(i, dp)/n*tanh(xmax*t)*sqrt(2/rise)
           cycle
         else if (h(i) >= 0.5_dp*s%b) then
@@ -1179,8 +1209,46 @@ contains
     result%electric_field_v_m = field(first:n:2)*(m%temp/length)
     result%electron_density_m3 = (sw(first:n:2) + ph(first:n:2))*m%n0
     result%emitted_electron_density_m3 = ph(first:n:2)*m%n0
+    if (present(action)) action%valid = first == 0 .and. m%source%total == 0
     ok = .true.
   end subroutine inner_profile
+
+  !> At fixed Mach number and zero emission only the constant of the
+  !! first integral and the Debye units change. Check positivity and
+  !! agreement of the two quadrature orders again before reusing them.
+  subroutine resample_dark_layer(actions, temp, density, edge_field, z, field, ok)
+    type(dark_action), intent(in) :: actions(2)
+    real(dp), intent(in) :: temp, density, edge_field
+    real(dp), allocatable, intent(out) :: z(:), field(:)
+    logical, intent(out) :: ok
+    integer, parameter :: n = 2*intervals
+    real(dp), parameter :: xmax = acosh(100._dp)
+    real(dp) :: lambda, unit, energy, dz(0:n), f(0:intervals, 2), h(0:intervals, 2), rise(0:n)
+    integer :: i, k
+
+    ok = .false.
+    if (.not. all(actions%valid)) return
+    lambda = sqrt(eps0*temp/(qe*density))
+    unit = sqrt(qe*density*temp/eps0)
+    energy = .5_dp*(edge_field/unit)**2
+    do k = 1, 2
+      associate (a => actions(k))
+        rise = a%rise + energy/a%drop**2
+        if (.not. all(rise > 0)) return
+        f(:, k) = -a%drop(0:n:2)*sqrt(2*rise(0:n:2))*(temp/lambda)
+        do i = 0, n
+          dz(i) = 2*xmax*real(i, dp)/n*tanh(xmax*(real(i, dp)/n)**2)*sqrt(2/rise(i))
+        end do
+        h(:, k) = distance(dz)*lambda
+        if (.not. all(h(1:, k) > h(:intervals - 1, k))) return
+      end associate
+    end do
+    if (.not. agree(h(:, 1), h(:, 2), 1.e-5_dp)) return
+    if (.not. agree(f(:, 1), f(:, 2), 5.e-4_dp*unit)) return
+    z = h(:, 2)
+    field = f(:, 2)
+    ok = .true.
+  end subroutine resample_dark_layer
 
   pure function distance(integrand) result(z)
     real(dp), intent(in) :: integrand(0:2*intervals)
