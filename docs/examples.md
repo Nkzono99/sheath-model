@@ -427,6 +427,7 @@ python examples/plot_model_outer.py --only wall_scan --wall-scan build/wall_scan
 | [wind_connection](../example/wind_connection.f90) | Wind 衛星の 1996-07-08 の電子分布・陽子・磁場（[examples/data](../examples/data)）を遠方の風にして、架空の昼側の地点を解く。引数 `uv` / `uv-tail` で放出スペクトル、`--sphere` / `--disk` で横流れモデル、`--oblique` で斜め磁場の時間依存の平面、`19960523` で別の日。release ビルド向け（`--profile release`）。前提は Python 版の docstring | [横流れモデル](fortran-api.md#steady-connection) · [時間発展](fortran-api.md#steady-tools) · [斜め磁場](fortran-api.md#steady-geometry) |
 | [steady_cold_wind](../example/steady_cold_wind.f90) | 冷たい風（3.5 eV）の Type B：内層、端から風までの非線形の外側（`solve_crossflow_exterior`）とその誤差の指標、`exterior = 'nonlinear'` の球の上の電位を出力 | [非線形の外側](model/steady/exterior.md#steady-nonlinear-exterior) · [横流れモデル](fortran-api.md#steady-connection) |
 | [steady_wall_scan](../example/steady_wall_scan.f90) | 横流れモデルの内層の零電流解（`solve_crossflow_layer`）を解き、その外側を固定して壁電位を零電流の壁の −2 V から +1.25 V まで指定した内層（最低電位、上端、上端の過剰、壁の電場、壁の電流）を出力。最後に同じ状態を結合の候補として集め、電場と電流で選ぶ | [壁電位を指定した解](model/steady/at-wall.md#steady-at-wall) · [Fortran API](fortran-api.md#steady-at-wall) · [方式 B](coupling.md#steady-combined) |
+| [diurnal_cycle](../example/diurnal_cycle.f90) | 真夜中から翌日の真夜中までの採用モデル・枝・電位・月面の電子密度と外側の点数 | [昼夜の切り替え](model/diurnal.md) |
 | [rarefaction_wall](../example/rarefaction_wall.f90) | 希薄波モデルで、月の太陽高度 2°（光電子あり）・明暗境界・夜側 10° と 30° の壁電位、シースの端、イオンの流束、波の頭の速さを出力。続けて夜側の壁の上のシースと、壁電位を 20 V 上げて指定した解、真夜中の κ 電子と二次電子の制限解 | [希薄波モデル](model/rarefaction/index.md#rarefaction-example) · [Fortran API](fortran-api.md#rarefaction-model) |
 | [apollo_side](../example/apollo_side.f90) | Apollo 14 SIDE のイオンのエネルギー帯を、谷の電子密度の上限と、横流れモデルの内層の零電流解（`solve_crossflow_layer`）の 2 通りに読む | [定常平面の必要条件](fortran-api.md#steady-tools) · [端の条件](model/steady/inner-layer.md#steady-edge-condition) |
 | [exterior_charge](../example/exterior_charge.f90) | 中性の二重層の電荷を実球面調和ごとに置き、遠方までと層の両側の電圧を比べる（電荷を与えた Poisson の検査） | [電荷からの電位](model/steady/geometry.md#電荷からの電位) |
@@ -452,6 +453,7 @@ python examples/plot_model_outer.py --only wall_scan --wall-scan build/wall_scan
 | 名前 | 内容 | 関連ドキュメント |
 | --- | --- | --- |
 | [wind_connection.py](../examples/wind_connection.py) | Fortran の `wind_connection` と同じ。`--emission uv` / `uv-tail`、`--sphere` / `--disk`（日付を付けられる）、`--oblique` | [横流れモデル](python-api.md#steady-connection) · [時間発展](python-api.md#steady-tools) · [斜め磁場](python-api.md#steady-geometry) |
+| [diurnal_cycle.py](../examples/diurnal_cycle.py) | Fortran の `diurnal_cycle` と同じ | [昼夜の切り替え](model/diurnal.md) |
 | [rarefaction_wall.py](../examples/rarefaction_wall.py) | Fortran の `rarefaction_wall` と同じ | [希薄波モデル](model/rarefaction/index.md#rarefaction-example) · [Python API](python-api.md#rarefaction-model) |
 | [plot_model_rarefaction.py](../examples/plot_model_rarefaction.py) | 希薄波モデルの頁の図（シースと波の構造、太陽高度と壁電位、夜側の二次電子）と、太陽高度ごとの壁電位のデータ（CSV）を生成 | [物理モデルの頁の図](#rarefaction-figures) |
 | [apollo_side.py](../examples/apollo_side.py) | Fortran の `apollo_side` と同じ。データの出典と前提は docstring | [定常平面の必要条件](python-api.md#steady-tools) · [端の条件](model/steady/inner-layer.md#steady-edge-condition) |

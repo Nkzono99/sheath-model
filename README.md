@@ -12,6 +12,7 @@
 | --- | --- | --- | --- | --- |
 | **月の昼側のシースを太陽風までつなぐ**（既定） | **横流れモデル**：遠方の太陽風（電流 0 の Maxwell 分布と高マッハのイオン）を固定し、壁から準中性の端までの内層と、磁化された準中性の外側を、日照面の幾何（球の昼側・円板）でつなぐ | Type A / B / C の零電流解、壁・谷・端の電位、端から風までの外側の電位、壁から月半径の程度の高さまでの電位、端の電子分布 | **Fortran**・**Python**：全機能 | [横流れモデル](docs/model/steady/index.md#steady-connection) |
 | **太陽が低い面・夜側の面の電位を求める** | **希薄波モデル**：イオンの法線速さが音速より遅い、または負の面。負に帯電した壁がイオンを吸い込んでできる希薄波で、未擾乱のプラズマとシースをつなぐ | 壁電位、シースの端の電位・密度、壁に届くイオンの流束、希薄波とシースの電位。<br>・零電流（浮いた壁）<br>・壁電位指定（壁電流が出力）<br>・Maxwell・κ 電子、二次電子と光電子、空間電荷制限 | **Fortran**・**Python**：全機能 | [希薄波モデル](docs/model/rarefaction/index.md#rarefaction-model) |
+| **地方太陽時に沿って昼夜を解く** | 法線マッハ数と光電子の有無で横流れ・希薄波を選択 | 各時刻の浮遊解、両モデルの比較、壁からの分布と外側の自己相似解 | **Fortran**・**Python** | [昼夜の切り替え](docs/model/diurnal.md) |
 | **準中性の上流へつなぐ標準シースを解く** | **Zhao モデル**：上流（$`z \to \infty`$）で $`\phi = 0`$、$`E = 0`$ の準中性域を仮定し、背景電子の規格化 $`N_e`$ を未知数として解く | Type A / B / C の平衡解・プロファイル・流束・解マップ。<br>・零電流（$`J_z = 0`$）<br>・境界電場指定（$`E_H`$ 指定）<br>・任意電位での静的評価 | **Fortran**：全機能（bin 放出スペクトル含む）<br>**Python**：$`J_z = 0`$（Maxwell 源・VDF 評価含む） | [物理モデル](docs/model/index.md) |
 | **遠方の電子分布を固定して調べる** | **遠方固定モデル**：遠方 0 V の電子分布（複数 Maxwell・$`\kappa`$ 分布）の密度をそのまま固定する | 谷底での分岐判定（Type A / B の境界）、上端 0 V の有限箱解、電子が遠方の分布へ入れ替わる準中性の外側領域付きプロファイル（入れ替わり方は滞在時間比例・距離比例・数を保存する置換から選択、Maxwell・bin 放出源、枝の省略可）。<br>・零電流<br>・壁電位指定（壁電流が出力） | **Fortran**：全機能<br>**Python**：零電流 | [遠方固定モデル](docs/model/fixed/index.md#fixed-reservoir) |
 | **PIC 等の粒子シミュレータと結合する** | **Matching Plane 結合**：計算領域の上端面（$`z = 0`$）を外側のシース（横流れモデル（既定）、希薄波モデル、Zhao モデル、遠方固定モデル）に接続する | 面の電位・電場・粒子注入／反射条件、流出電子スペクトルからの放出源構築、零電流反復・電場電流の候補選択・checkpoint | **Fortran** | [シミュレータ結合](docs/coupling.md) |
@@ -71,6 +72,8 @@ print(f"wall {sheath.wall_potential_v:.2f} V, edge {sheath.edge_potential_v:.2f}
 # -> wall -46.13 V, edge -11.91 V
 ```
 
+昼夜を通して求める場合は、[地方太陽時を指定する例](docs/python-api.md#diurnal)の `solve_diurnal_cycle` を使います。各時刻の解は独立です。太陽高度を直接指定する場合は `solve_diurnal_sheath` を使います。
+
 > **v0.7.0 からの変更**　浮遊電位の計算では、光電子の放出が強いと壁の前に電位の谷ができ、一部の電子が戻る解も返します。従来どおり単調解だけを求めるには、`solve_rarefaction_sheath` に Python では `monotone=True`、Fortran では `monotone=.true.` を指定します。
 
 Zhao モデルで Type A（太陽高度 60°、無ドリフト）を解く例です（[examples/fixed_entry.py](examples/fixed_entry.py) も同じモデルの例です）。
@@ -93,6 +96,7 @@ Fortran 2008（submodule 対応）コンパイラと [fpm](https://fpm.fortran-l
 fpm run --example steady_sphere      # 横流れモデル（上の Python 例と同じ条件）
 fpm run --example steady_cold_wind   # 冷たい風の Type B と、端から風までの外側の電位
 fpm run --example rarefaction_wall   # 希薄波モデル（低い太陽、明暗境界、夜側）
+fpm run --example diurnal_cycle      # 昼夜を通した浮遊解と高度分布
 fpm run --example fixed_entry        # Zhao モデル
 ```
 

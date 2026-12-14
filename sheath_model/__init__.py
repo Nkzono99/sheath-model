@@ -41,6 +41,10 @@ from .rarefaction import (
     solve_rarefaction_sheath,
 )
 
+from .diurnal import (
+    DiurnalBoundary, DiurnalExterior, DiurnalSheath, DiurnalWind, solve_diurnal_cycle, solve_diurnal_sheath,
+)
+
 # Fixed-reservoir model.
 from .branch import BranchCriterion, classify_branch, turning_field_difference
 from .finite_column import FiniteColumnSolution, solve_finite_column
@@ -95,6 +99,7 @@ __all__ = [
     "RarefactionWind", "RarefactionSecondaries", "solve_rarefaction_sheath", "solve_rarefaction_at_wall",
     "RarefactionSheath",
     "RarefactionProfile",
+    "DiurnalBoundary", "DiurnalExterior", "DiurnalSheath", "DiurnalWind", "solve_diurnal_cycle", "solve_diurnal_sheath",
     # Fixed-reservoir model
     "BranchCriterion", "classify_branch", "turning_field_difference",
     "FiniteColumnSolution", "solve_finite_column",
