@@ -739,16 +739,17 @@ contains
     value = 7.4_dp*e%peak_yield*ratio*exp(-2.0_dp*sqrt(ratio))
   end function yield_at
 
-  ! Regularized incomplete beta function I_x(a, b) with complement = 1 - x, by the continued fraction.
-  pure real(dp) function beta_share(a, b, x, complement) result(value)
-    real(dp), intent(in) :: a, b, x, complement
+  ! Regularized incomplete beta function I_x(a, 1/2). B(a, 1/2) is constant along the wave.
+  pure real(dp) function beta_share(a, normalization, x, complement) result(value)
+    real(dp), intent(in) :: a, normalization, x, complement
+    real(dp), parameter :: b = 0.5_dp
     real(dp) :: front
     if (x <= 0.0_dp) then
       value = 0.0_dp
     else if (complement <= 0.0_dp) then
       value = 1.0_dp
     else
-      front = exp(log_gamma(a + b) - log_gamma(a) - log_gamma(b) + a*log(x) + b*log(complement))
+      front = exp(a*log(x))*sqrt(complement)/normalization
       if (x < (a + 1.0_dp)/(a + b + 2.0_dp)) then
         value = front*beta_fraction(a, b, x)/a
       else
@@ -817,7 +818,7 @@ contains
         reach = e%spread(i) - e%wall_v
         gain = max(potential_v - e%wall_v, 0.0_dp)
         amplitude = 0.5_dp*e%scale*e%density(i)*exp((0.5_dp - kappa)*log(1.0_dp - potential_v/e%spread(i)))
-        part = amplitude*(2.0_dp - beta_share(kappa - 0.5_dp, 0.5_dp, (e%spread(i) - potential_v)/reach, gain/reach))
+        part = amplitude*(2.0_dp - beta_share(kappa - 0.5_dp, e%beta(i), (e%spread(i) - potential_v)/reach, gain/reach))
         density = density + part
         if (present(slope)) then
           ! The electrons that turn at this potential are those that just pass the lowest one.
@@ -953,7 +954,7 @@ contains
       reach = e%spread(i) - e%wall_v
       gain = max(potential_v - e%wall_v, 0.0_dp)
       part = 0.5_dp*e%scale*e%density(i)*exp((0.5_dp - kappa)*log(1.0_dp - potential_v/e%spread(i)))* &
-          (2.0_dp - beta_share(kappa - 0.5_dp, 0.5_dp, (e%spread(i) - potential_v)/reach, gain/reach))
+          (2.0_dp - beta_share(kappa - 0.5_dp, e%beta(i), (e%spread(i) - potential_v)/reach, gain/reach))
       value = value + ((e%spread(i) - potential_v)*part - &
           2.0_dp*(kappa - 1.0_dp)*e%scale*e%floor_flux(i)*sqrt(gain))/(kappa - 1.5_dp)
     end do
@@ -991,7 +992,7 @@ contains
           complement = gain/reach
           electrons = electrons + 0.5_dp*e%scale*e%density(i)* &
               exp((0.5_dp - e%kappa(i))*log(1.0_dp - potential_v/e%spread(i)))* &
-              beta_share(e%kappa(i) - 0.5_dp, 0.5_dp, x, complement)
+              beta_share(e%kappa(i) - 0.5_dp, e%beta(i), x, complement)
         end if
       end do
       if (e%emitted_half > 0.0_dp) electrons = electrons + e%emitted_half*exp(gain/e%emitted_temperature)* &
@@ -1026,7 +1027,7 @@ contains
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
     logical, intent(out), optional :: starved
-    real(dp) :: nodes(16), weights(16), limit, step, start, finish, speed, reached, depth, sonic
+    real(dp) :: limit, step, initial_step, start, finish, speed, reached, depth, sonic, temperature
     real(dp) :: forward(wave_points, 4), density, slope
     logical :: found
     integer :: i
@@ -1041,9 +1042,8 @@ contains
       allocate (wave(0, 4))
       return
     end if
-    call gauss_legendre_unit(size(nodes), nodes, weights)
     limit = -e%wall_v*(1.0_dp - 1.0e-12_dp)
-    step = 0.25_dp*minval(e%temperature)
+    initial_step = 0.25_dp*minval(e%temperature)
     start = 0.0_dp
     speed = input%ion_speed_mps
     if (.not. slope > 0.0_dp) then
@@ -1053,6 +1053,14 @@ contains
     end if
     forward(1, :) = [0.0_dp, input%ion_speed_mps, head, density]
     do
+      ! Follow the coldest local core temperature. As the wave deepens the kappa tails get hotter.
+      ! Return to the upstream spacing near the wall, where the sonic point can lie close to a turn.
+      step = max(initial_step, 0.25_dp*(limit - start))
+      do i = 1, size(e%temperature)
+        temperature = e%temperature(i)
+        if (e%kappa(i) > 0.0_dp) temperature = temperature + start/e%kappa(i)
+        step = min(step, 0.25_dp*temperature)
+      end do
       finish = min(start + step, limit)
       reached = speed + gain(start, finish)
       call electron_response(e, -finish, density, slope)
@@ -1108,10 +1116,10 @@ contains
       real(dp) :: x, n, dn
       integer :: k
       value = 0.0_dp
-      do k = 1, size(nodes)
-        x = -(from + (to - from)*nodes(k))
+      do k = 1, size(e%nodes)
+        x = -(from + (to - from)*e%nodes(k))
         call electron_response(e, x, n, dn)
-        value = value + weights(k)*sound_speed(input, n, dn)*dn/n
+        value = value + e%weights(k)*sound_speed(input, n, dn)*dn/n
       end do
       value = (to - from)*value
     end function gain
