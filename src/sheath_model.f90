@@ -47,9 +47,11 @@ module sheath_model
   use sheath_model_momentum, only: column_voltage, reconstruct_column_voltage
   use sheath_model_projected, only: projection_weights, disk_projection_weights, sphere_projection_weights
   use sheath_model_projected, only: steady_sheath, steady_profile, exterior_plane, solve_steady_disk, solve_steady_sphere
+  use sheath_model_steady_exterior, only: steady_exterior, solve_steady_exterior
   use sheath_model_projected, only: STEADY_DEFAULT_RADIUS_M, STEADY_DEFAULT_TRANSVERSE_SPEED_MPS, &
       STEADY_DEFAULT_SOLAR_COSINE
-  use sheath_model_valley, only: inner_layer, high_mach_valley, estimate_high_mach_valley, similarity_drop_lower_bound
+  use sheath_model_valley, only: inner_layer, solve_steady_layer, similarity_drop_lower_bound
+  use sheath_model_frozen, only: steady_wall_state, solve_steady_at_wall, edge_inward_table
   use sheath_model_geometry, only: magnetic_connection, ballistic_source, electron_projection, trace_magnetic_connection, &
       electron_crossing, trace_electron_orbit, sheath_transit
   use sheath_model_exterior, only: planar_exterior, exterior_flight
@@ -95,8 +97,10 @@ module sheath_model
   public :: column_voltage, reconstruct_column_voltage
   public :: projection_weights, disk_projection_weights, sphere_projection_weights
   public :: steady_sheath, steady_profile, exterior_plane, solve_steady_disk, solve_steady_sphere
+  public :: steady_exterior, solve_steady_exterior
   public :: STEADY_DEFAULT_RADIUS_M, STEADY_DEFAULT_TRANSVERSE_SPEED_MPS, STEADY_DEFAULT_SOLAR_COSINE
-  public :: inner_layer, high_mach_valley, estimate_high_mach_valley, similarity_drop_lower_bound
+  public :: inner_layer, solve_steady_layer, similarity_drop_lower_bound
+  public :: steady_wall_state, solve_steady_at_wall, edge_inward_table
   public :: magnetic_connection, ballistic_source, electron_projection, trace_magnetic_connection
   public :: electron_crossing, trace_electron_orbit, sheath_transit
   public :: spherical_response, linear_spherical_response

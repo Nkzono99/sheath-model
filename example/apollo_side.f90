@@ -17,7 +17,7 @@ contains
     real(dp), intent(in) :: n, u, thermal, cosine
     real(dp), parameter :: bias(2) = [-16.2_dp, -27.6_dp], energy(2) = [7.0_dp, 17.0_dp]
     type(fixed_reservoir_input) :: wind
-    type(high_mach_valley) :: v
+    type(inner_layer) :: v
     character(len=256) :: message
     real(dp) :: drop, cap, weight, aperture
     integer(i32) :: status
@@ -37,7 +37,7 @@ contains
       if (status /= SHEATH_OK) error stop trim(message)
       print '(a,f4.1,a,f9.6)', 'Drop >= ', drop, ' V requires n_i/n0 <= ', cap/n
     end do
-    call estimate_high_mach_valley(wind, v, status, message)
+    call solve_steady_layer(wind, v, status, message)
     if (status /= SHEATH_OK) error stop trim(message)
     print '(a,f11.6)', 'Estimated wall vs wind [V]    ', v%wall_potential_v
     print '(a,f11.6)', 'Estimated wall vs edge [V]    ', v%wall_potential_v - v%edge_potential_v

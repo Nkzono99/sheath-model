@@ -1,7 +1,8 @@
 """Draw the computed figures of the steady connected model pages (docs/model/steady/).
 
 Every curve is evaluated with the Python package: the structure of index.md, the edge
-distribution of inner-layer.md and the projected recovery of exterior.md.
+distribution of inner-layer.md, and the projected recovery and the similarity profiles of
+exterior.md.
 
     python examples/plot_model_steady.py [--only NAME ...]
 """
@@ -18,7 +19,8 @@ import numpy as np
 
 from sheath_model import (
     STEADY_DEFAULT_RADIUS_M, STEADY_DEFAULT_TRANSVERSE_SPEED_MPS,
-    FixedReservoir, MaxwellianElectrons, MaxwellianEmission, solve_steady_disk, solve_steady_sphere,
+    FixedReservoir, MaxwellianElectrons, MaxwellianEmission, solve_steady_disk, solve_steady_exterior,
+    solve_steady_sphere,
 )
 
 QE = 1.602176634e-19
@@ -27,9 +29,9 @@ R = STEADY_DEFAULT_RADIUS_M
 C = STEADY_DEFAULT_TRANSVERSE_SPEED_MPS
 
 
-def wind():
-    """20 cm^-3, 12 eV electrons and 10 eV ions flowing in at 400 km/s (neutral and current free)."""
-    return FixedReservoir((MaxwellianElectrons(20e6, 12.0, 400e3),), 20e6, 400e3, 10.0)
+def wind(temperature_ev=12.0):
+    """20 cm^-3 electrons (12 eV unless given) and 10 eV ions flowing in at 400 km/s (neutral and current free)."""
+    return FixedReservoir((MaxwellianElectrons(20e6, temperature_ev, 400e3),), 20e6, 400e3, 10.0)
 
 
 def emission(current_ua_m2):
@@ -157,10 +159,46 @@ def exterior(output):
     save(fig, output, "steady_exterior")
 
 
+def similarity(output):
+    """Similarity profiles of the exterior above layers without and with returned emitted electrons."""
+    fig, (rising, falling) = plt.subplots(1, 2, figsize=(11.8, 4.8))
+    fig.subplots_adjust(left=0.07, right=0.975, top=0.80, bottom=0.15, wspace=0.24)
+    heading(fig, "相似な外側の電位：端から風まで", y=0.93)
+
+    def curve(axis, temperature_ev, current_ua_m2, color, line, label):
+        result = solve_steady_exterior(wind(temperature_ev), emission(current_ua_m2))
+        xi = result.speed_mps / math.sqrt(QE * temperature_ev / ME)
+        axis.plot(xi, result.potential_v, color=color, ls=line, lw=2.2,
+                  label=f"{result.layer.branch}：{label}（端 {signed(result.layer.edge_potential_v)} V）")
+        return result, xi
+
+    for temperature, current, color, line, label in ((12.0, 36.0, BLUE, "-", "風 12 eV"),
+                                                     (7.0, 36.0, GREEN, "-", "風 7 eV"),
+                                                     (12.0, 0.4, ORANGE, "--", "風 12 eV、放出 0.4 µA/m²")):
+        curve(rising, temperature, current, color, line, label)
+    rising.axhline(0, color=GRID, ls="--", lw=1)
+    rising.set(xlim=(0, 6.5), xlabel=r"高さ ÷ 経過時間 $\xi = h/(v_0 t)$", ylabel=r"電位 $\phi$ [V]（遠方の風 0 V）")
+    rising.legend(frameon=False, fontsize=10.5, loc="lower right", labelcolor=INK)
+    panel_title(rising, "Type A・C の上：端から単調に上がる")
+
+    for temperature, color in ((4.0, BLUE), (3.5, GREEN), (3.0, ORANGE)):
+        result, xi = curve(falling, temperature, 36.0, color, "-", f"風 {temperature:g} eV")
+        low = int(np.argmin(result.potential_v))
+        falling.plot(xi[low], result.potential_v[low], "o", ms=6, color=color, mec="white", mew=1)
+    falling.axhline(0, color=GRID, ls="--", lw=1)
+    falling.set(xlim=(0, 6.5), xlabel=r"高さ ÷ 経過時間 $\xi = h/(v_0 t)$", ylabel=r"電位 $\phi$ [V]")
+    falling.legend(frameon=False, fontsize=10.5, loc="lower right", labelcolor=INK)
+    panel_title(falling, "Type B の上：いったん下がって風の電位へ戻る")
+    for axis in (rising, falling):
+        style(axis)
+    save(fig, output, "steady_similarity")
+
+
 FIGURES = {
     "structure": structure,
     "edge": edge,
     "exterior": exterior,
+    "similarity": similarity,
 }
 
 

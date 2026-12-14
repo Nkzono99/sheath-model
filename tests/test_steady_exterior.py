@@ -1,0 +1,263 @@
+"""Similarity profile of the exterior above a layer of the nonlinear edge condition."""
+
+import unittest
+
+import numpy as np
+
+from sheath_model import (
+    BinnedEmission, FixedReservoir, MaxwellianElectrons, MaxwellianEmission, solve_steady_disk, solve_steady_sphere,
+)
+from sheath_model._constants import QE
+from sheath_model.steady_exterior import SteadyExterior, _Similarity, _moments, solve_steady_exterior
+from sheath_model.valley import _Valley
+
+
+def _wind(temperature_ev):
+    return FixedReservoir((MaxwellianElectrons(20.e6, temperature_ev, 400.e3),), 20.e6, 400.e3, 10.)
+
+
+def _source(current_ua_m2):
+    return MaxwellianEmission(current_ua_m2*1.e-6/QE, 2.2)
+
+
+class SteadyExteriorTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.cases = {}
+        for key, temperature, current in (("A", 7., 36.), ("B", 3.5, 36.), ("C", 12., .36)):
+            wind, source = _wind(temperature), _source(current)
+            model = _Valley(wind, source, 12, linear_exterior=False)
+            cls.cases[key] = model, solve_steady_exterior(wind, source)
+
+    def moments(self, key):
+        """Moments of the returned profile, recomputed from its knots alone."""
+        model, exterior = self.cases[key]
+        xi = exterior.speed_mps/model.v0
+        phi = exterior.potential_v/model.temp
+        sim = _Similarity(model, exterior.layer, xi, int(np.argmin(phi)))
+        density, flux, stress, ok = _moments(sim, phi)
+        self.assertTrue(ok)
+        return model, exterior, xi, phi, density, flux, stress
+
+    def check_conservation(self, key):
+        # The fit imposes the density and the momentum balance at the interior knots. The
+        # electron flux is not imposed: it stays at the net flux of the wind only where the
+        # density is constant along the whole profile.
+        model, exterior, xi, phi, density, flux, stress = self.moments(key)
+        drift = sum(p*d for p, d, _ in model.components)
+        self.assertAlmostEqual(drift, model.drift, places=12)
+        np.testing.assert_allclose(flux, drift, rtol=0., atol=1.e-4)
+        self.assertAlmostEqual(abs(density - 1.).max(), exterior.density_error, places=12)
+        self.assertAlmostEqual(abs(phi - (stress - model.far_stress)).max()*model.temp,
+                               exterior.pressure_error_v, places=12)
+        # The undisturbed wind at the last knot.
+        self.assertAlmostEqual(density[-1], 1., places=9)
+        self.assertAlmostEqual(stress[-1], model.far_stress, places=9)
+
+    def test_rising_profile_above_a_valley(self):
+        model, exterior = self.cases["A"]
+        self.assertIsInstance(exterior, SteadyExterior)
+        self.assertEqual((exterior.layer.exterior, exterior.layer.branch), ("nonlinear", "A"))
+        self.assertEqual(exterior.layer.returned_speed_mps, 0.)
+        phi = exterior.potential_v
+        self.assertEqual(exterior.speed_mps[0], 0.)
+        self.assertAlmostEqual(exterior.speed_mps[-1]/model.v0, 6.5, places=12)
+        self.assertTrue(np.all(np.diff(exterior.speed_mps) > 0))
+        self.assertAlmostEqual(phi[0], exterior.layer.edge_potential_v, places=12)
+        self.assertEqual(phi[-1], 0.)
+        self.assertTrue(np.all(np.diff(phi) >= 0.))
+        self.assertEqual(exterior.minimum_potential_v, phi[0])
+        self.assertEqual(exterior.minimum_speed_mps, 0.)
+        self.assertLess(exterior.density_error, 1.e-4)
+        self.assertLess(exterior.pressure_error_v, 2.e-3)
+        self.assertLess(exterior.edge_mismatch, 1.e-3)
+        xi = exterior.speed_mps/model.v0
+        for speed, value in ((.1, -1.537101), (.8, -.958575), (2., -.224377)):
+            self.assertAlmostEqual(phi[np.argmin(abs(xi - speed))], value, delta=2.e-4)
+        self.assertAlmostEqual(exterior.layer.edge_potential_v, -1.58525, delta=2.e-5)
+        self.check_conservation("A")
+
+    def test_profile_falls_first_above_returned_electrons(self):
+        model, exterior = self.cases["B"]
+        self.assertEqual(exterior.layer.branch, "B")
+        self.assertGreater(exterior.layer.returned_speed_mps, 0.)
+        phi = exterior.potential_v
+        low = int(np.argmin(phi))
+        self.assertTrue(0 < low < len(phi) - 1)
+        self.assertAlmostEqual(phi[0], exterior.layer.edge_potential_v, places=12)
+        self.assertEqual(phi[-1], 0.)
+        # Down to the lowest knot, then up to the wind.
+        self.assertTrue(np.all(np.diff(phi[:low + 1]) <= 0.))
+        self.assertTrue(np.all(np.diff(phi[low:]) >= 0.))
+        self.assertLess(phi[low], exterior.layer.edge_potential_v - .05)
+        self.assertAlmostEqual(exterior.minimum_potential_v, -.09939, delta=3.e-4)
+        self.assertAlmostEqual(exterior.minimum_speed_mps/model.v0, .7, places=12)
+        self.assertEqual(exterior.minimum_potential_v, phi[low])
+        self.assertLess(exterior.density_error, 1.e-4)
+        self.assertLess(exterior.pressure_error_v, 2.e-3)
+        self.assertLess(exterior.edge_mismatch, 1.e-3)
+        self.check_conservation("B")
+
+    def test_rising_profile_above_a_wall_minimum(self):
+        model, exterior = self.cases["C"]
+        self.assertEqual(exterior.layer.branch, "C")
+        phi = exterior.potential_v
+        self.assertTrue(np.all(np.diff(phi) >= 0.))
+        self.assertLess(exterior.density_error, 1.e-4)
+        self.assertLess(exterior.pressure_error_v, 4.e-3)
+        self.assertLess(exterior.edge_mismatch, 1.e-3)
+        xi = exterior.speed_mps/model.v0
+        for speed, value in ((.1, -2.359147), (.8, -1.972863), (2., -.455911)):
+            self.assertAlmostEqual(phi[np.argmin(abs(xi - speed))], value, delta=2.e-4)
+        self.check_conservation("C")
+
+    def test_fronts_add_up_to_the_profile(self):
+        for key in ("A", "B"):
+            _, exterior = self.cases[key]
+            speed, voltage = exterior._modes()
+            knots = len(exterior.speed_mps)
+            self.assertEqual(len(speed), 4*(knots - 1))
+            self.assertTrue(np.all(np.diff(speed) > 0))
+            self.assertAlmostEqual(voltage.sum(), exterior.layer.edge_potential_v, places=12)
+            # The fronts slower than a knot have passed it; the others give the potential there.
+            for k in (3, 9, knots - 2):
+                ahead = speed > exterior.speed_mps[k]
+                self.assertAlmostEqual(voltage[ahead].sum(), exterior.potential_v[k], places=12)
+            speed, voltage = exterior._modes(order=2)
+            self.assertEqual(len(speed), 2*(knots - 1))
+            self.assertAlmostEqual(voltage.sum(), exterior.layer.edge_potential_v, places=12)
+
+    def test_density_derivatives_match_differences(self):
+        model, exterior = self.cases["B"]
+        xi = exterior.speed_mps/model.v0
+        phi = exterior.potential_v/model.temp
+        sim = _Similarity(model, exterior.layer, xi, int(np.argmin(phi)))
+        density, _, stress, ok, dd, ds = _moments(sim, phi, jacobian=True)
+        self.assertTrue(ok)
+        for j in (2, 12, 25):
+            moved = phi.copy()
+            moved[j] += 1.e-6
+            other, _, pressure, ok = _moments(sim, moved)
+            self.assertTrue(ok)
+            np.testing.assert_allclose((other - density)/1.e-6, dd[:, j - 1], rtol=0., atol=1.e-3)
+            np.testing.assert_allclose((pressure - stress)/1.e-6, ds[:, j - 1], rtol=0., atol=1.e-3)
+            self.assertGreater(abs(dd[:, j - 1]).max(), .05)
+
+    def test_one_sided_derivatives_at_held_steps(self):
+        # A step of the fit held at zero leaves a flat cell. The boundary between the electrons from its two
+        # sides is at rest there, and moves with the slope once the step opens: the derivative with respect to
+        # the step is that of the opening, which decides whether the fit keeps holding it.
+        for key in ("A", "B"):
+            model, exterior = self.cases[key]
+            xi = exterior.speed_mps/model.v0
+            phi = exterior.potential_v/model.temp
+            n, low = len(xi) - 1, int(np.argmin(phi))
+            sim = _Similarity(model, exterior.layer, xi, low)
+            density, _, stress, ok, dd, ds = _moments(sim, phi, jacobian=True)
+            self.assertTrue(ok)
+            below = phi[:n] < phi[n]
+            held = [k for k in range(1, n) if phi[k] == phi[k - 1] and below[k]]
+            self.assertTrue(held)
+            for k in held:
+                # The step k moves the knots from k on, away from the knot before it.
+                sense = -1. if k <= low else 1.
+                moved = np.flatnonzero((np.arange(n) >= k) & below)
+                other = phi.copy()
+                other[moved] += sense*1.e-7
+                opened, _, pressure, ok = _moments(sim, other)
+                self.assertTrue(ok)
+                np.testing.assert_allclose((opened - density)/1.e-7, sense*dd[:, moved - 1].sum(axis=1),
+                                           rtol=0., atol=2.e-4)
+                np.testing.assert_allclose((pressure - stress)/1.e-7, sense*ds[:, moved - 1].sum(axis=1),
+                                           rtol=0., atol=2.e-4)
+                # The opening changes the density at the knot of the step at first order.
+                self.assertGreater(abs(dd[k, moved - 1].sum()), 1.e-2)
+
+    def test_returned_speed_of_the_exterior(self):
+        # The exterior orbits return the slowest emitted electrons to the edge below a speed of their own,
+        # which the layer does not impose on them.
+        _, exterior = self.cases["B"]
+        self.assertAlmostEqual(exterior.returned_speed_mps/exterior.layer.returned_speed_mps, 1., delta=1.e-2)
+        for key in ("A", "C"):
+            self.assertEqual(self.cases[key][1].returned_speed_mps, 0.)
+
+    def test_requires_maxwellian_emission(self):
+        edges = np.arange(21.)
+        source = BinnedEmission(edges, -36.e-6/QE*np.diff(np.exp(-edges/2.2)))
+        with self.assertRaisesRegex(ValueError, "Maxwellian emission"):
+            solve_steady_exterior(_wind(12.), source)
+
+
+class SteadySimilarSheathTests(unittest.TestCase):
+    """The layer of the nonlinear edge condition under the area average of its planar exterior."""
+
+    def test_disk_average_of_the_profile(self):
+        radius, flow = 1.e6, 3.e5
+        wind, source = _wind(7.), _source(36.)
+        sheath = solve_steady_disk(wind, source, radius_m=radius, transverse_speed_mps=flow, exterior="nonlinear")
+        exterior = sheath.similarity
+        self.assertIsInstance(exterior, SteadyExterior)
+        self.assertEqual((sheath.layer.exterior, sheath.layer.branch), ("nonlinear", "A"))
+        self.assertIs(exterior.layer, sheath.layer)
+        self.assertAlmostEqual(exterior.potential_v[0], -1.58525, delta=1.e-4)
+        for values in (sheath.outward_speed_mps, sheath.outward_weights_mps, sheath.outward_vdf_s_m4):
+            self.assertEqual(len(values), 0)
+        self.assertTrue(np.isnan(sheath.distribution_fraction_lower_bound))
+        self.assertAlmostEqual(sheath.exterior_voltage_at(0.), sheath.layer.edge_potential_v, places=12)
+
+        # Against the profile averaged directly over the disk, at the time each point has spent over it.
+        count = 600
+        across = radius*(2.*(np.arange(count) + .5)/count - 1.)
+        chord = 2.*np.sqrt(radius**2 - across**2)
+        along = chord[:, None]*(np.arange(count) + .5)/count
+        for height in (3.e5, 2.e6, 8.e6):
+            local = np.interp(height*flow/along, exterior.speed_mps, exterior.potential_v, right=0.)
+            mean = float((chord[:, None]*local).sum())*(2.*radius/count)/count/(np.pi*radius**2)
+            self.assertAlmostEqual(sheath.exterior_voltage_at(height), mean, delta=2.e-4)
+        self.assertEqual(sheath.exterior_voltage_at(5.e7), 0.)
+
+        # The integral of the exterior potential and the bounds of its field.
+        step = 2.e4
+        total = step*sum(sheath.exterior_voltage_at((i + .5)*step) for i in range(2500))
+        self.assertAlmostEqual(sheath.potential_integral_vm, total, delta=1.e-4*abs(total))
+        profile = sheath.profile_at([0., 1.e3, 1.e5, 1.e6, 5.e6])
+        self.assertAlmostEqual(profile.potential_v[0], sheath.layer.wall_potential_v, places=9)
+        low, high = sheath.field_bounds_v_m
+        self.assertTrue(np.all(profile.electric_field_v_m[1:] >= low - 1.e-15))
+        self.assertTrue(np.all(profile.electric_field_v_m[1:] <= high + 1.e-15))
+        self.assertLess(profile.electric_field_v_m[3], 0.)
+
+        with self.assertRaisesRegex(ValueError, "linear exterior only"):
+            sheath.exterior_at(1.e5)
+
+    def test_sphere_above_returned_electrons(self):
+        wind, source = _wind(3.5), _source(36.)
+        # The linear edge condition has no layer in this wind.
+        with self.assertRaises(ArithmeticError):
+            solve_steady_sphere(wind, source)
+        sheath = solve_steady_sphere(wind, source, exterior="nonlinear")
+        exterior = sheath.similarity
+        self.assertEqual(sheath.layer.branch, "B")
+        self.assertGreater(sheath.layer.returned_speed_mps, 0.)
+        self.assertAlmostEqual(sheath.layer.wall_potential_v, 9.41105, delta=1.e-4)
+        self.assertAlmostEqual(exterior.minimum_potential_v, -.0994, delta=2.e-3)
+        self.assertLess(exterior.minimum_potential_v, sheath.layer.edge_potential_v)
+        self.assertAlmostEqual(sheath.exterior_voltage_at(0.), sheath.layer.edge_potential_v, places=12)
+        voltage = sheath.exterior_voltage_at(3.e6)
+        self.assertLess(voltage, sheath.layer.edge_potential_v)
+        self.assertGreaterEqual(voltage, exterior.minimum_potential_v)
+        self.assertEqual(len(sheath.mode_voltage_v), 4*(len(exterior.speed_mps) - 1))
+        self.assertIsNone(solve_steady_sphere(_wind(12.), source).similarity)
+
+    def test_exterior_argument(self):
+        wind = _wind(12.)
+        with self.assertRaisesRegex(ValueError, "exterior must be"):
+            solve_steady_disk(wind, _source(36.), exterior="smooth")
+        edges = np.arange(21.)
+        source = BinnedEmission(edges, -36.e-6/QE*np.diff(np.exp(-edges/2.2)))
+        with self.assertRaisesRegex(ValueError, "Maxwellian emission"):
+            solve_steady_sphere(wind, source, exterior="nonlinear")
+
+
+if __name__ == "__main__":
+    unittest.main()

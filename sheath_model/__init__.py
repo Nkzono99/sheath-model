@@ -24,7 +24,9 @@ from .projected import (
     ExteriorPlane, ProjectionWeights, SteadyProfile, SteadySheath,
     disk_projection_weights, solve_steady_disk, solve_steady_sphere, sphere_projection_weights,
 )
-from .valley import InnerLayer, HighMachValley, estimate_high_mach_valley, similarity_drop_lower_bound
+from .valley import InnerLayer, similarity_drop_lower_bound, solve_steady_layer
+from .steady_exterior import SteadyExterior, solve_steady_exterior
+from .frozen import SteadyWallState, edge_inward_table, solve_steady_at_wall
 
 # Fixed-reservoir model.
 from .branch import BranchCriterion, classify_branch, turning_field_difference
@@ -70,9 +72,12 @@ __all__ = [
     "EmissionSpectrum", "MaxwellianEmission", "BinnedEmission", "lambertian_emission",
     # Steady connected model
     "STEADY_DEFAULT_RADIUS_M", "STEADY_DEFAULT_TRANSVERSE_SPEED_MPS", "STEADY_DEFAULT_SOLAR_COSINE",
-    "solve_steady_sphere", "solve_steady_disk", "SteadySheath", "SteadyProfile", "ExteriorPlane", "InnerLayer",
+    "solve_steady_layer", "InnerLayer",
+    "solve_steady_sphere", "solve_steady_disk", "SteadySheath", "SteadyProfile", "ExteriorPlane",
+    "solve_steady_exterior", "SteadyExterior",
     "ProjectionWeights", "disk_projection_weights", "sphere_projection_weights",
-    "HighMachValley", "estimate_high_mach_valley", "similarity_drop_lower_bound",
+    "solve_steady_at_wall", "SteadyWallState", "edge_inward_table",
+    "similarity_drop_lower_bound",
     # Fixed-reservoir model
     "BranchCriterion", "classify_branch", "turning_field_difference",
     "FiniteColumnSolution", "solve_finite_column",

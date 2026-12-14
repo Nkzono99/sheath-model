@@ -1,7 +1,8 @@
 """A one-dimensional steady sheath with transverse transport over a finite body.
 
-The nonlinear Debye layer is matched to the linear kinetic response of a
-magnetized exterior. In the reduced column, each outgoing mode is weighted
+The nonlinear Debye layer is matched to a magnetized exterior: its linear
+kinetic response, or the planar solution that depends on height over elapsed
+time. In the reduced column, each outgoing mode is weighted
 by its remaining flux across the illuminated surface lifted along the field.
 For a disk this gives the projected area average. A spherical cap has a
 different projected area for each propagation direction. The result there
@@ -15,7 +16,8 @@ import numpy as np
 
 from ._constants import EPS0, QE
 from .branch import BinnedEmission, FixedReservoir, MaxwellianEmission
-from .valley import InnerLayer, _Valley, _fit_layer, _nodes, _panels
+from .steady_exterior import SteadyExterior, _exterior_of_layer
+from .valley import InnerLayer, _Valley, _nodes, _panels, solve_steady_layer
 
 #: Defaults of the steady geometry: the lunar radius [m], the E cross B drift of a 468 km/s solar wind
 #: at 45 degrees to the field (a typical Parker angle at 1 au) [m/s], and the Sun at the zenith.
@@ -122,12 +124,19 @@ class SteadySheath:
     where M is the wind and P is the remaining fraction (zero for incoming
     speeds). A nonnegative bound suffices for positivity. Neither bound
     controls discretization, linearization or stability.
+
+    With the nonlinear exterior the modes are the fronts of the planar
+    profile in similarity (height over elapsed time), kept in similarity.
+    The outward arrays are then empty, distribution_fraction_lower_bound is
+    NaN and exterior_at is not available. similarity is None for the linear
+    exterior.
     """
 
     radius_m: float
     transverse_speed_mps: float
     solar_cosine: float | None
     layer: InnerLayer
+    similarity: SteadyExterior | None
     outward_speed_mps: np.ndarray
     outward_weights_mps: np.ndarray
     outward_vdf_s_m4: np.ndarray
@@ -177,7 +186,9 @@ class SteadySheath:
         return float(fraction @ self.mode_voltage_v)
 
     def exterior_at(self, height_m: float) -> ExteriorPlane:
-        """Field, potential and velocity distribution of the exterior scale limit."""
+        """Field, potential and velocity distribution of the exterior scale limit (linear exterior only)."""
+        if self.similarity is not None:
+            raise ValueError("the exterior distribution is available for the linear exterior only")
         p, slope = self._geometry(height_m)
         u = self.layer.inward_speed_mps
         v = self.outward_speed_mps
@@ -409,7 +420,8 @@ def _projection(edges, height, radius, flow, mu):
 
 def solve_steady_disk(reservoir: FixedReservoir, emission: MaxwellianEmission | BinnedEmission, *,
                       radius_m: float = STEADY_DEFAULT_RADIUS_M,
-                      transverse_speed_mps: float = STEADY_DEFAULT_TRANSVERSE_SPEED_MPS) -> SteadySheath:
+                      transverse_speed_mps: float = STEADY_DEFAULT_TRANSVERSE_SPEED_MPS,
+                      exterior: str = "linear") -> SteadySheath:
     """Solve the steady sheath over a uniformly illuminated disk.
 
     The field is normal to the disk. Electron components give the
@@ -420,14 +432,19 @@ def solve_steady_disk(reservoir: FixedReservoir, emission: MaxwellianEmission | 
     layer thickness and electron gyroradius small compared with radius_m.
     The projected exterior is the disk-area average in this limit.
     The geometry defaults to the STEADY_DEFAULT_* values.
+
+    exterior is "linear" or "nonlinear": the edge condition of the layer
+    and the exterior that goes with it. The nonlinear one requires a
+    Maxwellian emission.
     """
-    return _solve(reservoir, emission, radius_m, transverse_speed_mps, None)
+    return _solve(reservoir, emission, radius_m, transverse_speed_mps, None, exterior)
 
 
 def solve_steady_sphere(reservoir: FixedReservoir, emission: MaxwellianEmission | BinnedEmission, *,
                         radius_m: float = STEADY_DEFAULT_RADIUS_M,
                         transverse_speed_mps: float = STEADY_DEFAULT_TRANSVERSE_SPEED_MPS,
-                        solar_cosine: float = STEADY_DEFAULT_SOLAR_COSINE) -> SteadySheath:
+                        solar_cosine: float = STEADY_DEFAULT_SOLAR_COSINE,
+                        exterior: str = "linear") -> SteadySheath:
     """Reduce the illuminated part of a sphere to a steady sheath column.
 
     Use the same parallel wind and surface emission convention as for a
@@ -441,17 +458,48 @@ def solve_steady_sphere(reservoir: FixedReservoir, emission: MaxwellianEmission 
     while neglecting variations of the local sheath and nightside sources.
     Heights are measured along the field, not along every radial normal.
     The geometry defaults to the STEADY_DEFAULT_* values (lunar radius,
-    330.9 km/s, Sun at the zenith).
+    330.9 km/s, Sun at the zenith); exterior is as for solve_steady_disk.
     """
     if not 0 < solar_cosine <= 1:
         raise ValueError("require the cosine of a dayside solar zenith angle in (0, 1]")
-    return _solve(reservoir, emission, radius_m, transverse_speed_mps, solar_cosine)
+    return _solve(reservoir, emission, radius_m, transverse_speed_mps, solar_cosine, exterior)
 
 
-def _solve(reservoir, emission, radius_m, transverse_speed_mps, solar_cosine):
+def _solve_similar(reservoir, emission, radius_m, transverse_speed_mps, solar_cosine):
+    """The layer of the nonlinear edge condition under the area average of its planar exterior.
+
+    At a point of the surface the plasma has been over the lit area for the
+    time the transverse flow took to bring it there, so a front of the
+    planar profile with speed v has passed the height v times that time.
+    Averaged over the area, the fraction it has passed is the same
+    remaining fraction as for a linear mode of phase speed v.
+    """
+    if isinstance(emission, BinnedEmission):
+        raise ValueError("the exterior profile requires a Maxwellian emission")
+    layer = solve_steady_layer(reservoir, emission)
+    model = _Valley(reservoir, emission, 16, linear_exterior=False)
+    similarity = _exterior_of_layer(model, layer)
+    speed, voltage = similarity._modes(4)
+    length = _reach(speed, radius_m, transverse_speed_mps, solar_cosine)[0]
+    if not np.all(np.isfinite(length)) or not length[0] > 0.:
+        raise ArithmeticError("unresolved characteristic heights")
+    integral = (4./(3.*math.pi))*float(length @ voltage)
+    # The field is (4/pi) sum_j V_j y_j/L_j with 0 <= y_j <= 1 nondecreasing in j: bounded by the tail sums.
+    tail = np.cumsum((voltage/length)[::-1])
+    field_bounds = ((4./math.pi)*min(0., float(tail.min())), (4./math.pi)*max(0., float(tail.max())))
+    empty = np.empty(0)
+    return SteadySheath(radius_m, transverse_speed_mps, solar_cosine, layer, similarity, empty, empty, empty, voltage,
+                        length, integral, field_bounds, math.nan, empty, empty, empty, model.n0, model.v0)
+
+
+def _solve(reservoir, emission, radius_m, transverse_speed_mps, solar_cosine, exterior):
     if not (0 < radius_m < math.inf and 0 < transverse_speed_mps < math.inf):
         raise ValueError("require positive finite radius and transverse speed")
-    layer = _fit_layer(reservoir, emission, linear_exterior=True)
+    if exterior not in ("nonlinear", "linear"):
+        raise ValueError("exterior must be 'nonlinear' or 'linear'")
+    if exterior == "nonlinear":
+        return _solve_similar(reservoir, emission, radius_m, transverse_speed_mps, solar_cosine)
+    layer = solve_steady_layer(reservoir, emission, exterior="linear")
     model = _Valley(reservoir, emission, 16, linear_exterior=True)
     n, v0, temp = model.n0, model.v0, model.temp
     v, w, g, coeff = _modal_density(model, layer, 12)
@@ -480,5 +528,5 @@ def _solve(reservoir, emission, radius_m, transverse_speed_mps, solar_cosine):
     scale = (4./math.pi)*temp/(limit*v0)
     field_bounds, lower = _bounds(u, v, weights, m, derivative, layer.inward_vdf_s_m4*(v0/n), g,
                                   length/(limit*v0), scale)
-    return SteadySheath(radius_m, transverse_speed_mps, solar_cosine, layer, v*v0, w*v0, g*(n/v0), weights*temp,
+    return SteadySheath(radius_m, transverse_speed_mps, solar_cosine, layer, None, v*v0, w*v0, g*(n/v0), weights*temp,
                         length, integral, field_bounds, lower, slope, m*(n/v0), -derivative*(n/temp), n, v0)

@@ -24,7 +24,7 @@ import numpy as np
 
 from sheath_model import (
     FixedReservoir, MaxwellianElectrons, MaxwellianEmission,
-    estimate_high_mach_valley, valley_density_upper_bound,
+    solve_steady_layer, valley_density_upper_bound,
 )
 
 QE = 1.602176634e-19
@@ -48,7 +48,7 @@ def main():
             cap = valley_density_upper_bound(wind, emission, minimum_drop_v=drop)
             print(f"Drop >= {drop:4.1f} V requires n_i/n0 <= {cap/n:9.6f}")
         # Separately estimate the inner solution at high Mach number.
-        v = estimate_high_mach_valley(wind, emission)
+        v = solve_steady_layer(wind, emission)
         print(f"Estimated wall vs wind [V]    {v.wall_potential_v:11.6f}")
         print(f"Estimated wall vs edge [V]    {v.wall_potential_v - v.edge_potential_v:11.6f}")
         print(f"Estimated wall vs minimum [V] {v.wall_potential_v - v.minimum_potential_v:11.6f}")
