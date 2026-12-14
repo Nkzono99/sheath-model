@@ -4,9 +4,10 @@ import unittest
 import numpy as np
 
 from sheath_model import (
-    KappaElectrons, MaxwellianElectrons, MaxwellianEmission, RarefactionSecondaries, RarefactionWind,
-    solve_rarefaction_at_wall, solve_rarefaction_sheath,
+    FixedEntryParams, KappaElectrons, MaxwellianElectrons, MaxwellianEmission, RarefactionSecondaries,
+    RarefactionWind, SheathSolver, solve_rarefaction_at_wall, solve_rarefaction_sheath,
 )
+from sheath_model._constants import ME, QE
 
 DENSITY, SPEED = 8.7e6, 468e3
 
@@ -76,6 +77,21 @@ class RarefactionNightTest(unittest.TestCase):
         self.assertAlmostEqual(sheath.escaping_flux_m2_s / (5.4e12 * math.exp(-barrier / 2.2)), 1, delta=1e-10)
         with self.assertRaises(ArithmeticError):
             solve_rarefaction_sheath(wind, emission, monotone=True)
+
+    def test_supersonic_ions_reproduce_the_fixed_entry_roots(self):
+        """Without a wave the model is the fixed-entry sheath: Type A is the limited state, Type C the monotone one."""
+        for speed, flux, branch in ((1.6e5, 5.4e12, "A"), (4.68e5, 2.0e13, "A"), (1.6e5, 1.0e12, "C")):
+            wind = RarefactionWind((MaxwellianElectrons(DENSITY, 12.0),), ion_speed_mps=speed)
+            sheath = solve_rarefaction_sheath(wind, MaxwellianEmission(flux, 2.2))
+            emitted = flux / math.sqrt(QE * 2.2 / (2 * math.pi * ME))
+            inputs = FixedEntryParams(ion_density_m3=DENSITY, ion_entry_speed_mps=speed, electron_temperature_ev=12.0,
+                                      emission_density_m3=emitted, emission_temperature_ev=2.2)
+            root = SheathSolver().solve_equilibrium(inputs, branch=branch)
+            self.assertEqual(sheath.edge_potential_v, 0)
+            self.assertAlmostEqual(sheath.wall_potential_v, root.surface_potential_v, delta=2e-5)
+            self.assertAlmostEqual(sheath.minimum_potential_v, root.minimum_potential_v, delta=2e-5)
+            self.assertAlmostEqual(sheath.electron_normalization, root.ambient_electron_density_m3 / DENSITY, delta=1e-6)
+            self.assertEqual(sheath.minimum_potential_v < sheath.wall_potential_v, branch == "A")
 
     def test_inputs(self):
         with self.assertRaises(ValueError):
