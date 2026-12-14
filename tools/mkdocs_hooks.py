@@ -31,7 +31,7 @@ ALERT = re.compile(r"^>\s*\[!(?P<kind>[A-Z]+)\]\s*$")
 INLINE_MATH = re.compile(r"\$`(.+?)`\$")
 LINK = re.compile(r"(?P<head>\]\()(?P<target>[^)\s]+)(?P<tail>\))")
 EXTERNAL = re.compile(r"^(?:[a-z][a-z0-9+.-]*:|#|/)", re.IGNORECASE)
-HOME_WIDGET = '<div class="sm-widget" data-widget="zhao-populations"></div>\n'
+HOME_WIDGET = '<div class="sm-widget" data-widget="steady-populations"></div>\n'
 
 
 def on_files(files, config):
@@ -45,9 +45,11 @@ def on_page_markdown(markdown, page, config, files):
     if page.file.src_uri == "index.md":
         page.edit_url = f"{repository}/edit/{BRANCH}/README.md"
         markdown = _rewrite_links(markdown, repository, base="")
-        # The home page shows the particle view of the Type A/B/C profiles next to their figure.
-        markdown = re.sub(r"^(.*figures/sheath_profiles\.png.*)$", r'\1\n\n' + HOME_WIDGET, markdown, count=1,
-                          flags=re.MULTILINE)
+        # The home page shows the particle view of the inner layers next to the figure of their potential.
+        markdown, placed = re.subn(r"^(.*figures/steady_layer_types\.png.*)$", r'\1\n\n' + HOME_WIDGET, markdown,
+                                   count=1, flags=re.MULTILINE)
+        if not placed:
+            raise ValueError("README.md has no steady_layer_types.png line to place the home widget after")
     else:
         markdown = _rewrite_links(markdown, repository, base=posixpath.join("docs", posixpath.dirname(page.file.src_uri)))
     return _render_github_syntax(markdown)

@@ -278,10 +278,10 @@ def structure(output):
     panel_title(inner, "内層（太陽風 12 eV、放出 2.2 eV）")
 
     disk = solve_steady_disk(wind(), emission(36.0))
-    tilted = solve_steady_sphere(wind(), emission(36.0), solar_cosine=0.5)
+    overhead = solve_steady_sphere(wind(), emission(36.0), solar_cosine=1.0)
     z = np.geomspace(0.1, 3e8, 900)
-    for sheath, color, line, width, label in ((strong, BLUE, "-", 2.6, "球の昼側、天頂角 0°"),
-                                              (tilted, BLUE, "--", 2.0, "球の昼側、天頂角 60°"),
+    for sheath, color, line, width, label in ((strong, BLUE, "-", 2.6, "球の昼側、天頂角 45°（既定）"),
+                                              (overhead, BLUE, "--", 2.0, "球の昼側、天頂角 0°"),
                                               (disk, GREEN, ":", 2.4, "円板")):
         outer.plot(z, sheath.profile_at(z).potential_v, color=color, ls=line, lw=width, label=label)
     outer.axvline(R, color=GRID, lw=1)
@@ -335,7 +335,7 @@ def edge(output):
 def exterior(output):
     """Projected overlap of single modes and the exterior recovery for the sphere and the disk."""
     sheath = solve_steady_sphere(wind(), emission(36.0))
-    tilted = solve_steady_sphere(wind(), emission(36.0), solar_cosine=0.5)
+    overhead = solve_steady_sphere(wind(), emission(36.0), solar_cosine=1.0)
     disk = solve_steady_disk(wind(), emission(36.0))
     fig, (overlap, recovery) = plt.subplots(1, 2, figsize=(11.8, 4.8))
     fig.subplots_adjust(left=0.07, right=0.975, top=0.80, bottom=0.15, wspace=0.24)
@@ -352,11 +352,11 @@ def exterior(output):
     overlap.plot([], [], color=MUTED, ls="--", lw=2.0, label="円板")
     overlap.set(xlim=(0, 6), ylim=(0, 1.02), xlabel=r"端からの高さ $h/R$", ylabel=r"日照面の上に残る割合 $P_s(h)$")
     overlap.legend(frameon=False, fontsize=10.5, loc="upper right", labelcolor=INK)
-    panel_title(overlap, "1 つのモードの投影")
+    panel_title(overlap, "1 つの前線の投影")
 
     heights = np.linspace(0.0, 12.0, 601) * R
-    for model, color, line, label in ((sheath, BLUE, "-", "球の昼側、天頂角 0°"),
-                                      (tilted, BLUE, "--", "球の昼側、天頂角 60°"),
+    for model, color, line, label in ((sheath, BLUE, "-", "球の昼側、天頂角 45°（既定）"),
+                                      (overhead, BLUE, "--", "球の昼側、天頂角 0°"),
                                       (disk, GREEN, "-", "円板")):
         values = np.array([model.exterior_voltage_at(x) for x in heights])
         recovery.plot(heights / R, values, color=color, ls=line, lw=2.0, label=label)
@@ -407,7 +407,7 @@ def similarity(output):
     """Similarity profiles of the exterior above layers without and with returned emitted electrons."""
     fig, (rising, falling) = plt.subplots(1, 2, figsize=(11.8, 4.8))
     fig.subplots_adjust(left=0.07, right=0.975, top=0.80, bottom=0.15, wspace=0.24)
-    heading(fig, "相似な外側の電位：端から風まで", y=0.93)
+    heading(fig, "非線形の外側の電位：端から風まで", y=0.93)
 
     def curve(axis, temperature_ev, current_ua_m2, color, line, label):
         result = solve_steady_exterior(wind(temperature_ev), emission(current_ua_m2))

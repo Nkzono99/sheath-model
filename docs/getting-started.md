@@ -23,16 +23,16 @@
 fpm run --example steady_sphere
 ```
 
-遠方の太陽風（電子 12 eV・400 km/s、イオン 10 eV、20 cm⁻³）の下で 36 µA/m² の光電子（2.2 eV）を放出する月の昼側を、既定の幾何（月の半径、横流れ 330.9 km/s、太陽天頂）で解き、次の出力を得ます。
+遠方の太陽風（電子 12 eV・400 km/s、イオン 10 eV、20 cm⁻³）の下で 36 µA/m² の光電子（2.2 eV）を放出する月の昼側を、既定の幾何（月の半径、横流れ 330.9 km/s、太陽天頂角 45°）で解き、次の出力を得ます。
 
 ```text
 wall    3.787 V, valley   -4.511 V at   9.55 m, edge   -4.005 V
-potential [V] at 0 m, valley, 100 m, 100 km, 10^4 km:    3.787   -4.511   -4.004   -3.963   -0.717
+potential [V] at 0 m, valley, 100 m, 100 km, 10^4 km:    3.787   -4.511   -4.004   -3.950   -0.433
 ```
 
-壁は正で、9.55 m の高さに電位の谷（Type A）があり、その上の準中性の端は約 −4 V です。高さ 100 km でも端の電位に近く、月半径の程度の高さ（10⁴ km で −0.72 V）にかけて遠方の 0 V へ戻ります。ソースコードは [example/steady_sphere.f90](../example/steady_sphere.f90)、呼び出しの詳細は [Fortran API 第 9 節](fortran-api.md#steady-connection) です。
+壁は正で、9.55 m の高さに電位の谷（Type A）があり、その上の準中性の端は約 −4 V です。高さ 100 km でも端の電位に近く、月半径の程度の高さ（10⁴ km で −0.43 V）にかけて遠方の 0 V へ戻ります。ソースコードは [example/steady_sphere.f90](../example/steady_sphere.f90)、呼び出しの詳細は [Fortran API 第 9 節](fortran-api.md#steady-connection) です。
 
-球の解は、既定では内層（壁から準中性の端まで）も外側も、線形の端の条件（外側の応答を風のまわりで線形化したもの）で解きます。内層だけを解く `solve_steady_layer` は、既定では端に入る電子を未擾乱の風までたどる非線形の条件を使い、同じ入力で壁 3.912 V、谷 −4.324 V、端 −3.603 V を返します（[端の条件](model/steady/inner-layer.md#steady-edge-condition)。実行例 `steady_wall_scan` の最初の行）。球と円板も `exterior = 'nonlinear'` を指定すると、この内層と、それに続く相似な外側で解きます。風が冷たく、壁が最高電位になる条件（Type B）はこちらでだけ解けます（実行例 `steady_cold_wind`、[相似な外側](model/steady/exterior.md#steady-similarity)）。[粒子シミュレータとの結合](coupling.md#steady-coupling) の既定の外部解もこの内層です。
+球の解は、既定では内層（壁から準中性の端まで）も外側も、線形の端の条件（外側の応答を風のまわりで線形化したもの）で解きます。内層だけを解く `solve_steady_layer` は、既定では端に入る電子を未擾乱の風までたどる非線形の条件を使い、同じ入力で壁 3.912 V、谷 −4.324 V、端 −3.603 V を返します（[端の条件](model/steady/inner-layer.md#steady-edge-condition)。実行例 `steady_wall_scan` の最初の行）。球と円板も `exterior = 'nonlinear'` を指定すると、この内層と、それに続く非線形の外側（高さ ÷ 経過時間だけで決まる電位）で解きます。風が冷たく、壁が最高電位になる条件（Type B）はこちらでだけ解けます（実行例 `steady_cold_wind`、[非線形の外側](model/steady/exterior.md#steady-nonlinear-exterior)）。[粒子シミュレータとの結合](coupling.md#steady-coupling) の既定の外部解もこの内層です。
 
 #### Zhao モデルの計算
 
@@ -163,7 +163,7 @@ print(sheath.profile_at([0.0, 100.0, 1e5, 1e7]).potential_v)
 ```
 
 - 遠方の風は電子が Maxwell 分布の和で、中性かつ電流 0（電子のドリフトの流束がイオンの流束に等しい）である必要があります。
-- 放出の流束は表面の実面積あたりで、太陽天頂角による減衰を含めて与えます。`solar_cosine`（既定 1）は外側の幾何だけを変えます（[既定の幾何](model/steady/index.md#steady-defaults)）。
+- 放出の流束は表面の実面積あたりで、太陽天頂角による減衰を含めて与えます。`solar_cosine`（既定 cos 45°）は外側の幾何だけを変えます（[既定の幾何](model/steady/index.md#steady-defaults)）。
 - 内層だけを解くには `solve_steady_layer(wind, emission)` を使います。端の条件は引数 `exterior` で選び、既定の `"nonlinear"` では壁 3.912 V、谷 −4.324 V、端 −3.603 V、`sheath.layer` と同じ `"linear"` では壁 3.787 V、谷 −4.511 V、端 −4.005 V です。
 - 返る量と関数の一覧は [Python API Part 1](python-api.md#steady-connection) です。
 

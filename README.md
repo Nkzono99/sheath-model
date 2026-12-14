@@ -15,17 +15,21 @@
 | **遠方の電子分布を固定して調べる** | **固定入射モデル**：遠方 0 V の電子分布（複数 Maxwell・$`\kappa`$ 分布）の密度をそのまま固定する | 谷底での分岐判定（Type A / B の境界）、上端 0 V の有限箱解、電子が遠方の分布へ入れ替わる準中性の外側領域付きプロファイル（入れ替わり方は滞在時間比例・距離比例・数を保存する置換から選択、Maxwell・bin 放出源、枝の省略可）。<br>・零電流<br>・壁電位指定（壁電流が出力） | **Fortran**：全機能<br>**Python**：零電流 | [固定入射モデル](docs/model/fixed/index.md#fixed-reservoir) |
 | **PIC 等の粒子シミュレータと結合する** | **Matching Plane 結合**：計算領域の上端面（$`z = 0`$）を外側のシース（定常接続モデル（既定）、Zhao モデル、固定入射モデル）に接続する | 面の電位・電場・粒子注入／反射条件、流出電子スペクトルからの放出源構築、零電流反復・電場電流の候補選択・checkpoint | **Fortran** | [シミュレータ結合](docs/coupling.md) |
 
-## 計算例（Type A / B / C）
+## 定常接続モデルの構成と計算例
 
-電子放出の強さや入射条件により、Zhao モデルの電位プロファイルは次の 3 種類（**Type A / B / C**）に分かれます。
+既定の定常接続モデルは、尺度の違う 2 つの領域をつなぎます。壁から準中性の端までの **内層**（Debye 長の程度。下の例では約 10 m）は Poisson 方程式で解き、端から遠方の風までの **外側**（天体の半径の程度）は、磁力線に沿って動く電子と、面の上を横切る太陽風の流れで決めます。
 
-- **Type A**（非単調）：境界と上流の間に電位の極小（谷）$`\phi_{\min} < \min(\phi_H, 0)`$ を持つ
-- **Type B**（単調減少）：正の境界電位 $`\phi_H > 0`$ から上流 0 V へ単調に下がる
-- **Type C**（単調増加）：負の境界電位 $`\phi_H < 0`$ から上流 0 V へ単調に上がる
+![定常接続モデルの模式図。左は横流れと磁力線の面で、日照面の風上の端から扇形に広がる外側と、日照面のすぐ上の薄い内層。右は磁力線に沿った電位で、壁から谷へ下がり、端の電位に乗ってから遠方の風の 0 V へ戻る。](docs/figures/steady_connection_schematic.png)
 
-[![Type A は内部に電位の極小を持ち、Type B と C は境界から上流へ単調に変化する。上段が電位、下段が電場。](docs/figures/sheath_profiles.png)](docs/figures/sheath_profiles.pdf)
+内層の電位の形は、風の電子温度と放出の強さで次の 3 種類（**Type A / B / C**）に分かれます。
 
-> 計算条件・CSV データ・解の Type マップは [図と計算例](docs/examples.md) を参照してください。
+- **Type A**：内層の中に電位の極小（谷）がある。谷を越えられない放出電子は壁へ戻る
+- **Type B**：壁が最高で、端へ向けて単調に下がる。風の電子が冷たいときの形
+- **Type C**：壁が最低で、端へ向けて単調に上がる。放出が弱いときの形
+
+![定常接続モデルの内層の 3 つの形。上段は電位で、Type A は壁から谷へ下がって端の電位へ戻り、Type B は壁が最高で端へ下がり、Type C は壁が最低で端へ上がる。下段は電子とイオンの密度で、壁の近くで電子とイオンの密度が違い、端で等しくなる。](docs/figures/steady_layer_types.png)
+
+> 太陽風 20 cm⁻³・400 km/s と 2.2 eV の放出での内層の解で、上段が電位（遠方の風が 0 V）、下段が遠方の風の密度で割った密度です。Type A と C は風の電子 12 eV（線形の端の条件）、Type B は 3 eV（非線形の端の条件）で解いています。端の電位は、この先、月半径の程度の高さをかけて 0 V へ戻ります（[定常接続モデル](docs/model/steady/index.md#steady-connection)）。条件ごとの形は [型マップ](docs/examples.md#steady-maps)、Zhao モデルと固定入射モデルの図は [図と計算例](docs/examples.md) にあります。
 
 ## クイックスタート
 
@@ -51,7 +55,7 @@ print(f"wall {layer.wall_potential_v:.3f} V, valley {layer.minimum_potential_v:.
 # -> wall 3.787 V, valley -4.511 V, edge -4.005 V
 ```
 
-Zhao モデルで上の図の Type A（太陽高度 60°、無ドリフト）を解く例です（[examples/fixed_entry.py](examples/fixed_entry.py) も同じモデルの例です）。
+Zhao モデルで Type A（太陽高度 60°、無ドリフト）を解く例です（[examples/fixed_entry.py](examples/fixed_entry.py) も同じモデルの例です）。
 
 ```python
 from sheath_model import ZhaoParams, SheathSolver

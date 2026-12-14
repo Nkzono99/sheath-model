@@ -356,15 +356,19 @@ class SteadyDiskTests(unittest.TestCase):
         self.assertEqual(self.sphere.profile_at(0.).cell_charge_c_m3.size, 0)
 
     def test_default_geometry(self):
-        # Lunar radius, the E x B drift of a 468 km/s wind at 45 degrees, and the Sun at the zenith.
+        # Lunar radius, and one 468 km/s wind from the Sun at 45 degrees to the field: its E x B drift, and the
+        # Sun 45 degrees from the zenith where the normal is along the field.
         self.assertEqual(STEADY_DEFAULT_RADIUS_M, 1737.4e3)
         self.assertAlmostEqual(STEADY_DEFAULT_TRANSVERSE_SPEED_MPS, 468e3*math.sin(math.pi/4), delta=1.e-9)
-        self.assertEqual(STEADY_DEFAULT_SOLAR_COSINE, 1.)
+        self.assertAlmostEqual(STEADY_DEFAULT_SOLAR_COSINE, math.cos(math.pi/4), delta=1.e-15)
+        self.assertAlmostEqual(math.hypot(STEADY_DEFAULT_TRANSVERSE_SPEED_MPS/468e3, STEADY_DEFAULT_SOLAR_COSINE), 1.,
+                               delta=1.e-15)
         sphere = solve_steady_sphere(self.wind, self.source)
         self.assertEqual((sphere.radius_m, sphere.transverse_speed_mps, sphere.solar_cosine),
-                         (STEADY_DEFAULT_RADIUS_M, STEADY_DEFAULT_TRANSVERSE_SPEED_MPS, 1.))
+                         (STEADY_DEFAULT_RADIUS_M, STEADY_DEFAULT_TRANSVERSE_SPEED_MPS, STEADY_DEFAULT_SOLAR_COSINE))
         explicit = solve_steady_sphere(self.wind, self.source, radius_m=1737.4e3,
-                                       transverse_speed_mps=STEADY_DEFAULT_TRANSVERSE_SPEED_MPS, solar_cosine=1.)
+                                       transverse_speed_mps=STEADY_DEFAULT_TRANSVERSE_SPEED_MPS,
+                                       solar_cosine=math.sqrt(.5))
         self.assertEqual(sphere.profile_at([0., 1.e5]).potential_v.tolist(),
                          explicit.profile_at([0., 1.e5]).potential_v.tolist())
         disk = solve_steady_disk(self.wind, self.source)

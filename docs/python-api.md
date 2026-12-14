@@ -2,7 +2,7 @@
 
 Python パッケージ `sheath_model` は NumPy / SciPy による独立実装で、次の **3 つの物理モデル** と補助計算を提供します。
 
-1. **定常接続モデル**（既定）：`solve_steady_layer` による内層（壁・谷・端の電位）、`solve_steady_exterior` による端から風までの相似な外側、`solve_steady_sphere` / `solve_steady_disk` による球の昼側・円板の上の壁から遠方までの電位、`solve_steady_at_wall` による壁電位を指定した内層
+1. **定常接続モデル**（既定）：`solve_steady_layer` による内層（壁・谷・端の電位）、`solve_steady_exterior` による端から風までの非線形の外側（高さ ÷ 経過時間だけで決まる電位）、`solve_steady_sphere` / `solve_steady_disk` による球の昼側・円板の上の壁から遠方までの電位、`solve_steady_at_wall` による壁電位を指定した内層
 2. **Zhao モデル**（$`J_z = 0`$）：`SheathSolver` による平衡解・プロファイル・局所流束・1 次元速度分布（VDF）・解マップ
 3. **固定入射モデル（Fixed-Reservoir）**：遠方 0 V の電子分布を固定した分岐判定・有限箱・準中性外側領域付きプロファイル
 4. **補助計算**：定常の仮定の検査と時間依存の平面、斜め磁場と三次元の幾何
@@ -54,7 +54,7 @@ Python パッケージ `sheath_model` は NumPy / SciPy による独立実装で
 
 ## Part 1：定常接続モデル（既定）
 
-日照面の上の定常シースを、磁化された外側を通して太陽風へつなぐモデルです（物理と仮定は [物理モデル：定常接続モデル](model/steady/index.md#steady-connection)）。壁から準中性の端までの内層は `solve_steady_layer` が解き、`solve_steady_exterior` は端から風までの相似な外側を、`solve_steady_sphere` / `solve_steady_disk` は球の昼側・円板の幾何で、端から遠方までの外側を加えます。`solve_steady_at_wall` は、零電流解の外側を固定したまま、壁電位を指定した内層を解きます。同じ物理・既定値の Fortran 版は [Fortran API 第 9 節](fortran-api.md#steady-connection) です。
+日照面の上の定常シースを、磁化された外側を通して太陽風へつなぐモデルです（物理と仮定は [物理モデル：定常接続モデル](model/steady/index.md#steady-connection)）。壁から準中性の端までの内層は `solve_steady_layer` が解き、`solve_steady_exterior` は端から風までの非線形の外側（高さ ÷ 経過時間だけで決まる電位）を、`solve_steady_sphere` / `solve_steady_disk` は球の昼側・円板の幾何で、端から遠方までの外側を加えます。`solve_steady_at_wall` は、零電流解の外側を固定したまま、壁電位を指定した内層を解きます。同じ物理・既定値の Fortran 版は [Fortran API 第 9 節](fortran-api.md#steady-connection) です。
 
 ### 計算例
 
@@ -76,12 +76,12 @@ layer = solve_steady_layer(wind, emission)        # 端の条件は既定の "no
 print(f"Type {layer.branch}: wall {layer.wall_potential_v:.3f} V, valley {layer.minimum_potential_v:.3f} V "
       f"at {layer.minimum_height_m:.2f} m, edge {layer.edge_potential_v:.3f} V")
 
-sheath = solve_steady_sphere(wind, emission)      # 月の半径・横流れ 330.9 km/s・太陽天頂
+sheath = solve_steady_sphere(wind, emission)      # 月の半径・横流れ 330.9 km/s・太陽天頂角 45°
 profile = sheath.profile_at([0.0, sheath.layer.minimum_height_m, 100.0, 1e5, 1e7])
 print(sheath.layer.exterior, profile.potential_v)
 ```
 
-内層は Type A で、壁 3.912 V、谷 −4.324 V（9.12 m）、端 −3.603 V です。球の解は、線形の端の条件で解いた内層（`sheath.layer.exterior` が `"linear"`。壁 3.787 V、谷 −4.511 V、端 −4.005 V）の上に外側を作り、`profile.potential_v` は順に約 3.787、−4.511、−4.004、−3.963、−0.717 V です。高さ 100 km でも端の電位に近く、月半径の程度の高さ（10⁴ km で −0.72 V）にかけて 0 V へ戻ります。2 つの端の条件の違いは [端の条件](model/steady/inner-layer.md#steady-edge-condition) にあります。
+内層は Type A で、壁 3.912 V、谷 −4.324 V（9.12 m）、端 −3.603 V です。球の解は、線形の端の条件で解いた内層（`sheath.layer.exterior` が `"linear"`。壁 3.787 V、谷 −4.511 V、端 −4.005 V）の上に外側を作り、`profile.potential_v` は順に約 3.787、−4.511、−4.004、−3.950、−0.433 V です。高さ 100 km でも端の電位に近く、月半径の程度の高さ（10⁴ km で −0.43 V）にかけて 0 V へ戻ります。2 つの端の条件の違いは [端の条件](model/steady/inner-layer.md#steady-edge-condition) にあります。
 
 風が冷たいと、壁が最高の Type B になります。同じ放出で、風の電子を 3 eV にした例です。
 
@@ -112,7 +112,7 @@ sheath = solve_steady_sphere(cold, emission, exterior="nonlinear")
 print(sheath.profile_at([0.0, 100.0, 1e5, 1e6, 1e7, 1e8]).potential_v)
 ```
 
-端（+0.194 V）の外で電位は風の電位より 8.0 mV 低い点まで下がり、そこから 0 V へ戻ります。最低点は高さ ÷ 経過時間が 1453 km/s（風の熱速度の 2 倍）の所で、誤差の指標は順に $`1.3 \times 10^{-5}`$、0.35 mV、$`8.7 \times 10^{-5}`$ です。外側の軌道が端へ戻す放出電子の速さの上限は 84.0 km/s で、内層の 84.2 km/s と 0.3 % で合います（[相似な外側](model/steady/exterior.md#steady-similarity)）。月の上の電位は、高さ 0、100 m、100 km、10³ km、10⁴ km、10⁵ km で 9.744、0.194、0.186、0.119、−0.003、0 V です。どちらの呼び出しも内層を解き直すので、この例は合わせて 20 s ほどかかります。
+端（+0.194 V）の外で電位は風の電位より 8.0 mV 低い点まで下がり、そこから 0 V へ戻ります。最低点は高さ ÷ 経過時間が 1453 km/s（風の熱速度の 2 倍）の所で、誤差の指標は順に $`1.3 \times 10^{-5}`$、0.35 mV、$`8.7 \times 10^{-5}`$ です。外側の軌道が端へ戻す放出電子の速さの上限は 84.0 km/s で、内層の 84.2 km/s と 0.3 % で合います（[非線形の外側](model/steady/exterior.md#steady-nonlinear-exterior)）。月の上の電位は、高さ 0、100 m、100 km、10³ km、10⁴ km、10⁵ km で 9.744、0.194、0.176、0.067、−0.002、0 V です。どちらの呼び出しも内層を解き直すので、この例は合わせて 20 s ほどかかります。
 
 ### 入力
 
@@ -126,8 +126,8 @@ print(sheath.profile_at([0.0, 100.0, 1e5, 1e6, 1e7, 1e8]).potential_v)
 | 関数 | 動作と引数 |
 | --- | --- |
 | `solve_steady_layer(reservoir, emission, *, exterior="nonlinear") -> InnerLayer` | 壁から準中性の端までの零電流の内層。`exterior` は端に入ってくる電子の条件（[端の条件](model/steady/inner-layer.md#steady-edge-condition)）で、`"nonlinear"`（既定）は端に入る風の電子の軌道を未擾乱の風までたどり、天体の幾何も横流れの速さも含まない。`"linear"` は外側の定常な線形応答。形（Type A：内層の中に谷、Type C：壁が最低、Type B：壁が最高）は [形の判定](model/steady/inner-layer.md#steady-branch-decision) の順に解き、Type B は `"nonlinear"` だけにある |
-| `solve_steady_exterior(reservoir, emission) -> SteadyExterior` | 非線形の条件の内層と、それに続く相似な外側（[相似な外側](model/steady/exterior.md#steady-similarity)）。端から未擾乱の風までの電位を、高さ ÷ 経過時間の関数として返す。`emission` は `MaxwellianEmission` に限る。幾何を取らない |
-| `solve_steady_sphere(reservoir, emission, *, radius_m=STEADY_DEFAULT_RADIUS_M, transverse_speed_mps=STEADY_DEFAULT_TRANSVERSE_SPEED_MPS, solar_cosine=STEADY_DEFAULT_SOLAR_COSINE, exterior="linear") -> SteadySheath` | 半径 `radius_m` [m] の球の昼側。`transverse_speed_mps` [m/s] は磁場に垂直な風の速さ（$`\mathbf E\times\mathbf B`$ ドリフト）、`solar_cosine` は代表地点の太陽天頂角の余弦 $`0 < \mu \le 1`$。磁場を代表地点の法線に取り、その面へ投影した太陽の方向を風上とする。`exterior` は内層の端の条件と、それに続く外側：`"linear"`（既定）は線形のモードの和、`"nonlinear"` は相似な外側を日照面で平均したもの（`MaxwellianEmission` に限る。[日照面の投影](model/steady/exterior.md#steady-projection)） |
+| `solve_steady_exterior(reservoir, emission) -> SteadyExterior` | 非線形の条件の内層と、それに続く非線形の外側（[非線形の外側](model/steady/exterior.md#steady-nonlinear-exterior)）。端から未擾乱の風までの電位を、高さ ÷ 経過時間の関数として返す。`emission` は `MaxwellianEmission` に限る。幾何を取らない |
+| `solve_steady_sphere(reservoir, emission, *, radius_m=STEADY_DEFAULT_RADIUS_M, transverse_speed_mps=STEADY_DEFAULT_TRANSVERSE_SPEED_MPS, solar_cosine=STEADY_DEFAULT_SOLAR_COSINE, exterior="linear") -> SteadySheath` | 半径 `radius_m` [m] の球の昼側。`transverse_speed_mps` [m/s] は磁場に垂直な風の速さ（$`\mathbf E\times\mathbf B`$ ドリフト）、`solar_cosine` は代表地点の太陽天頂角の余弦 $`0 < \mu \le 1`$。磁場を代表地点の法線に取り、その面へ投影した太陽の方向を風上とする。`exterior` は内層の端の条件と、それに続く外側：`"linear"`（既定）は線形のモードの和、`"nonlinear"` は非線形の外側を日照面で平均したもの（`MaxwellianEmission` に限る。[日照面の投影](model/steady/exterior.md#steady-projection)） |
 | `solve_steady_disk(reservoir, emission, *, radius_m=STEADY_DEFAULT_RADIUS_M, transverse_speed_mps=STEADY_DEFAULT_TRANSVERSE_SPEED_MPS, exterior="linear") -> SteadySheath` | 半径 `radius_m` の一様な円板。外側は円板の面平均。`exterior` は球と同じ |
 
 半径と横流れの速さは正の有限値です。球・円板の既定値の定数は次のとおりです（理由は [既定の幾何](model/steady/index.md#steady-defaults)）。
@@ -136,11 +136,11 @@ print(sheath.profile_at([0.0, 100.0, 1e5, 1e6, 1e7, 1e8]).potential_v)
 | --- | --- |
 | `STEADY_DEFAULT_RADIUS_M` | `1737.4e3`（月の半径） |
 | `STEADY_DEFAULT_TRANSVERSE_SPEED_MPS` | `468e3 * sqrt(0.5)` ≈ 330.9 km/s（468 km/s の風が 45° の磁場を横切る $`\mathbf E\times\mathbf B`$ ドリフト） |
-| `STEADY_DEFAULT_SOLAR_COSINE` | `1.0`（太陽天頂） |
+| `STEADY_DEFAULT_SOLAR_COSINE` | cos 45° ≈ `0.7071`（横流れと同じ配置で、磁場が法線になる地点の太陽天頂角 45°） |
 
 ### 内層の結果（`InnerLayer`）
 
-`solve_steady_layer` の戻り値で、球・円板の解では `SteadySheath.layer`、相似な外側の解では `SteadyExterior.layer` です。電位は遠方の風を 0 V とし、速度はすべて壁へ向かう向きを正とする大きさです。
+`solve_steady_layer` の戻り値で、球・円板の解では `SteadySheath.layer`、非線形の外側の解では `SteadyExterior.layer` です。電位は遠方の風を 0 V とし、速度はすべて壁へ向かう向きを正とする大きさです。
 
 | 属性 | 単位・意味 |
 | --- | --- |
@@ -152,11 +152,11 @@ print(sheath.profile_at([0.0, 100.0, 1e5, 1e6, 1e7, 1e8]).potential_v)
 | `ion_density_change` | 得た電位を定常のイオン流体に戻したときの最大 $`\lvert n_i/n_0 - 1\rvert`$（[イオン](model/steady/inner-layer.md#steady-ions)） |
 | `inward_speed_mps`, `speed_weights_mps`, `inward_vdf_s_m4` | 端で壁へ向かう分布の求積の速さ [m/s]、重み [m/s]、分布 [s m⁻⁴] |
 | `wind_inward_speed_mps` | 各節点に入る軌道の、未擾乱の風での速さ [m/s]。`"linear"` では端の擾乱の 1 次まで。Type B では、戻ってきた放出電子の節点（速さが `returned_speed_mps` 未満）は NaN で、風の節点は負（風の中で壁から遠ざかっていた）になりうる |
-| `similarity_minimum_excluded` | `"nonlinear"` の Type A でだけ行う判定。高さと時刻の比だけで決まる、滑らかで準中性の外側を仮定したとき、端と風の途中に全域の最低点を置けないと数値的に判定すると `True`。`False` は判定保留で、判定しない場合も `False`（[相似な外側の検査](model/steady/checks.md#steady-similarity-checks)） |
+| `similarity_minimum_excluded` | `"nonlinear"` の Type A でだけ行う判定。高さと時刻の比だけで決まる、滑らかで準中性の外側を仮定したとき、端と風の途中に全域の最低点を置けないと数値的に判定すると `True`。`False` は判定保留で、判定しない場合も `False`（[非線形の外側の検査](model/steady/checks.md#steady-nonlinear-checks)） |
 | `z_m`, `potential_v`, `electric_field_v_m` | 壁から端の手前までの非等間隔の高さ [m]、電位 [V]、外向き電場 [V/m]。壁・谷を含み、最後の点は端との差が谷と端の差の $`10^{-4}`$（Type B では壁と端の差の $`10^{-3}`$）の高さ |
 | `electron_density_m3`, `emitted_electron_density_m3` | 同じ高さでの全電子密度と、そのうち壁から出た電子の密度 [m⁻³] |
 
-### 相似な外側の結果（`SteadyExterior`）
+### 非線形の外側の結果（`SteadyExterior`）
 
 `solve_steady_exterior` の戻り値で、`exterior="nonlinear"` の球・円板の解では `SteadySheath.similarity` です。
 
@@ -165,12 +165,12 @@ print(sheath.profile_at([0.0, 100.0, 1e5, 1e6, 1e7, 1e8]).potential_v)
 | `layer` | 内層（`InnerLayer`、`exterior` は `"nonlinear"`） |
 | `speed_mps`, `potential_v` | 高さ ÷ 経過時間の節点 [m/s]（先頭の 0 が端、最後が未擾乱の風）と、そこでの電位 [V]（遠方の風が 0 V。先頭は端の電位、最後は 0）。節点の間は直線。28 点、戻ってきた放出電子のある Type B の上では 35 点 |
 | `minimum_potential_v`, `minimum_speed_mps` | 外側の最も低い節点の電位 [V] と位置 [m/s]。端が最低なら端の電位と 0。内層の谷は含まないので、壁から風までの最低点は `layer.minimum_potential_v` との低いほう |
-| `returned_speed_mps` | 外側の軌道が端へ戻す放出電子の速さの上限 [m/s]。端が最低なら 0。内層の `layer.returned_speed_mps` とは別に求めた値で、Type A との境の近くでは節点の間隔より小さくなって合わない（[相似な外側](model/steady/exterior.md#steady-similarity)） |
+| `returned_speed_mps` | 外側の軌道が端へ戻す放出電子の速さの上限 [m/s]。端が最低なら 0。内層の `layer.returned_speed_mps` とは別に求めた値で、Type A との境の近くでは節点の間隔より小さくなって合わない（[非線形の外側](model/steady/exterior.md#steady-nonlinear-exterior)） |
 | `density_error` | 全ての節点（風の電位に固定した最後の節点を含む）での $`\lvert n_e/n_0 - 1\rvert`$ の最大 |
 | `pressure_error_v` | 節点での、電位と電子の法線圧力のつり合い $`\lvert \phi - T(P - P_\infty)\rvert`$ の最大 [V] |
 | `edge_mismatch` | 内層が解いた端の入射分布と、外側の軌道をたどって得た入射分布の差の絶対値を速さで積分し、入射密度で割った量 |
 
-誤差の 3 つは当てはめの残差で、解ごとに確かめます。`density_error` が $`5 \times 10^{-3}`$、`pressure_error_v` が風の温度の $`10^{-2}`$ を超える当てはめは返さず、`ArithmeticError` になります。当てはめの反復は電位が動かなくなったところで終わり、そこが残差の最小である保証はありません。
+誤差の 3 つは最小二乗で残った残差で、解ごとに確かめます。`density_error` が $`5 \times 10^{-3}`$、`pressure_error_v` が風の温度の $`10^{-2}`$ を超える解は返さず、`ArithmeticError` になります。最小二乗の反復は電位が動かなくなったところで終わり、そこが残差の最小である保証はありません。
 
 ### 球・円板の結果（`SteadySheath`）
 
@@ -178,9 +178,9 @@ print(sheath.profile_at([0.0, 100.0, 1e5, 1e6, 1e7, 1e8]).potential_v)
 | --- | --- |
 | `radius_m`, `transverse_speed_mps`, `solar_cosine` | 解いた幾何。円板では `solar_cosine` は `None` |
 | `layer` | 内層（`InnerLayer`。`exterior` は球・円板に指定した端の条件）。壁・谷・端の電位は幾何に依らない |
-| `similarity` | `exterior="nonlinear"` で解いたときの相似な外側（`SteadyExterior`）。`"linear"` では `None` |
+| `similarity` | `exterior="nonlinear"` で解いたときの非線形の外側（`SteadyExterior`）。`"linear"` では `None` |
 | `outward_speed_mps`, `outward_weights_mps`, `outward_vdf_s_m4` | 端で外へ出る分布の求積の速さ [m/s]（正）、重み [m/s]、分布 [s m⁻⁴]。$`\sum`$ 重み × 分布が外向きの電子の密度。`"nonlinear"` では長さ 0 |
-| `mode_voltage_v` | 外へ出るモードごとの符号付き電圧 [V]（求積の重みを含む）。和が端の電位。`"nonlinear"` では、相似な外側の折れ線の各区間を 4 点の Gauss 求積で速さごとに分けた電圧 |
+| `mode_voltage_v` | 外へ出るモードごとの符号付き電圧 [V]（求積の重みを含む）。和が端の電位。`"nonlinear"` では、非線形の外側の折れ線の各区間を 4 点の Gauss 求積で速さごとに分けた電圧 |
 | `mode_reach_m` | 各モードが日照面の上に届く高さの上限 [m]（[投影幅 $`L_s`$](model/steady/exterior.md#steady-projection)） |
 | `potential_integral_vm` | 外側の電位を端から無限遠まで高さで積分した値 [V m]（内層を除く） |
 | `field_bounds_v_m` | 全ての高さでの外側の電場の下限と上限 [V/m]（[外側の検査](model/steady/exterior.md#steady-checks)） |
@@ -232,7 +232,7 @@ Type A が 1 つ返り、谷 −5.951 V、上端 −4.737 V（中性）、壁の
 
 ### 投影の重み
 
-別に求めた平面の相似解（区分一定の速度の区間ごとの値）を、日照面の投影で平均するための重みです。`solve_steady_exterior` の相似な外側は、`exterior="nonlinear"` の球・円板が同じ投影で平均するので、この重みを使う必要はありません。
+別に求めた、高さ ÷ 経過時間だけで決まる平面の解（区分一定の速度の区間ごとの値）を、日照面の投影で平均するための重みです。`solve_steady_exterior` の非線形の外側は、`exterior="nonlinear"` の球・円板が同じ投影で平均するので、この重みを使う必要はありません。
 
 | 関数 | 動作 |
 | --- | --- |
@@ -243,7 +243,7 @@ Type A が 1 つ返り、谷 −5.951 V、上端 −4.737 V（中性）、壁の
 
 ### 例外
 
-引数の型・範囲の不正（電流を持つ風、$`\kappa`$ 成分、正でない放出、`"nonlinear"`・`"linear"` 以外の `exterior`、相似な外側に渡した bin 源の放出、範囲外の幾何や高さ、有限でない壁電位、`solve_steady_at_wall` に渡した Type B の内層、`"nonlinear"` の球・円板の解での `exterior_at`）は `ValueError` です。内層の零電流解が見つからない、求積の次数で結果が変わる、外へ出るモードが端の分布やエネルギー流束を再現しない、といった場合は `ArithmeticError` です。相似な外側に渡した bin 源の放出は、内層を解く前に調べます。内層の解が見つからないときの文は、最初に棄却された候補の理由です。受理した内層の電位がイオンの流入を止めるときは、ほかの候補を試さずに `inner voltages block the assumed ion beam` です。反復がどの形にも届かなければ `no resolved layer from the edge conditions`、Type A・C の候補で端に入る軌道が風から直接来ていなければ `the incident branch folds or contains returning orbits`、Type B の当てはめの残差が許容値を超えれば `no layer with returned emitted electrons from the edge conditions` などになります。相似な外側の当てはめが終わらないか、誤差が許容値を超えると `no similarity profile of the exterior from this layer` です。`solve_steady_at_wall` は、指定した壁電位に内層がないとき例外を送出せず、空のタプルを返します。
+引数の型・範囲の不正（電流を持つ風、$`\kappa`$ 成分、正でない放出、`"nonlinear"`・`"linear"` 以外の `exterior`、非線形の外側に渡した bin 源の放出、範囲外の幾何や高さ、有限でない壁電位、`solve_steady_at_wall` に渡した Type B の内層、`"nonlinear"` の球・円板の解での `exterior_at`）は `ValueError` です。内層の零電流解が見つからない、求積の次数で結果が変わる、外へ出るモードが端の分布やエネルギー流束を再現しない、といった場合は `ArithmeticError` です。非線形の外側に渡した bin 源の放出は、内層を解く前に調べます。内層の解が見つからないときの文は、最初に棄却された候補の理由です。受理した内層の電位がイオンの流入を止めるときは、ほかの候補を試さずに `inner voltages block the assumed ion beam` です。反復がどの形にも届かなければ `no resolved layer from the edge conditions`、Type A・C の候補で端に入る軌道が風から直接来ていなければ `the incident branch folds or contains returning orbits`、Type B の戻ってきた電子の条件の残差が許容値を超えれば `no layer with returned emitted electrons from the edge conditions` などになります。非線形の外側の最小二乗が終わらないか、誤差が許容値を超えると `no similarity profile of the exterior from this layer` です。`solve_steady_at_wall` は、指定した壁電位に内層がないとき例外を送出せず、空のタプルを返します。
 
 ---
 
@@ -533,7 +533,7 @@ print("presheath:", outer.branch, f"phi_band={outer.band_potential_v:.3f} V, phi
 
 ## Part 4：定常の仮定の検査と時間発展
 
-定常の平面が成り立つための必要条件、相似な外側の検査、時間依存の平面の計算です（使い分けは [存在の検査と時間発展](model/steady/checks.md#steady-checks-family)）。Fortran 版は [Fortran API 第 10 節](fortran-api.md#steady-tools) です。
+定常の平面が成り立つための必要条件、非線形の外側の検査、時間依存の平面の計算です（使い分けは [存在の検査と時間発展](model/steady/checks.md#steady-checks-family)）。Fortran 版は [Fortran API 第 10 節](fortran-api.md#steady-tools) です。
 
 ### 定常平面の必要条件
 
@@ -549,13 +549,13 @@ print("presheath:", outer.branch, f"phi_band={outer.band_potential_v:.3f} V, phi
 
 `reservoir` は `FixedReservoir`、`emission` は `MaxwellianEmission` か `BinnedEmission`（`steady_outflow_above` は任意の `EmissionSpectrum`）です。入射電子をすべて集めてもイオンの流束に届かない入力では、`steady_density_lower_bound` と `steady_ion_reflection_bound` は `ArithmeticError` を送出します。
 
-### 相似な外側の検査
+### 非線形の外側の検査
 
 | 関数 | 動作と戻り値 |
 | --- | --- |
 | `similarity_drop_lower_bound(inward_speed_mps, wind_inward_speed_mps, wind_speed_error_mps, *, electron_mass_kg=m_e) -> float` | 電位が高さと時刻の比だけで決まる外側を仮定したときの、端から外側の最低点までの落差の下限 [V]。2〜4 点の単調増加の配列で、端での入射速度と、同じ軌道の未擾乱の風での速度 [m/s]（内向き正）を渡す。`wind_speed_error_mps` は風の側の各速度に許す絶対誤差。0 は除外しないことを表し、解の存在は示さない |
 
-2 つの速度の配列は、端の条件を `"nonlinear"` にした内層（[`InnerLayer`](#steady-connection)）の `inward_speed_mps` と `wind_inward_speed_mps` から、離れた節点を選んで作ります。同じ仮定のもう 1 つの検査は、内層の `similarity_minimum_excluded` です（[相似な外側の検査](model/steady/checks.md#steady-similarity-checks)）。
+2 つの速度の配列は、端の条件を `"nonlinear"` にした内層（[`InnerLayer`](#steady-connection)）の `inward_speed_mps` と `wind_inward_speed_mps` から、離れた節点を選んで作ります。同じ仮定のもう 1 つの検査は、内層の `similarity_minimum_excluded` です（[非線形の外側の検査](model/steady/checks.md#steady-nonlinear-checks)）。
 
 ### 時間依存の平面
 

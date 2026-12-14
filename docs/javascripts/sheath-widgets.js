@@ -4,8 +4,10 @@
  * A Markdown page places <div class="sm-widget" data-widget="NAME"></div>; this script fills it.
  * GitHub shows the empty element as nothing, so the same Markdown serves both places.
  *
- *   zhao-populations   Zhao model Type A/B/C: particles moving in the solved potential and the
- *                      local normal velocity distribution at a chosen height.
+ *   steady-populations Steady connected model, inner layer of Type A/B/C: particles moving in the solved
+ *                      potential and the local normal velocity distribution at a chosen height
+ *                      (examples/steady_populations_data.py).
+ *   zhao-populations   The same view for the Zhao model Type A/B/C.
  *   branch-ratio       Fixed-reservoir local test: the neutral valley and the phase-space density
  *                      ratio R for a drifting Maxwellian wind and half-Maxwellian emission.
  *   steady-projection  A mode carried across a sunlit disk, seen from the side and from above.
@@ -345,6 +347,119 @@
     return out;
   }
 
+  /**
+   * Inner layer of the steady connected model (data from examples/steady_populations_data.py): the potential
+   * from the wall and the local electron distributions, per sqrt(eV) and absolute density [m^-3].
+   * An electron entering at the edge keeps w^2 - phi and carries the tabulated edge distribution; an emitted
+   * one keeps the same energy from the wall half Maxwellian. Either is present at a height where no lower
+   * potential lies between it and its origin, and turns back where one lies ahead. In Type B the incident
+   * electrons slower than the returned speed are emitted electrons that the exterior sent back.
+   */
+  function makeSteadyLayer(d, wind, emissionEv) {
+    const zs = d.z_m;
+    const phis = d.potential_v;
+    const fields = d.electric_field_v_m;
+    const last = zs.length - 1;
+    const phiE = d.edge_potential_v;
+    const phiW = d.wall_potential_v;
+    // Lowest potential at and below, and at and above, each tabulated height. Beyond the table the
+    // profile approaches the edge value.
+    const below = new Array(zs.length);
+    const above = new Array(zs.length);
+    for (let i = 0, low = Infinity; i <= last; i++) below[i] = low = Math.min(low, phis[i]);
+    for (let i = last, low = phiE; i >= 0; i--) above[i] = low = Math.min(low, phis[i]);
+    const potential = (z) => (z > zs[last] ? phiE : interp(z, zs, phis));
+    const lows = (z, phi) => {
+      if (z >= zs[last]) return [Math.min(below[last], phi), Math.min(phi, phiE)];
+      let i = 0;
+      let j = last;
+      while (j - i > 1) {
+        const m = (i + j) >> 1;
+        if (zs[m] <= z) i = m;
+        else j = m;
+      }
+      return [Math.min(below[i], phi), Math.min(above[j], phi)];
+    };
+    // Edge distribution per sqrt(eV) against the inward speed in sqrt(eV): returned emitted electrons below
+    // the returned speed, wind electrons above. The two tables are not joined across that speed.
+    const speeds = d.inward_speed_mps.map((u) => u / UNIT);
+    const values = d.inward_vdf_s_m4.map((f) => f * UNIT);
+    const split = d.returned_nodes;
+    const tabulated = (u, a, b) => {
+      if (b <= a || u > speeds[b - 1]) return 0;
+      if (u <= speeds[a]) return values[a];
+      let i = a;
+      let j = b - 1;
+      while (j - i > 1) {
+        const m = (i + j) >> 1;
+        if (speeds[m] <= u) i = m;
+        else j = m;
+      }
+      return values[i] + ((values[j] - values[i]) * (u - speeds[i])) / (speeds[j] - speeds[i]);
+    };
+    const returnedSpeed = d.returned_speed_mps / UNIT;
+    const emitted = (2 * d.emission_flux_m2_s) / (emissionEv * UNIT);
+
+    function parts(z, w) {
+      const phi = potential(z);
+      const [lowBelow, lowAbove] = lows(z, phi);
+      const out = { bgIn: 0, bgOut: 0, emOut: 0, emBack: 0, emReturned: 0 };
+      const e = w * w - phi + phiE; // normal energy at the edge
+      if (e >= phiE - lowAbove) {
+        const u = Math.sqrt(Math.max(e, 0));
+        const back = split > 0 && u < returnedSpeed;
+        const f = back ? tabulated(u, 0, split) : tabulated(u, split, speeds.length);
+        if (w < 0) {
+          if (back) out.emReturned = f;
+          else out.bgIn = f;
+        } else if (e < phiE - lowBelow && !back) {
+          out.bgOut = f;
+        }
+      }
+      const k = w * w + phiW - phi; // normal energy at the wall
+      if (k >= phiW - lowBelow) {
+        const f = emitted * Math.exp(-k / emissionEv);
+        if (w >= 0) out.emOut = f;
+        else if (k < phiW - lowAbove) out.emBack = f;
+      }
+      return out;
+    }
+
+    /** Incident electrons that reach the height: their flux [m^-2 s^-1] and a flux-weighted draw. */
+    function incidentAt(z) {
+      const phi = potential(z);
+      const need = phiE - lows(z, phi)[1];
+      const cumulative = [];
+      let flux = 0;
+      for (let i = 0; i < speeds.length; i++) {
+        if (speeds[i] * speeds[i] >= need) flux += d.speed_weights_mps[i] * d.inward_speed_mps[i] * d.inward_vdf_s_m4[i];
+        cumulative.push(flux);
+      }
+      const draw = () => {
+        const target = Math.random() * flux;
+        let i = 0;
+        let j = speeds.length - 1;
+        while (i < j) {
+          const m = (i + j) >> 1;
+          if (cumulative[m] > target) j = m;
+          else i = m + 1;
+        }
+        const w2 = Math.max(speeds[i] * speeds[i] + phi - phiE, 0);
+        return { kind: i < split ? "em" : "bg", v: -Math.sqrt(w2) * UNIT };
+      };
+      return { flux, draw };
+    }
+
+    return {
+      type: d.type, zs, phis, potential, parts, incidentAt,
+      field: (z) => (z > zs[last] ? 0 : interp(z, zs, fields)),
+      phiH: phiW, phiMin: d.minimum_potential_v, phiEdge: phiE,
+      turningHeight: d.type === "A" ? d.minimum_height_m : d.type === "C" ? 0 : Infinity,
+      ni: wind.density_m3, ionSpeed: wind.speed_mps, ionDensity: () => 1,
+      emissionFlux: d.emission_flux_m2_s, Tem: emissionEv, data: d,
+    };
+  }
+
   // ------------------------------------------------- type explorers (data from examples/branch_explorer_data.py)
 
   /**
@@ -471,7 +586,7 @@
 
   const physics = {
     diskOverlap,
-    erfcx, erfc, ionDensityRatio, makeReservoir, classifyBranch, makeReplacement, zhaoParts, UNIT,
+    erfcx, erfc, ionDensityRatio, makeReservoir, classifyBranch, makeReplacement, zhaoParts, makeSteadyLayer, UNIT,
     cutCurve, compositeCurve, cLimit, fixedSegments, zhaoLimits, zhaoSegments, nearestC,
   };
   if (typeof module === "object" && module.exports) {
@@ -763,12 +878,45 @@
     }, { threshold: 0.05 }).observe(node);
   }
 
-  // ------------------------------------------------- widget: Zhao populations
+  // ------------------------------------------ widgets: populations in a solved potential
+  //
+  // One view for both model families: particles moving in the solved potential and the local normal
+  // velocity distribution at a chosen height. A model supplies potential(z), field(z), parts(z, w),
+  // incidentAt(z) = { flux, draw() }, ionDensity(phi), the emitted flux and temperature, and its texts.
 
   const ZHAO = {
     A: { alpha: 60, title: "Type A", note: "境界と上流の間に電位の谷がある" },
     B: { alpha: 20, title: "Type B", note: "正の境界電位から上流 0 V へ単調に下がる" },
     C: { alpha: 10, title: "Type C", note: "負の境界電位から上流 0 V へ単調に上がる" },
+  };
+
+  const ZHAO_TEXT = {
+    height: "境界からの高さ z [m]",
+    legend: ["背景電子（入射）", "背景電子（反射して上流へ）", "放出電子（上流へ）", "放出電子（境界へ戻る）"],
+    lanes: ["背景電子", "イオン", "放出電子"],
+    bands: ["反射して上流へ戻る背景電子がいる範囲", "境界へ戻る放出電子がいる範囲"],
+    rows: ["背景電子（入射）", "背景電子（反射）", "放出電子（上流へ）", "放出電子（戻り）"],
+    speed: "法線速度 v_z [10³ km/s]（+ は上流向き）", value: "f [n_i∞ /(10³ km/s)]",
+    inward: "← 境界へ", outward: "上流へ →",
+    density: "密度は上流イオン密度 n_i∞ で割った値。シース内では電子とイオンの差が空間電荷になる。",
+  };
+
+  const STEADY = {
+    A: { title: "Type A", note: "内層の中に電位の谷がある" },
+    B: { title: "Type B", note: "壁が最高で、端へ向けて単調に下がる" },
+    C: { title: "Type C", note: "壁が最低で、端へ向けて単調に上がる" },
+  };
+
+  const STEADY_TEXT = {
+    height: "壁からの高さ z [m]",
+    legend: ["風の電子（壁へ向かう）", "風の電子（跳ね返って外側へ）", "放出電子（外側へ）", "放出電子（壁へ戻る）"],
+    lanes: ["風の電子", "イオン", "放出電子"],
+    bands: ["跳ね返った風の電子", "壁へ戻る放出電子"],
+    rows: ["風の電子（壁へ）", "風の電子（跳ね返り）", "放出電子（外側へ）", "放出電子（壁へ戻る）"],
+    returned: "うち外側から戻ってきた分",
+    speed: "法線速度 v_z [10³ km/s]（+ は外側向き）", value: "f [n_0 /(10³ km/s)]",
+    inward: "← 壁へ", outward: "外側へ →",
+    density: "密度は遠方の風の密度 n_0 で割った値。内層では電子とイオンの差が空間電荷になり、端で 0 になる。イオンの密度は一定として解いている。",
   };
 
   async function zhaoPopulations(root) {
@@ -789,7 +937,7 @@
       const phis = rows.map((r) => r.potential_v);
       const fields = rows.map((r) => r.electric_field_v_m);
       const zLast = zs[zs.length - 1];
-      models[type] = {
+      const model = {
         type,
         alphaDeg: m.alpha_deg,
         Ne: m.electron_normalization_m3,
@@ -805,33 +953,99 @@
         field: (z) => (z > zLast ? 0 : interp(z, zs, fields)),
         zs, phis,
       };
+      const entry = (MP * model.ionSpeed ** 2) / (2 * QE);
+      model.parts = (z, w) => zhaoParts(model, z, w);
+      model.ionDensity = (phi) => ionDensityRatio(phi, entry, 0);
+      model.emissionFlux = (model.Nem * Math.sqrt(model.Tem) * UNIT) / (2 * SQRT_PI);
+      model.incidentAt = (z) => {
+        const phiTop = model.potential(z);
+        return {
+          flux: ((model.Ne * Math.sqrt(model.T) * UNIT) / (2 * SQRT_PI)) * (phiTop >= 0 ? 1 : Math.exp(phiTop / model.T)),
+          // Flux-weighted far speed with enough energy to reach the height, carried to the local potential.
+          draw() {
+            let a2;
+            do a2 = -model.T * Math.log(Math.random()); while (a2 + phiTop < 0);
+            return { kind: "bg", v: -Math.sqrt(a2 + phiTop) * UNIT };
+          },
+        };
+      };
+      model.label = `${ZHAO[type].title}（α = ${model.alphaDeg}°）`;
+      model.note = `${ZHAO[type].title}：${ZHAO[type].note}。太陽高度 ${model.alphaDeg}°、零電流の解（図と計算例の代表プロファイル）。`;
+      model.marks = [{ z: 0, phi: model.phiH, text: `φ_H = ${fmt(model.phiH, 2)} V`, dy: model.phiH >= 0 ? -6 : 16 }];
+      if (type === "A") {
+        model.marks.push({ z: model.turningHeight, phi: model.phiMin, text: `谷 φ_m = ${fmt(model.phiMin, 2)} V`, dy: 18 });
+        model.remark = (z) => {
+          if (Math.abs(z - model.turningHeight) >= 0.05 * zMax) return null;
+          const below = zhaoParts(model, model.turningHeight, -1e-9).bgIn;
+          const above = zhaoParts(model, model.turningHeight, 1e-9).emOut;
+          return `谷底の v_z = 0 での位相空間密度の比（放出電子 / 背景電子）は ${fmt(above / below, 2)}。3.1 節の R に当たる量。`;
+        };
+      }
+      models[type] = model;
     });
+    populations(root, { models, zMax, text: ZHAO_TEXT });
+  }
 
+  async function steadyPopulations(root) {
+    const zMax = Number(root.dataset.zmax || 40);
+    const data = JSON.parse(await fetchText("figures/data/steady_populations.json"));
+    const models = {};
+    for (const d of data.layers) {
+      const model = makeSteadyLayer(d, data.wind, data.emission_temperature_ev);
+      const words = STEADY[d.type];
+      const condition = d.exterior === "linear"
+        ? "線形の端の条件（球・円板の既定）"
+        : "非線形の端の条件（Type B はこの条件でだけ解ける）";
+      const inputs = `${fmtTick(d.electron_temperature_ev)} eV、${fmtTick(d.emission_current_ua_m2)} µA/m²`;
+      model.label = `${words.title}（${inputs}）`;
+      model.note = `${words.title}：${words.note}。太陽風 ${fmtTick(data.wind.density_m3 / 1e6)} cm⁻³・`
+        + `${fmtTick(data.wind.speed_mps / 1e3)} km/s、風の電子 ${fmtTick(d.electron_temperature_ev)} eV、`
+        + `放出 ${fmtTick(d.emission_current_ua_m2)} µA/m²（${fmtTick(data.emission_temperature_ev)} eV）の内層を、${condition}で解いた零電流の解。`;
+      model.marks = [{ z: 0, phi: model.phiH, text: `壁 ${fmt(model.phiH, 2)} V`, dy: d.type === "C" ? 16 : -6 }];
+      if (d.type === "A") model.marks.push({ z: model.turningHeight, phi: model.phiMin, text: `谷 ${fmt(model.phiMin, 2)} V`, dy: 18 });
+      model.levels = [
+        { phi: model.phiEdge, text: `端 ${fmt(model.phiEdge, 2)} V`, dy: -6 },
+        { phi: 0, text: "遠方の風 0 V", dy: 14 },
+      ];
+      const escaping = (100 * d.escaping_flux_m2_s) / d.emission_flux_m2_s;
+      const returned = (100 * d.returned_flux_m2_s) / d.escaping_flux_m2_s;
+      model.remark = () => (d.type === "C"
+        ? "放出電子はすべて端を越えて外側へ抜ける。"
+        : `端を越えて外側へ抜ける放出電子は、放出の ${fmt(escaping, 1)} %。`
+          + (d.returned_flux_m2_s > 0
+            ? `そのうち ${fmt(returned, 2)} % が外側から戻り、端に ${fmt(d.returned_speed_mps / 1e3, 1)} km/s より遅く入ってくる。`
+            : ""));
+      models[d.type] = model;
+    }
+    populations(root, { models, zMax, text: STEADY_TEXT });
+  }
+
+  function populations(root, { models, zMax, text }) {
     root.classList.add("sm-ready");
     const head = el("div", { class: "sm-head" }, root);
     el("div", { class: "sm-title" }, head, "粒子は解いた電位の中をどう動くか");
     const picker = el("div", { class: "sm-controls" }, root);
-    const typeButtons = buttons(picker, ["A", "B", "C"].map((t) => ({ label: `${ZHAO[t].title}（α = ${models[t].alphaDeg}°）`, type: t })),
+    const typeButtons = buttons(picker, ["A", "B", "C"].map((t) => ({ label: models[t].label, type: t })),
       (item) => select(item.type));
     const play = el("button", { type: "button", class: "sm-button sm-play" }, picker, "一時停止");
     const note = el("p", { class: "sm-note" }, root);
 
     const potential = new Chart(root, {
-      height: 230, xLabel: "境界からの高さ z [m]", yLabel: "電位 φ [V]", label: "電位プロファイル",
+      height: 230, xLabel: text.height, yLabel: "電位 φ [V]", label: "電位プロファイル",
       margin: { top: 14, right: 18, bottom: 44, left: 74 },
     });
     const bandBox = el("div", { class: "sm-bands" }, root);
     const canvas = el("canvas", { class: "sm-particles", "aria-label": "粒子の動き" }, root);
     legend(root, [
-      { cls: "sm-c-bg-in", label: "背景電子（入射）" },
-      { cls: "sm-c-bg-out", label: "背景電子（反射して上流へ）" },
-      { cls: "sm-c-em-out", label: "放出電子（上流へ）" },
-      { cls: "sm-c-em-back", label: "放出電子（境界へ戻る）" },
+      { cls: "sm-c-bg-in", label: text.legend[0] },
+      { cls: "sm-c-bg-out", label: text.legend[1] },
+      { cls: "sm-c-em-out", label: text.legend[2] },
+      { cls: "sm-c-em-back", label: text.legend[3] },
       { cls: "sm-c-ion", label: "イオン" },
     ]);
     const lower = el("div", { class: "sm-split" }, root);
     const vdf = new Chart(lower, {
-      width: 520, height: 250, xLabel: "法線速度 v_z [10³ km/s]（+ は上流向き）", yLabel: "f [n_i∞ /(10³ km/s)]",
+      width: 520, height: 250, xLabel: text.speed, yLabel: text.value,
       label: "選んだ高さでの速度分布", margin: { top: 14, right: 14, bottom: 44, left: 62 },
     });
     const readout = el("div", { class: "sm-readout" }, lower);
@@ -855,13 +1069,19 @@
       potential.domain([0, zMax], [lo - pad, hi + pad]);
       const g = potential.clear("curve");
       svgEl("line", { x1: potential.x(0), x2: potential.x(zMax), y1: potential.y(0), y2: potential.y(0), class: "sm-zero" }, g);
+      for (const level of model.levels || []) {
+        if (level.phi !== 0) {
+          svgEl("line", { x1: potential.x(0), x2: potential.x(zMax), y1: potential.y(level.phi), y2: potential.y(level.phi),
+            class: "sm-zero" }, g);
+        }
+        svgEl("text", { x: potential.x(zMax) - 6, y: potential.y(level.phi) + level.dy, class: "sm-annot", "text-anchor": "end" },
+          g, level.text);
+      }
       potential.line("curve", zs, phis, "sm-curve");
-      const mark = (z, phi, text, dy) => {
-        svgEl("circle", { cx: potential.x(z), cy: potential.y(phi), r: 4.5, class: "sm-dot" }, g);
-        svgEl("text", { x: potential.x(z) + 12, y: potential.y(phi) + dy, class: "sm-annot" }, g, text);
-      };
-      mark(0, model.phiH, `φ_H = ${fmt(model.phiH, 2)} V`, model.phiH >= 0 ? -6 : 16);
-      if (model.type === "A") mark(model.turningHeight, model.phiMin, `谷 φ_m = ${fmt(model.phiMin, 2)} V`, 18);
+      for (const mark of model.marks) {
+        svgEl("circle", { cx: potential.x(mark.z), cy: potential.y(mark.phi), r: 4.5, class: "sm-dot" }, g);
+        svgEl("text", { x: potential.x(mark.z) + 12, y: potential.y(mark.phi) + mark.dy, class: "sm-annot" }, g, mark.text);
+      }
       drawCursor();
       drawBands();
     }
@@ -874,8 +1094,8 @@
       const span = ((x1 - x0) / w) * 100;
       const range = (a, b) => [Math.max(0, a), Math.min(zMax, b)];
       const bands = [
-        { cls: "sm-c-bg-out", label: "反射して上流へ戻る背景電子がいる範囲", r: model.type === "B" ? null : range(model.turningHeight, zMax) },
-        { cls: "sm-c-em-back", label: "境界へ戻る放出電子がいる範囲", r: model.type === "C" ? null : range(0, model.type === "A" ? model.turningHeight : zMax) },
+        { cls: "sm-c-bg-out", label: text.bands[0], r: model.type === "B" ? null : range(model.turningHeight, zMax) },
+        { cls: "sm-c-em-back", label: text.bands[1], r: model.type === "C" ? null : range(0, model.type === "A" ? model.turningHeight : zMax) },
       ];
       for (const b of bands) {
         const row = el("div", { class: "sm-band-row", style: `margin-left:${left}%;width:${span}%` }, bandBox);
@@ -899,13 +1119,14 @@
     function drawVdf() {
       const ws = linspace(-vMax / (UNIT / 1e6), vMax / (UNIT / 1e6), 1201);
       const v = ws.map((w) => (w * UNIT) / 1e6);
-      const parts = ws.map((w) => zhaoParts(model, zPick, w));
+      const parts = ws.map((w) => model.parts(zPick, w));
       const scale = perW / model.ni;
-      const get = (k) => parts.map((p) => p[k] * scale);
+      const get = (k) => parts.map((p) => (p[k] || 0) * scale);
       const bgIn = get("bgIn");
       const bgOut = get("bgOut");
       const emOut = get("emOut");
-      const emBack = get("emBack");
+      const emReturned = get("emReturned");
+      const emBack = get("emBack").map((x, i) => x + emReturned[i]);
       const zero = v.map(() => 0);
       const sum1 = bgIn.map((x, i) => x + bgOut[i]);
       const sum2 = sum1.map((x, i) => x + emOut[i] + emBack[i]);
@@ -918,11 +1139,11 @@
       vdf.area("fill", v, sum1, sum1.map((x, i) => x + emBack[i]), "sm-f-em-back");
       const g = vdf.layer("fill");
       svgEl("line", { x1: vdf.x(0), x2: vdf.x(0), y1: vdf.inner.y0, y2: vdf.inner.y1, class: "sm-zero" }, g);
-      svgEl("text", { x: vdf.inner.x0 + 6, y: vdf.inner.y1 + 12, class: "sm-annot" }, g, "← 境界へ");
-      svgEl("text", { x: vdf.inner.x1 - 6, y: vdf.inner.y1 + 12, class: "sm-annot", "text-anchor": "end" }, g, "上流へ →");
+      svgEl("text", { x: vdf.inner.x0 + 6, y: vdf.inner.y1 + 12, class: "sm-annot" }, g, text.inward);
+      svgEl("text", { x: vdf.inner.x1 - 6, y: vdf.inner.y1 + 12, class: "sm-annot", "text-anchor": "end" }, g, text.outward);
       const dens = (arr) => trapezoid(arr.map((x) => x / scale), ws) / model.ni;
       const phi = model.potential(zPick);
-      const ions = ionDensityRatio(phi, (MP * model.ionSpeed ** 2) / (2 * QE), 0);
+      const ions = model.ionDensity(phi);
       readout.replaceChildren();
       el("div", { class: "sm-readout-title" }, readout, `z = ${fmt(zPick, 1)} m、φ = ${fmt(phi, 3)} V`);
       const table = el("table", {}, readout);
@@ -937,55 +1158,40 @@
       const nOut = dens(bgOut);
       const nEm = dens(emOut);
       const nBack = dens(emBack);
-      row("背景電子（入射）", fmt(nIn, 3), "sm-c-bg-in");
-      row("背景電子（反射）", fmt(nOut, 3), "sm-c-bg-out");
-      row("放出電子（上流へ）", fmt(nEm, 3), "sm-c-em-out");
-      row("放出電子（戻り）", fmt(nBack, 3), "sm-c-em-back");
+      row(text.rows[0], fmt(nIn, 3), "sm-c-bg-in");
+      row(text.rows[1], fmt(nOut, 3), "sm-c-bg-out");
+      row(text.rows[2], fmt(nEm, 3), "sm-c-em-out");
+      row(text.rows[3], fmt(nBack, 3), "sm-c-em-back");
+      if (text.returned && model.type === "B") row(text.returned, fmt(dens(emReturned), 3));
       row("電子の合計", fmt(nIn + nOut + nEm + nBack, 3));
       row("イオン", fmt(ions, 3), "sm-c-ion");
-      el("p", { class: "sm-small" }, readout, "密度は上流イオン密度 n_i∞ で割った値。シース内では電子とイオンの差が空間電荷になる。");
-      if (model.type === "A" && Math.abs(zPick - model.turningHeight) < 0.05 * zMax) {
-        const below = zhaoParts(model, model.turningHeight, -1e-9).bgIn;
-        const above = zhaoParts(model, model.turningHeight, 1e-9).emOut;
-        el("p", { class: "sm-small" }, readout,
-          `谷底の v_z = 0 での位相空間密度の比（放出電子 / 背景電子）は ${fmt(above / below, 2)}。3.1 節の R に当たる量。`);
-      }
+      el("p", { class: "sm-small" }, readout, text.density);
+      const remark = model.remark && model.remark(zPick);
+      if (remark) el("p", { class: "sm-small" }, readout, remark);
     }
 
     // particles --------------------------------------------------------------
     const sim = { particles: [], acc: { bg: 0, ion: 0, em: 0 }, running: true, visible: false, frame: 0, last: 0 };
     const lanes = { bg: [0.06, 0.36], ion: [0.4, 0.6], em: [0.64, 0.94] };
-    const scale = 140 / (8.7e6 * zMax); // particles per (m^-3 m)
     const dtSub = 2e-8;
+    let scale = 0; // particles per (m^-3 m): about 140 ions in the view
+    let incident = null;
 
     function spawn(kind, z, v) {
       const [a, b] = lanes[kind];
       sim.particles.push({ kind, z, v, y: a + (b - a) * Math.random(), turned: false });
     }
 
-    function rates() {
-      const m = model;
-      const phiTop = m.potential(zMax);
-      return {
-        bg: ((m.Ne * Math.sqrt(m.T) * UNIT) / (2 * SQRT_PI)) * scale * (phiTop >= 0 ? 1 : Math.exp(phiTop / m.T)),
-        ion: m.ni * m.ionSpeed * scale,
-        em: ((m.Nem * Math.sqrt(m.Tem) * UNIT) / (2 * SQRT_PI)) * scale,
-      };
-    }
-
     function step(seconds) {
       const m = model;
-      const r = rates();
       const phiTop = m.potential(zMax);
-      sim.acc.bg += r.bg * seconds;
-      sim.acc.ion += r.ion * seconds;
-      sim.acc.em += r.em * seconds;
+      sim.acc.bg += incident.flux * scale * seconds;
+      sim.acc.ion += m.ni * m.ionSpeed * scale * seconds;
+      sim.acc.em += m.emissionFlux * scale * seconds;
       while (sim.acc.bg >= 1) {
         sim.acc.bg -= 1;
-        // Flux-weighted far speed with enough energy to reach zMax, carried to the local potential.
-        let a2;
-        do a2 = -m.T * Math.log(Math.random()); while (a2 + phiTop < 0);
-        spawn("bg", zMax, -Math.sqrt(a2 + phiTop) * UNIT);
+        const drawn = incident.draw();
+        spawn(drawn.kind, zMax, drawn.v);
       }
       while (sim.acc.ion >= 1) {
         sim.acc.ion -= 1;
@@ -1036,9 +1242,9 @@
       ctx.fillStyle = colors.ink;
       ctx.textBaseline = "middle";
       ctx.textAlign = "right";
-      ctx.fillText("背景電子", left - 14, height * 0.21);
-      ctx.fillText("イオン", left - 14, height * 0.5);
-      ctx.fillText("放出電子", left - 14, height * 0.79);
+      ctx.fillText(text.lanes[0], left - 14, height * 0.21);
+      ctx.fillText(text.lanes[1], left - 14, height * 0.5);
+      ctx.fillText(text.lanes[2], left - 14, height * 0.79);
       if (model.type === "A") {
         ctx.strokeStyle = colors.ink;
         ctx.setLineDash([4, 4]);
@@ -1073,17 +1279,17 @@
     function warmUp() {
       sim.particles = [];
       sim.acc = { bg: Math.random(), ion: Math.random(), em: Math.random() };
-      // Ions cross the domain slowly at low sun, so place the steady cold beam directly: density
-      // n_i(z) and speed from energy conservation. Electrons settle within the stepped warm-up.
+      // Ions cross the domain slowly, so place the steady cold beam directly: the model's density
+      // n_i(z) and the speed from energy conservation. Electrons settle within the stepped warm-up.
       const m = model;
       const entry = (MP * m.ionSpeed ** 2) / (2 * QE);
       const grid = linspace(0, zMax, 200);
-      const ratios = grid.map((z) => ionDensityRatio(m.potential(z), entry, 0));
+      const ratios = grid.map((z) => m.ionDensity(m.potential(z)));
       const top = Math.max(...ratios);
       const count = Math.round(m.ni * scale * trapezoid(ratios, grid));
       while (sim.particles.length < count) {
         const z = Math.random() * zMax;
-        if (Math.random() * top <= ionDensityRatio(m.potential(z), entry, 0)) {
+        if (Math.random() * top <= m.ionDensity(m.potential(z))) {
           spawn("ion", z, -Math.sqrt((2 * QE * (entry - m.potential(z))) / MP));
         }
       }
@@ -1092,7 +1298,9 @@
 
     function select(type) {
       model = models[type];
-      note.textContent = `${ZHAO[type].title}：${ZHAO[type].note}。太陽高度 ${model.alphaDeg}°、零電流の解（図と計算例の代表プロファイル）。`;
+      scale = 140 / (model.ni * zMax);
+      incident = model.incidentAt(zMax);
+      note.textContent = model.note;
       if (type === "A") zPick = model.turningHeight;
       drawPotential();
       drawVdf();
@@ -1873,9 +2081,8 @@
   // ------------------------------------------------------------------ mount
 
   const WIDGETS = {
-    "zhao-populations": zhaoPopulations, "branch-ratio": branchRatio, "outer-replacement": outerReplacement,
-    "type-explorer": typeExplorer,
-    "steady-projection": steadyProjection,
+    "zhao-populations": zhaoPopulations, "steady-populations": steadyPopulations, "branch-ratio": branchRatio,
+    "outer-replacement": outerReplacement, "type-explorer": typeExplorer, "steady-projection": steadyProjection,
   };
 
   function mountAll() {
