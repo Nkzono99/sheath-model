@@ -2,11 +2,30 @@
 module diagnostic_bindings
   use, intrinsic :: iso_c_binding
   use sheath_model
+  use sheath_model_orbits, only: electron_density, separable_electron_density
+  use sheath_model_steady, only: source_threshold
   use steady_bindings, only: error_info, finish, wind, kinetic_wind
   implicit none
   private
 
 contains
+
+  ! Individual velocity moments, including states outside a solved profile.
+  subroutine sm_orbit_density(separable, n, psi, barrier, drift, free, reflected) bind(c)
+    logical(c_bool), value :: separable
+    integer(c_int), value :: n
+    real(c_double), intent(in) :: psi(n)
+    real(c_double), value :: barrier, drift
+    real(c_double), intent(out) :: free(n), reflected(n)
+    integer :: i
+    do i = 1, n
+      if (separable) then
+        call separable_electron_density(psi(i), barrier, drift, free(i), reflected(i))
+      else
+        call electron_density(psi(i), barrier, drift, free(i), reflected(i))
+      end if
+    end do
+  end subroutine
 
   subroutine sm_critical(energy, pressure, value) bind(c)
     real(c_double), value :: energy, pressure
@@ -30,7 +49,7 @@ contains
     integer(c_int), value :: ne, nb
     real(c_double), intent(in) :: params(6), electrons(4, ne), energy(*), flux(*)
     real(c_double), value :: wall, minimum, threshold
-    real(c_double), intent(out) :: values(3)
+    real(c_double), intent(out) :: values(4)
     type(fixed_reservoir_input) :: input
     type(steady_outflow) :: result
     integer(i32) :: status
@@ -38,7 +57,8 @@ contains
     call wind(input, params, electrons, nb, energy, flux)
     call steady_outflow_above(input, wall, minimum, threshold, result, status, message)
     call finish(error, status, message)
-    if (status == SHEATH_OK) values = [result%wind_flux_m2_s, result%reflected_flux_m2_s, result%emitted_flux_m2_s]
+    if (status == SHEATH_OK) values = [result%wind_flux_m2_s, result%reflected_flux_m2_s, result%emitted_flux_m2_s, &
+        source_threshold(wall, minimum, threshold)]
   end subroutine
 
   subroutine sm_inflow(error, params, ne, electrons, nb, energy, flux, wall, minimum, values) bind(c)

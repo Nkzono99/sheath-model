@@ -57,11 +57,9 @@ def steady_outflow_above(reservoir: FixedReservoir, emission: EmissionSpectrum, 
     # For custom spectra the protocol supplies the one required cumulative flux.
     custom = not isinstance(emission, (MaxwellianEmission, BinnedEmission))
     source = MaxwellianEmission(0., 1.) if custom else emission
-    values = _diagnostic("sm_outflow", 3, reservoir, source, (ct.c_double,) * 3,
-                         wall_potential_v, minimum_potential_v, threshold_ev)
-    if custom:
-        values[2] = emission.flux_above(wall_potential_v + max(-minimum_potential_v, threshold_ev))
-    return SteadyOutflow(*values)
+    wind, reflected, emitted, limit = _diagnostic("sm_outflow", 4, reservoir, source, (ct.c_double,) * 3,
+                                                 wall_potential_v, minimum_potential_v, threshold_ev)
+    return SteadyOutflow(wind, reflected, emission.flux_above(limit) if custom else emitted)
 
 
 @dataclass(frozen=True)
