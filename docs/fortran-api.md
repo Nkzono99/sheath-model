@@ -650,7 +650,7 @@ end program steady_sphere
 | `call solve_steady_disk(input, result, status, message [, radius_m, transverse_speed_mps, exterior])` | 半径 `radius_m` の一様な円板 → `steady_sheath`。`exterior` は球と同じ |
 
 - `input` は `fixed_reservoir_input`（[入力](#fixed-reservoir-input)）。電子は `maxwellian_electrons` の成分に限り（$`\kappa`$ 成分は不可）、遠方で中性かつ電流 0（電子密度の和 $`=`$ `ion_density_m3`、電子の内向き流束の和 $`=`$ イオンの流束、相対 $`10^{-12}`$ 以内）が必要です。放出源 `input%emission` は正の外向き流束を持つ Maxwell 源か bin 源で、表面の実面積あたり、照射角の係数を含めた量です。
-- 球・円板で省略した幾何は公開定数 `STEADY_DEFAULT_RADIUS_M`（1737.4 km）、`STEADY_DEFAULT_TRANSVERSE_SPEED_MPS`（468 km/s × sin 45° ≈ 330.9 km/s）、`STEADY_DEFAULT_SOLAR_COSINE`（cos 45° ≈ 0.7071）です（[既定の幾何](model/steady/index.md#steady-defaults)）。半径と速さは正の有限値です。
+- 球・円板で省略した幾何は公開定数 `STEADY_DEFAULT_RADIUS_M`（1737.4 km）、`STEADY_DEFAULT_TRANSVERSE_SPEED_MPS`（468 km/s × sin 45° ≈ 330.9 km/s）、`STEADY_DEFAULT_SOLAR_COSINE`（cos 45° ≈ 0.7071）です（[既定の幾何](model/steady/index.md#steady-defaults)）。半径と速さは正の有限値です。風の速さとコーン角から横流れ・太陽天頂角・法線ドリフトをそろえる方法は [風の向きとコーン角](model/steady/index.md#steady-cone-angle) にあります。
 - `status`：引数の不正（`'nonlinear'`・`'linear'` 以外の `exterior` を含む）は `SHEATH_INVALID_ARGUMENT`、内層の零電流解が見つからない（`'linear'` での Type B の条件、Type B の戻ってきた電子の条件の残差が許容値を超える条件など。[Type B の制約](model/steady/inner-layer.md#steady-type-b)）・求積の次数で結果が変わる・外へ出るモードが端を再現しない・非線形の外側の最小二乗が収束しないか誤差が許容値を超えるときは `SHEATH_NUMERICAL_FAILURE` か `SHEATH_NO_PHYSICAL_SOLUTION` です。非線形の外側（`solve_steady_exterior` と `exterior = 'nonlinear'` の球・円板）に bin 源の放出を渡すと、内層を解く前に `SHEATH_INVALID_ARGUMENT` を返します。`message` は最初に棄却された候補の理由です。`solve_steady_exterior`、`solve_steady_sphere`、`solve_steady_disk` は、失敗時に `result` を既定値（配列は未割り付け）に戻します。`solve_steady_layer` の失敗時の `result` は使いません。
 
 ### 結果型

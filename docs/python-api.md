@@ -130,7 +130,7 @@ print(sheath.profile_at([0.0, 100.0, 1e5, 1e6, 1e7, 1e8]).potential_v)
 | `solve_steady_sphere(reservoir, emission, *, radius_m=STEADY_DEFAULT_RADIUS_M, transverse_speed_mps=STEADY_DEFAULT_TRANSVERSE_SPEED_MPS, solar_cosine=STEADY_DEFAULT_SOLAR_COSINE, exterior="linear") -> SteadySheath` | 半径 `radius_m` [m] の球の昼側。`transverse_speed_mps` [m/s] は磁場に垂直な風の速さ（$`\mathbf E\times\mathbf B`$ ドリフト）、`solar_cosine` は代表地点の太陽天頂角の余弦 $`0 < \mu \le 1`$。磁場を代表地点の法線に取り、その面へ投影した太陽の方向を風上とする。`exterior` は内層の端の条件と、それに続く外側：`"linear"`（既定）は線形のモードの和、`"nonlinear"` は非線形の外側を日照面で平均したもの（`MaxwellianEmission` に限る。[日照面の投影](model/steady/exterior.md#steady-projection)） |
 | `solve_steady_disk(reservoir, emission, *, radius_m=STEADY_DEFAULT_RADIUS_M, transverse_speed_mps=STEADY_DEFAULT_TRANSVERSE_SPEED_MPS, exterior="linear") -> SteadySheath` | 半径 `radius_m` の一様な円板。外側は円板の面平均。`exterior` は球と同じ |
 
-半径と横流れの速さは正の有限値です。球・円板の既定値の定数は次のとおりです（理由は [既定の幾何](model/steady/index.md#steady-defaults)）。
+半径と横流れの速さは正の有限値です。球・円板の既定値の定数は次のとおりです（理由は [既定の幾何](model/steady/index.md#steady-defaults)。風の速さとコーン角から横流れ・太陽天頂角・法線ドリフトをそろえる方法は [風の向きとコーン角](model/steady/index.md#steady-cone-angle)）。
 
 | 定数 | 値 |
 | --- | --- |
