@@ -27,6 +27,7 @@ module sheath_model_rarefaction
   private
   public :: rarefaction_input, rarefaction_secondaries, rarefaction_sheath, rarefaction_profile
   public :: solve_rarefaction_sheath, solve_rarefaction_at_wall, rarefaction_sheath_profile
+  public :: sample_rarefaction_profile
 
   integer, parameter :: wave_points = 257
   ! Field squared left at the potential minimum of a space-charge-limited state, over 2 e n (edge - minimum)
@@ -497,11 +498,25 @@ contains
     character(len=*), intent(out) :: message
     integer, intent(in), optional :: points, wall_points
     real(dp), intent(in), optional :: closest
+    call sample_rarefaction_profile(input, sheath, profile, status, message, points, closest, wall_points)
+  end subroutine rarefaction_sheath_profile
+
+  ! Internal sampler. A monotone matching plane needs the same knots only through
+  ! the first knot above the plane, but the field must still be real over the grid.
+  subroutine sample_rarefaction_profile(input, sheath, profile, status, message, points, closest, wall_points, height_limit)
+    type(rarefaction_input), intent(in) :: input
+    type(rarefaction_sheath), intent(in) :: sheath
+    type(rarefaction_profile), intent(out) :: profile
+    integer(i32), intent(out) :: status
+    character(len=*), intent(out) :: message
+    integer, intent(in), optional :: points, wall_points
+    real(dp), intent(in), optional :: closest
+    real(dp), intent(in), optional :: height_limit
     type(electron_state) :: e
     type(edge_state) :: edge
-    real(dp), allocatable :: below(:), field_squared(:)
-    real(dp) :: nodes(12), weights(12), nearest, span, log_step, inner, total
-    integer :: n, i, k, m
+    real(dp), allocatable :: below(:), field_squared(:), height(:)
+    real(dp) :: nodes(12), weights(12), nearest, span, inner
+    integer :: n, i, m
 
     m = 0
     if (present(wall_points)) m = wall_points
@@ -536,28 +551,51 @@ contains
       return
     end if
     call gauss_legendre_unit(size(nodes), nodes, weights)
-    allocate (profile%height_m(n), profile%potential_v(n), profile%electric_field_v_m(n))
-    allocate (profile%electron_density_m3(n), profile%ion_density_m3(n))
-    profile%height_m(1) = 0.0_dp
-    do i = 1, n - 1
-      log_step = log(below(i + 1)/below(i))
-      total = 0.0_dp
-      do k = 1, size(nodes)
-        inner = below(i)*exp(log_step*nodes(k))
-        total = total + weights(k)*inner/sqrt(sheath_field_squared(e, edge, edge%potential_v - inner))
+    allocate (height(n))
+    height(1) = 0.0_dp
+    if (present(height_limit)) then
+      do i = 1, n - 1
+        height(i + 1) = height(i) + panel_height(i)
+        if (height(i + 1) > height_limit) exit
       end do
-      profile%height_m(i + 1) = profile%height_m(i) - log_step*total
-    end do
+      n = min(n, i + 1)
+    else
+      ! Quadrature on disjoint intervals is independent. Sum in the original order.
+      !$omp parallel do schedule(static)
+      do i = 1, n - 1
+        height(i + 1) = panel_height(i)
+      end do
+      !$omp end parallel do
+      do i = 1, n - 1
+        height(i + 1) = height(i) + height(i + 1)
+      end do
+    end if
+    allocate (profile%potential_v(n), profile%electric_field_v_m(n))
+    allocate (profile%electron_density_m3(n), profile%ion_density_m3(n))
+    profile%height_m = height(:n)
     do i = 1, n
       profile%potential_v(i) = edge%potential_v - below(i)
       profile%electron_density_m3(i) = electron_density(e, profile%potential_v(i))
       profile%ion_density_m3(i) = edge%density*ion_ratio(edge, profile%potential_v(i))
     end do
-    profile%electric_field_v_m = -sqrt(field_squared)
+    profile%electric_field_v_m = -sqrt(field_squared(:n))
     status = SHEATH_OK
     message = ''
     if (m > 0 .and. e%barrier > 0) call prepend_inner_profile(e, edge, profile, m, status, message)
-  end subroutine rarefaction_sheath_profile
+  contains
+    pure real(dp) function panel_height(j) result(dz)
+      integer, intent(in) :: j
+      real(dp) :: log_step, total, offset
+      integer :: k
+      log_step = log(below(j + 1)/below(j))
+      total = 0.0_dp
+      do k = 1, size(nodes)
+        offset = below(j)*exp(log_step*nodes(k))
+        total = total + weights(k)*offset/sqrt(sheath_field_squared(e, edge, edge%potential_v - offset))
+      end do
+      dz = -log_step*total
+    end function panel_height
+  end subroutine sample_rarefaction_profile
 
   subroutine clear(result)
     type(rarefaction_sheath), intent(out) :: result
