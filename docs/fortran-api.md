@@ -668,19 +668,21 @@ end program steady_sphere
 
 内層だけを解く `solve_crossflow_layer` と、壁電位を指定した解の実行例は [steady_wall_scan](../example/steady_wall_scan.f90) です（[壁電位を指定した解](#steady-at-wall)）。冷たい風（3.5 eV）の Type B で、非線形の外側（`solve_crossflow_exterior`）と `exterior = 'nonlinear'` の球を解く実行例は [steady_cold_wind](../example/steady_cold_wind.f90) です（`fpm run --example steady_cold_wind`。壁 9.411 V、端 −0.033 V、外側の最低点 −0.099 V）。
 
+放出スペクトルは `input%emission = binned_emission(edges, flux)` とします。`edges` に法線運動エネルギーの境界 N+1 個 [eV]、`flux` に区間ごとの積分数流束 N 個 [m⁻² s⁻¹] を渡します。[steady_spectrum](../example/steady_spectrum.f90) は同じ総流束の半 Maxwell 源と 2 温度の bin 源を `solve_crossflow_exteriors` でまとめて解きます（`fpm run --example steady_spectrum --profile release`）。
+
 ### 求解
 
 | 呼び出し | 動作 |
 | --- | --- |
 | `call solve_crossflow_layer(input, result, status, message [, exterior])` | 壁から準中性の端までの零電流の内層 → `inner_layer`。`exterior` は端に入ってくる電子の条件（[端の条件](model/steady/inner-layer.md#steady-edge-condition)）で、`'nonlinear'`（既定）は端に入る風の電子の軌道を未擾乱の風までたどり、天体の幾何も横流れの速さも含まない。`'linear'` は外側の定常な線形応答。形（Type A：内層の中に谷、Type C：壁が最低、Type B：壁が最高）は [形の判定](model/steady/inner-layer.md#steady-branch-decision) の順に解き、Type B は `'nonlinear'` だけにある |
-| `call solve_crossflow_exterior(input, result, status, message)` | 非線形の条件の内層と、それに続く非線形の外側（[非線形の外側](model/steady/exterior.md#steady-nonlinear-exterior)）→ `crossflow_exterior`。端から未擾乱の風までの電位を、高さ ÷ 経過時間の関数として返す。放出は Maxwell 源に限る。幾何を取らない |
-| `call solve_crossflow_exteriors(inputs, results, statuses, messages)` | `fixed_reservoir_input` の 1 次元配列を一括で解く。呼び手が同じ長さの `crossflow_exterior`、整数の状態、文字列の診断の配列を用意する。入力と同じ順で、失敗時もほかの条件の解は有効。OpenMP ビルドでは複数件を条件ごとに並列化する |
-| `call solve_crossflow_sphere(input, result, status, message [, radius_m, transverse_speed_mps, solar_cosine, exterior])` | 半径 `radius_m` [m] の球の昼側 → `crossflow_sheath`。`transverse_speed_mps` [m/s] は磁場に垂直な風の速さ、`solar_cosine` は太陽天頂角の余弦 $`0 < \mu \le 1`$。`exterior` は内層の端の条件と、それに続く外側：`'linear'`（既定）は線形のモードの和、`'nonlinear'` は非線形の外側を日照面で平均したもの（Maxwell 源に限る。[日照面の投影](model/steady/exterior.md#steady-projection)） |
+| `call solve_crossflow_exterior(input, result, status, message)` | 非線形の条件の内層と、それに続く非線形の外側（[非線形の外側](model/steady/exterior.md#steady-nonlinear-exterior)）→ `crossflow_exterior`。端から未擾乱の風までの電位を、高さ ÷ 経過時間の関数として返す。幾何を取らない |
+| `call solve_crossflow_exteriors(inputs, results, statuses, messages)` | `fixed_reservoir_input` の 1 次元配列を一括で解く。半 Maxwell 源と bin 数の異なる放出源を同じ配列に含められる。呼び手が同じ長さの `crossflow_exterior`、整数の状態、文字列の診断の配列を用意する。入力と同じ順で、失敗時もほかの条件の解は有効。OpenMP ビルドでは複数件を条件ごとに並列化する |
+| `call solve_crossflow_sphere(input, result, status, message [, radius_m, transverse_speed_mps, solar_cosine, exterior])` | 半径 `radius_m` [m] の球の昼側 → `crossflow_sheath`。`transverse_speed_mps` [m/s] は磁場に垂直な風の速さ、`solar_cosine` は太陽天頂角の余弦 $`0 < \mu \le 1`$。`exterior` は内層の端の条件と、それに続く外側：`'linear'`（既定）は線形のモードの和、`'nonlinear'` は非線形の外側を日照面で平均したもの（[日照面の投影](model/steady/exterior.md#steady-projection)） |
 | `call solve_crossflow_disk(input, result, status, message [, radius_m, transverse_speed_mps, exterior])` | 半径 `radius_m` の一様な円板 → `crossflow_sheath`。`exterior` は球と同じ |
 
 - `input` は `fixed_reservoir_input`（[入力](#fixed-reservoir-input)）。電子は `maxwellian_electrons` の成分に限り（$`\kappa`$ 成分は不可）、遠方で中性かつ電流 0（電子密度の和 $`=`$ `ion_density_m3`、電子の内向き流束の和 $`=`$ イオンの流束、相対 $`10^{-12}`$ 以内）が必要です。放出源 `input%emission` は正の外向き流束を持つ Maxwell 源か bin 源で、表面の実面積あたり、照射角の係数を含めた量です。
 - 球・円板で省略した幾何は公開定数 `CROSSFLOW_DEFAULT_RADIUS_M`（1737.4 km）、`CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS`（468 km/s × sin 45° ≈ 330.9 km/s）、`CROSSFLOW_DEFAULT_SOLAR_COSINE`（cos 45° ≈ 0.7071）です（[既定の幾何](model/steady/index.md#steady-defaults)）。半径と速さは正の有限値です。風の速さとコーン角から横流れ・太陽天頂角・法線ドリフトをそろえる方法は [風の向きとコーン角](model/steady/index.md#steady-cone-angle) にあります。
-- `status`：引数の不正（`'nonlinear'`・`'linear'` 以外の `exterior` を含む）は `SHEATH_INVALID_ARGUMENT`、内層の零電流解が見つからない（`'linear'` での Type B の条件、Type B の戻ってきた電子の条件の残差が許容値を超える条件など。[Type B の制約](model/steady/inner-layer.md#steady-type-b)）・求積の次数で結果が変わる・外へ出るモードが端を再現しない・非線形の外側の最小二乗が収束しないか誤差が許容値を超えるときは `SHEATH_NUMERICAL_FAILURE` か `SHEATH_NO_PHYSICAL_SOLUTION` です。非線形の外側（`solve_crossflow_exterior` と `exterior = 'nonlinear'` の球・円板）に bin 源の放出を渡すと、内層を解く前に `SHEATH_INVALID_ARGUMENT` を返します。`message` は最初に棄却された候補の理由です。`solve_crossflow_exterior`、`solve_crossflow_sphere`、`solve_crossflow_disk` は、失敗時に `result` を既定値（配列は未割り付け）に戻します。`solve_crossflow_layer` の失敗時の `result` は使いません。
+- `status`：引数の不正（`'nonlinear'`・`'linear'` 以外の `exterior` を含む）は `SHEATH_INVALID_ARGUMENT`、内層の零電流解が見つからない（`'linear'` での Type B の条件、Type B の戻ってきた電子の条件の残差が許容値を超える条件など。[Type B の制約](model/steady/inner-layer.md#steady-type-b)）・求積の次数で結果が変わる・外へ出るモードが端を再現しない・非線形の外側の最小二乗が収束しないか誤差が許容値を超えるときは `SHEATH_NUMERICAL_FAILURE` か `SHEATH_NO_PHYSICAL_SOLUTION` です。`message` は内層で最初に棄却された候補の理由、または外側の診断です。外側の最終残差が許容値を超えた場合は、密度と圧力の誤差と許容値を示します。`solve_crossflow_exterior`、`solve_crossflow_sphere`、`solve_crossflow_disk` は、失敗時に `result` を既定値（配列は未割り付け）に戻します。`solve_crossflow_layer` の失敗時の `result` は使いません。
 
 ### 結果型
 

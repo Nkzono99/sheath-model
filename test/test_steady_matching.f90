@@ -169,6 +169,28 @@ program test_steady_matching
       'B plane reproduces the surface field')
   call near(plane%electron_path_minimum_v, direct%edge_potential_v, 1e-5_dp, 'B plane keeps the edge')
 
+  ! The two temperatures move the Type B barrier through the measured
+  ! energy bins. A fixed panel grid misses part of the escaping flux.
+  block
+    real(dp), allocatable :: tail(:)
+    reservoir%electrons = [maxwellian_electrons(20e6_dp, 3.5_dp, 400e3_dp)]
+    call other%initialize(reservoir, solver, status, message)
+    call ok('B before the measured spectrum')
+    edges = log_energy_edges()
+    tail = 36e-6_dp/qe*(0.8_dp*exp(-edges/1.6_dp) + 0.2_dp*exp(-edges/4.0_dp))
+    tail(size(tail)) = 0
+    flux = tail(:size(tail) - 1) - tail(2:)
+    call observed_outflow_source(edges, flux, observed, status, message)
+    call ok('two-temperature outflow')
+    call other%update(observed, status, message)
+    call ok('B with two-temperature outflow')
+    plane = other%conditions()
+    call plane_checks(plane, 'B with two-temperature outflow')
+    call check(plane%branch == 'B' .and. other%accepted_solves() == 2, 'accepted B update')
+    call near(plane%plane_potential_v, 10.91937724_dp, 1.e-6_dp, 'B updated plane voltage')
+    call round_trip(other, 'B with two-temperature outflow')
+  end block
+
   ! At the transition between A and B neither a valley nor returned electrons are resolved: the root is the layer
   ! without returned electrons, a B whose edge table holds wind electrons only.
   reservoir%electrons = [maxwellian_electrons(20e6_dp, 4.4_dp, 400e3_dp)]

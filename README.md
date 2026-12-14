@@ -10,7 +10,7 @@
 
 | 用途 | モデルと境界条件 | 得られるもの | 対応言語 | 詳細 |
 | --- | --- | --- | --- | --- |
-| **月の昼側のシースを太陽風までつなぐ**（既定） | **横流れモデル**：遠方の太陽風（電流 0 の Maxwell 分布と高マッハのイオン）を固定し、壁から準中性の端までの内層と、磁化された準中性の外側を、日照面の幾何（球の昼側・円板）でつなぐ | Type A / B / C の零電流解、壁・谷・端の電位、端から風までの外側の電位、壁から月半径の程度の高さまでの電位、端の電子分布 | **Fortran**・**Python**：全機能 | [横流れモデル](docs/model/steady/index.md#steady-connection) |
+| **月の昼側のシースを太陽風までつなぐ**（既定） | **横流れモデル**：遠方の太陽風（電流 0 の Maxwell 分布と高マッハのイオン）を固定し、壁から準中性の端までの内層と、磁化された準中性の外側を、日照面の幾何（球の昼側・円板）でつなぐ | 半 Maxwell 源または法線エネルギーの bin 源による Type A / B / C の零電流解、壁・谷・端の電位、端から風までの外側の電位、壁から月半径の程度の高さまでの電位、端の電子分布 | **Fortran**・**Python**：全機能 | [横流れモデル](docs/model/steady/index.md#steady-connection) |
 | **太陽が低い面・夜側の面の電位を求める** | **希薄波モデル**：イオンの法線速さが音速より遅い、または負の面。負に帯電した壁がイオンを吸い込んでできる希薄波で、未擾乱のプラズマとシースをつなぐ | 壁電位、シースの端の電位・密度、壁に届くイオンの流束、希薄波とシースの電位。<br>・零電流（浮いた壁）<br>・壁電位指定（壁電流が出力）<br>・Maxwell・κ 電子、二次電子と光電子、空間電荷制限 | **Fortran**・**Python**：全機能 | [希薄波モデル](docs/model/rarefaction/index.md#rarefaction-model) |
 | **地方太陽時に沿って昼夜を解く** | 法線マッハ数と光電子の有無で横流れ・希薄波を選択 | 各時刻の浮遊解、両モデルの比較、壁からの分布と外側の自己相似解 | **Fortran**・**Python** | [昼夜の切り替え](docs/model/diurnal.md) |
 | **準中性の上流へつなぐ標準シースを解く** | **Zhao モデル**：上流（$`z \to \infty`$）で $`\phi = 0`$、$`E = 0`$ の準中性域を仮定し、背景電子の規格化 $`N_e`$ を未知数として解く | Type A / B / C の平衡解・プロファイル・流束・解マップ。<br>・零電流（$`J_z = 0`$）<br>・境界電場指定（$`E_H`$ 指定）<br>・任意電位での静的評価 | **Fortran**：全機能（bin 放出スペクトル含む）<br>**Python**：$`J_z = 0`$（Maxwell 源・VDF 評価含む） | [物理モデル](docs/model/index.md) |
@@ -45,7 +45,7 @@ Python 3.10 以上を使います。ソースからのインストールには F
 python -m pip install -e .
 ```
 
-複数の風をまとめて解く `solve_crossflow_exteriors` と、入射・放出を固定して球や円板の幾何を変える `reproject` は、[横流れの Python API](docs/python-api.md#steady-connection) を参照してください。[OpenMP の使い方](docs/getting-started.md#crossflow-openmp) も掲載しています。
+放出スペクトルがある場合は、法線エネルギーの境界と bin ごとの外向きの数流束を [BinnedEmission](docs/python-api.md#steady-spectrum) に渡せます。非線形の外側、球・円板の解に同じ入力を使えます。複数の風や放出源をまとめて解く `solve_crossflow_exteriors` と、入射・放出を固定して球や円板の幾何を変える `reproject` は、[横流れの Python API](docs/python-api.md#steady-connection) を参照してください。[OpenMP の使い方](docs/getting-started.md#crossflow-openmp) も掲載しています。
 
 既定の横流れモデルで、太陽風（12 eV、400 km/s）の下の月の昼側を解く例です。半径・横流れ・太陽天頂角は [既定の幾何](docs/model/steady/index.md#steady-defaults) です。
 
@@ -104,7 +104,7 @@ fpm run --example fixed_entry        # Zhao モデル
 
 ```toml
 [dependencies]
-sheath-model = { git = "https://github.com/Nkzono99/sheath-model.git", tag = "v0.8.0" }
+sheath-model = { git = "https://github.com/Nkzono99/sheath-model.git", tag = "v0.9.0" }
 ```
 
 > [!TIP]
