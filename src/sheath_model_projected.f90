@@ -243,9 +243,6 @@ contains
     integer, parameter :: order = 4
     type(valley_model) :: m
 
-    status = SHEATH_INVALID_ARGUMENT
-    message = 'The exterior profile requires a Maxwellian emission.'
-    if (input%emission%is_binned()) return
     call fit_valley(input, .false., m, result%similarity%layer, status, message)
     if (status /= SHEATH_OK) return
     result%layer = result%similarity%layer

@@ -119,7 +119,7 @@ module sheath_model_valley
     logical :: finite = .false.
     real(dp) :: c, a, p(5), neutrality, current, edge
     real(dp), allocatable :: u(:), shift(:), fw(:), df(:), dr(:), t(:), wt(:), fb(:), g(:), wind(:)
-    real(dp), allocatable :: re(:), pv(:), left(:)
+    real(dp), allocatable :: re(:), pv(:), left(:), q(:), wq(:)
   end type returned_state
 
 contains
@@ -466,11 +466,10 @@ contains
     real(dp), intent(in) :: a
     real(dp), allocatable, intent(out) :: q(:), flux(:)
     real(dp), parameter :: cuts(*) = [0.006_dp, 0.02_dp, 0.06_dp, 0.15_dp, 0.33_dp, 0.72_dp, 1.5_dp, 3.0_dp]
-    real(dp), allocatable :: energy(:), edges(:)
+    real(dp), allocatable :: edges(:)
     integer :: i, j
     if (m%source%binned) then
-      energy = m%source%edges/m%temp - a
-      edges = [0.0_dp, sqrt(2*pack(energy, energy > 0))]
+      edges = [0.0_dp, m%source%edge_speeds(m%temp, a, 0._dp)]
       ! Broad bins across the barrier can give a spurious near-zero root.
       ! Resolve q/hypot(q,b) also for small passing speeds and small b.
       do i = 1, size(cuts)
@@ -1256,7 +1255,7 @@ contains
     message = 'The incident branch folds.'
     if (any(initial(first + 1:) <= initial(first:n - 1))) return
     escaping = m%source%flux_above(e%a*m%temp)
-    if (abs(escaping - dot_product(r%wq*r%q, e%g)) > 1.e-7_dp) then
+    if (abs(escaping - dot_product(e%wq*e%q, e%g)) > 1.e-7_dp) then
       status = SHEATH_NUMERICAL_FAILURE
       message = 'Unresolved escape flux.'
       return
@@ -1300,14 +1299,7 @@ contains
     type(returned_model), intent(out) :: r
     real(dp), parameter :: decades(*) = [1.e-8_dp, 1.e-7_dp, 1.e-6_dp, 1.e-5_dp, 1.e-4_dp]
     real(dp) :: energy
-    integer :: n
-    energy = m%source%temperature
-    if (m%source%binned) then
-      ! The flux-weighted mean energy of the bins takes the place of the temperature.
-      n = size(m%source%edges)
-      energy = dot_product(0.5_dp*(m%source%edges(:n - 1) + m%source%edges(2:)), &
-          m%source%tails(:n - 1) - m%source%tails(2:))/m%source%tails(1)
-    end if
+    energy = m%source%energy_scale()
     ! The wind map varies like 1/ln(u - c): grade the panels up to the first ones of the wind grid.
     r%s_edges = merged([0.0_dp, decades, 1.e-3_dp, 3.e-3_dp], m%tail)
     call panels(r%s_edges, m%order, r%s, r%ws)
@@ -1321,8 +1313,16 @@ contains
     call panels(r%x_edges, m%order, r%x, r%wx)
     allocate (r%hx(size(r%x), size(r%x)))
     call principal_value(r%x, r%wx, 0.0_dp, m%order, r%hx)
-    r%q_edges = [0.0_dp, decades, 1.e-3_dp, [0.1_dp, 0.5_dp, 1.5_dp, 3.0_dp, 6.0_dp, 10.0_dp]*sqrt(energy/m%temp)]
-    call panels(r%q_edges, m%order, r%q, r%wq)
+    r%q_edges = merged([0.0_dp, decades, 1.e-3_dp], [0.1_dp, 0.5_dp, 1.5_dp, 3.0_dp, 6.0_dp, 10.0_dp]*sqrt(energy/m%temp))
+    if (m%source%binned) then
+      ! Include even a small, high-energy population above the thermal
+      ! scale in the principal-value integrals for every trial barrier.
+      do while (r%q_edges(size(r%q_edges)) < sqrt(2*m%source%edges(m%source%last + 1)/m%temp))
+        r%q_edges = [r%q_edges, 2*r%q_edges(size(r%q_edges))]
+      end do
+    else
+      call panels(r%q_edges, m%order, r%q, r%wq)
+    end if
   end subroutine returned_setup
 
   !> q/u of the return map at x = u/c.
@@ -1335,10 +1335,14 @@ contains
   end function return_ratio
 
   !> Emitted distribution per unit speed at the edge, for wall energy energy in units of the wind temperature.
-  real(dp) function emitted_vdf(m, energy) result(g)
+  !! The optional derivative is with respect to this dimensionless energy.
+  real(dp) function emitted_vdf(m, energy, derivative) result(g)
     type(valley_model), intent(in) :: m
     real(dp), intent(in) :: energy
-    g = m%temp*m%source%differential(m%temp*energy)
+    real(dp), intent(out), optional :: derivative
+    call m%source%differential_with_slope(m%temp*energy, g, derivative)
+    g = m%temp*g
+    if (present(derivative)) derivative = m%temp**2*derivative
   end function emitted_vdf
 
   !> Residuals for the band z = (ln c, p) and the wind unknowns y = (shifts of the wind speed, ln a).
@@ -1347,16 +1351,19 @@ contains
     type(returned_model), intent(in) :: r
     real(dp), intent(in) :: z(6), y(:)
     type(returned_state), intent(out) :: e
-    integer :: n, nx, nq, i
+    integer :: n, nx, i
 
     n = size(r%s)
     nx = size(r%x)
-    nq = size(r%q)
     e%c = exp(z(1))
     e%p = z(2:6)
     e%shift = y(:n)
     e%u = e%c + r%s
-    allocate (e%fw(n), e%df(n), e%dr(n), e%re(n), e%pv(n), e%fb(nx), e%g(nq), e%wind(n))
+    allocate (e%fw(n), e%df(n), e%dr(n), e%re(n), e%pv(n), e%fb(nx), e%wind(n))
+    if (.not. m%source%binned) then
+      e%q = r%q
+      e%wq = r%wq
+    end if
     call incident(m, e%u + e%shift, e%fw, e%df, e%re, e%dr)
     do i = 1, n
       e%pv(i) = dot_product(r%hwt(:, i), e%fw)
@@ -1380,14 +1387,24 @@ contains
     do k = 1, size(r%x)
       e%fb(k) = emitted_vdf(m, e%a + 0.5_dp*e%left(k)**2)
     end do
-    do j = 1, size(r%q)
-      e%g(j) = emitted_vdf(m, e%a + 0.5_dp*r%q(j)**2)
+    ! The outgoing speeds of bin boundaries depend on the trial a.
+    ! Move them also in the numerical Jacobian and keep the accepted
+    ! rule for the return band, escape flux and inner profile.
+    if (m%source%binned) then
+      call panels(merged(r%q_edges, m%source%edge_speeds(m%temp, a, 0._dp)), m%order, e%q, e%wq)
+    end if
+    if (allocated(e%g)) then
+      if (size(e%g) /= size(e%q)) deallocate (e%g)
+    end if
+    if (.not. allocated(e%g)) allocate (e%g(size(e%q)))
+    do j = 1, size(e%q)
+      e%g(j) = emitted_vdf(m, e%a + 0.5_dp*e%q(j)**2)
     end do
     g0 = emitted_vdf(m, e%a)
     limit = e%c*exp(e%p(1) + e%p(2) + e%p(3))
     gc = emitted_vdf(m, e%a + 0.5_dp*limit**2)
 
-    associate (u => e%u, w => r%ws, t => e%t, wt => e%wt, q => r%q, wq => r%wq, fw => e%fw, fb => e%fb, g => e%g)
+    associate (u => e%u, w => r%ws, t => e%t, wt => e%wt, q => e%q, wq => e%wq, fw => e%fw, fb => e%fb, g => e%g)
       ! Accumulate one quadrature node across all incident speeds, in the original node order.
       e%wind(:) = e%pv + gc*log(r%s/u) - outgoing(r, e, g0, u) + e%re
       do k = 1, size(t)
@@ -1410,8 +1427,8 @@ contains
     real(dp) :: value(size(x))
     integer :: l
     value = g0*log((r%q_edges(size(r%q_edges)) + x)/x)
-    do l = 1, size(r%q)
-      value = value + r%wq(l)*(e%g(l) - g0)/(r%q(l) + x)
+    do l = 1, size(e%q)
+      value = value + e%wq(l)*(e%g(l) - g0)/(e%q(l) + x)
     end do
   end function outgoing
 
@@ -1425,12 +1442,12 @@ contains
     integer :: i, j, k, n, nx, nq
     n = size(r%s)
     nx = size(r%x)
-    nq = size(r%q)
+    nq = size(e%q)
     g0 = emitted_vdf(m, e%a)
     leaving = outgoing(r, e, g0, e%t)
     q_end = r%q_edges(size(r%q_edges))
     u_end = e%c + r%s_edges(size(r%s_edges))
-    associate (u => e%u, w => r%ws, t => e%t, wt => e%wt, q => r%q, wq => r%wq, fw => e%fw, fb => e%fb, &
+    associate (u => e%u, w => r%ws, t => e%t, wt => e%wt, q => e%q, wq => e%wq, fw => e%fw, fb => e%fb, &
         g => e%g, left => e%left)
       do k = 1, nx
         at_t = dot_product(r%hx(k, :), fb) + fw(1)*log((u_end - t(k))/(e%c*(1 - r%x(k)))) - leaving(k)
@@ -1756,7 +1773,7 @@ contains
       call passing(speed, e%u, r%ws*e%u*e%fw, wind_density, first_integral)
       call passing(speed, t, returned, emitted_density, rise)
       first_integral = first_integral + rise
-      call passing(speed, r%q, r%wq*r%q*e%g, number, rise)
+      call passing(speed, e%q, e%wq*e%q*e%g, number, rise)
       emitted_density = emitted_density + number
       first_integral = first_integral + rise
       ! Emitted electrons that turn inside the layer have no pressure at the edge.
