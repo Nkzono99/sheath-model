@@ -215,22 +215,23 @@ program test_rarefaction
     if (abs(change/(-2*charge/eps0) - 1) > 2.e-3_dp) error stop 'Poisson with binned emission'
   end do
 
-  ! High sun: the photoelectrons outrun the ions, and the wall would rise above a potential minimum.
+  ! High sun: the photoelectrons outrun the ions, and the wall rises above a potential minimum. No state
+  ! has the wall as its lowest potential (the state with the minimum is checked in test_rarefaction_night).
   wind = rarefaction_input(electrons=[maxwellian_electrons(8.7e6_dp, 12.0_dp)], ion_speed_mps=1.6e5_dp)
   wind%emission = source%with_outward_flux(5.4e12_dp, electron_mass)
-  call solve_rarefaction_sheath(wind, s, status, message)
+  call solve_rarefaction_sheath(wind, s, status, message, monotone=.true.)
   if (status /= SHEATH_NO_PHYSICAL_SOLUTION) error stop 'strong emission'
   wind%ion_speed_mps = 0
-  call solve_rarefaction_sheath(wind, s, status, message)
+  call solve_rarefaction_sheath(wind, s, status, message, monotone=.true.)
   if (status /= SHEATH_NO_PHYSICAL_SOLUTION) error stop 'strong emission behind the wave'
 
   ! Inputs outside the model.
   wind = rarefaction_input(electrons=[maxwellian_electrons(8.7e6_dp, 12.0_dp, 1.e4_dp)])
   call solve_rarefaction_sheath(wind, s, status, message)
   if (status /= SHEATH_INVALID_ARGUMENT) error stop 'electron drift'
-  wind = rarefaction_input(electrons=[kappa_electrons(8.7e6_dp, 12.0_dp, 4.0_dp)])
+  wind = rarefaction_input(electrons=[kappa_electrons(8.7e6_dp, 12.0_dp, 1.5_dp)])
   call solve_rarefaction_sheath(wind, s, status, message)
-  if (status /= SHEATH_INVALID_ARGUMENT) error stop 'kappa electrons'
+  if (status /= SHEATH_INVALID_ARGUMENT) error stop 'kappa electrons without a temperature'
   call solve_rarefaction_sheath(empty, s, status, message)
   if (status /= SHEATH_INVALID_ARGUMENT) error stop 'missing electrons'
   wind = rarefaction_input(electrons=[maxwellian_electrons(8.7e6_dp, 12.0_dp)], ion_temperature_ev=-1.0_dp)

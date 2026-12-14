@@ -67,7 +67,8 @@ module sheath_model
       electron_crossing, trace_electron_orbit, sheath_transit
   use sheath_model_exterior, only: planar_exterior, exterior_flight
   use sheath_model_gyro, only: gyro_escape, maxwellian_gyro_escape
-  use sheath_model_rarefaction, only: rarefaction_input, rarefaction_sheath, rarefaction_profile, &
+  use sheath_model_rarefaction, only: rarefaction_input, rarefaction_secondaries, rarefaction_sheath, &
+      rarefaction_profile, &
       solve_rarefaction_sheath, solve_rarefaction_at_wall, rarefaction_sheath_profile
   use sheath_model_spherical, only: spherical_response, linear_spherical_response
   use sheath_model_fixed_matching, only: fixed_reservoir_matching_conditions, fixed_reservoir_matching_iteration, &
@@ -122,7 +123,7 @@ module sheath_model
   public :: spherical_response, linear_spherical_response
   public :: planar_exterior, exterior_flight
   public :: gyro_escape, maxwellian_gyro_escape
-  public :: rarefaction_input, rarefaction_sheath, rarefaction_profile
+  public :: rarefaction_input, rarefaction_secondaries, rarefaction_sheath, rarefaction_profile
   public :: solve_rarefaction_sheath, solve_rarefaction_at_wall, rarefaction_sheath_profile
   public :: fixed_reservoir_solver, fixed_branch_criterion, finite_column_result, outer_well_seed, presheath_result
   public :: fixed_reservoir_matching_conditions, fixed_reservoir_matching_iteration, plane_electron_reflection_threshold_ev

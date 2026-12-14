@@ -7,11 +7,12 @@ terminator.
 
 - structure: the sheath and the wave at a solar elevation of 2 degrees (with photoemission) and
   30 degrees past the terminator (no emission);
-- elevation: the wall potential against the solar elevation from the rarefaction model and from the
+- elevation: the wall potential against the solar elevation from the monotone rarefaction sheath and from the
   cross-flow layer (about half a minute; the points are also written to
-  docs/figures/data/rarefaction_elevation.csv).
+  docs/figures/data/rarefaction_elevation.csv);
+- night: the potential drop and the secondary flux that escapes on the night side.
 
-    python examples/plot_model_rarefaction.py [--only structure|elevation] [--reuse]
+    python examples/plot_model_rarefaction.py [--only structure|elevation|night] [--reuse]
 """
 
 import argparse
@@ -26,7 +27,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from sheath_model import (
-    FixedReservoir, MaxwellianElectrons, MaxwellianEmission, RarefactionWind,
+    FixedReservoir, KappaElectrons, MaxwellianElectrons, MaxwellianEmission, RarefactionSecondaries, RarefactionWind,
     solve_crossflow_layer, solve_rarefaction_sheath,
 )
 
@@ -50,7 +51,7 @@ def photoemission(elevation_deg):
 
 def rarefaction(elevation_deg):
     wind = RarefactionWind((MaxwellianElectrons(DENSITY, TE),), SPEED * math.sin(math.radians(elevation_deg)))
-    return solve_rarefaction_sheath(wind, photoemission(elevation_deg))
+    return solve_rarefaction_sheath(wind, photoemission(elevation_deg), monotone=True)
 
 
 def structure():
@@ -167,9 +168,47 @@ def elevation(reuse):
     save(fig, FIGURES, "rarefaction_elevation")
 
 
+def night():
+    """Compare the same upstream kinetic temperature with and without a high-energy tail."""
+    angles = np.arange(91)
+    kappa = 4.5
+    tail = KappaElectrons(DENSITY, TE * (kappa - 1.5) / kappa, kappa)
+    source = RarefactionSecondaries(peak_yield=1.2)
+
+    def solve(electrons, secondaries):
+        return [solve_rarefaction_sheath(
+            RarefactionWind((electrons,), -SPEED * math.sin(math.radians(angle))), secondaries=secondaries)
+            for angle in angles]
+
+    states = solve(tail, source)
+    fig, (drop, flux) = plt.subplots(1, 2, figsize=(11.5, 4.9))
+    fig.subplots_adjust(left=0.085, right=0.975, top=0.76, bottom=0.14, wspace=0.26)
+    heading(fig, "夜側のシースと二次電子", y=0.925)
+    fig.text(0.065, 0.855, "上流の運動温度 12 eV、8.7 cm⁻³、468 km/s、冷たい陽子。二次電子はピーク収率 1.2、350 eV、温度 3 eV",
+             color=MUTED, fontsize=10.5)
+    panel_title(drop, "シースの端を基準にした壁電位")
+    for series, color, label in ((solve(tail, None), MUTED, "κ = 4.5、放出なし"),
+                                 (states, BLUE, "κ = 4.5、二次電子あり"),
+                                 (solve(MaxwellianElectrons(DENSITY, TE), source), ORANGE, "Maxwell、二次電子あり")):
+        drop.plot(angles, [s.wall_potential_v - s.edge_potential_v for s in series], color=color, lw=2, label=label)
+    drop.set_ylabel("壁 − シース端 [V]")
+    drop.legend(frameon=False, loc="lower left")
+    panel_title(flux, "入射電子 1 個あたりの二次電子数（κ = 4.5）")
+    emitted = [s.secondary_yield for s in states]
+    escaped = [s.escaping_flux_m2_s / s.electron_flux_m2_s for s in states]
+    flux.fill_between(angles, escaped, emitted, color="#F9DAC6", label="壁に戻る")
+    flux.plot(angles, emitted, color=ORANGE, lw=2.3, label="放出")
+    flux.plot(angles, escaped, "--", color=BLUE, lw=2.0, label="脱出")
+    flux.legend(frameon=False, loc="lower right")
+    for axis in (drop, flux):
+        axis.set(xlim=(0, 90), xticks=np.arange(0, 91, 15), xlabel="明暗境界から夜側への角度 [°]")
+        style(axis)
+    save(fig, FIGURES, "rarefaction_night")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--only", choices=("structure", "elevation"))
+    parser.add_argument("--only", choices=("structure", "elevation", "night"))
     parser.add_argument("--reuse", action="store_true", help="draw the elevation figure from the saved table")
     args = parser.parse_args()
     use_japanese_font()
@@ -177,6 +216,8 @@ def main():
         structure()
     if args.only in (None, "elevation"):
         elevation(args.reuse)
+    if args.only in (None, "night"):
+        night()
 
 
 if __name__ == "__main__":

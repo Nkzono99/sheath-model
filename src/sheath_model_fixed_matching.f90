@@ -1092,7 +1092,7 @@ contains
         if (status == SHEATH_OK) call evaluate_matching_conditions(input, steady, matching, status, message)
       else
         call rarefaction_wind(input, wind, status, message)
-        if (status == SHEATH_OK) call solve_rarefaction_sheath(wind, wave, status, message)
+        if (status == SHEATH_OK) call solve_rarefaction_sheath(wind, wave, status, message, monotone=.true.)
         if (status == SHEATH_OK) call evaluate_matching_conditions(wind, wave, matching, status, message)
       end if
       if (status /= SHEATH_OK) return
