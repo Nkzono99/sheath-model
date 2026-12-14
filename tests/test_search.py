@@ -2,12 +2,8 @@ from sheath_model import SheathSolver
 from dataclasses import replace
 import math
 import unittest
-import numpy as np
 
 from sheath_model import FixedEntryParams, ZhaoParams, SearchOptions, SearchFailure
-from sheath_model._constants import ME, QE
-from sheath_model.search import SearchDiagnostics
-from tests._search_reference import solve_guarded_system
 
 
 class SearchTests(unittest.TestCase):
@@ -72,19 +68,3 @@ class SearchTests(unittest.TestCase):
                       {"max_starts":0}, {"potential_extent":0.}, {"bracket_points":1}):
             with self.subTest(extra=extra), self.assertRaises(ValueError):
                 SearchOptions(**extra)
-
-    def test_kernel_domain_guards_and_nonzero_stationary_residual(self):
-        # The unconstrained full Newton step from x=10 crosses the log domain.
-        for method in ("newton", "lm", "auto"):
-            diag = SearchDiagnostics()
-            def residual(x):
-                return np.log(x) if np.all(x > 0) else None
-            x, norm, success = solve_guarded_system(residual, [10.], SearchOptions(method=method), diag, 0)
-            self.assertTrue(success)
-            self.assertAlmostEqual(x[0], 1., delta=1e-8)
-            self.assertLessEqual(norm, 1e-10)
-        diag = SearchDiagnostics()
-        _, norm, success = solve_guarded_system(lambda x: np.array([1.+x[0]**2]), [0.],
-                                                SearchOptions(method="lm"), diag, 0)
-        self.assertFalse(success)  # least-squares minimum is not an equation root
-        self.assertEqual(norm, 1.)

@@ -6,7 +6,7 @@ import numpy as np
 from sheath_model import FixedEntryParams, ZhaoParams, SheathSolver
 from sheath_model._constants import QE
 from tests._zhao_reference import SheathPhysics
-from sheath_model._orbits import electron_density
+from tests._orbit_moments import electron_density
 
 
 class ConnectionAcceptanceTests(unittest.TestCase):

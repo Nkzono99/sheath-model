@@ -7,11 +7,15 @@ from typing import Dict, Literal
 
 import numpy as np
 from scipy.special import erf, erfc
-from sheath_model._orbits import electron_density, separable_electron_density, POTENTIAL_NODES, POTENTIAL_WEIGHTS
+from tests._orbit_moments import electron_density, separable_electron_density
 from sheath_model._ions import ion_density_ratio
 
 from sheath_model.params import FixedEntryParams, ZhaoParams
 from sheath_model._constants import QE, EPS0
+
+_x, _w = np.polynomial.legendre.leggauss(16)
+POTENTIAL_NODES = ((np.arange(4)[:, None] + (_x + 1) / 2) / 4).ravel()
+POTENTIAL_WEIGHTS = np.tile(_w / 8, 4)
 
 Branch = Literal["A", "B", "C"]
 TypeASide = Literal["lower", "upper"]

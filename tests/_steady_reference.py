@@ -7,6 +7,7 @@ import numpy as np
 from scipy.special import dawsn, roots_legendre
 
 from sheath_model._constants import QE
+from sheath_model._fixed_native import bins
 
 _ORDER = 12
 _FINE = np.array([1.e-5, 1.e-4, 1.e-3, 1.e-2])
@@ -469,11 +470,11 @@ def _spectral_limits(model, a, b):
     """Range of nonincreasing emitted VDF and envelope on each source bin."""
     src = model.source
     edges = np.asarray(src.energy_edges_ev)
-    k = src._last
+    tails, slopes, final, k = bins(src._edges, src._bins)
     h = np.diff(edges[:k+1])
-    change = np.diff(np.log(src._tails[:k+1]))
-    x = src._log_slopes[:k]*h
-    z = src._log_slopes[1:k+1]*h
+    change = np.diff(np.log(tails[:k+1]))
+    x = slopes[:k]*h
+    z = slopes[1:k+1]*h
     y = 3*change-x-z
     # For the log cubic p, x,y,z are the Bernstein coefficients of
     # p' in unit coordinates. Convexity of exp(p) follows from the
@@ -481,11 +482,11 @@ def _spectral_limits(model, a, b):
     r = np.linspace(0., 1., 5)[:, None]
     coeff = np.stack([x*x, x*y, (x*z+2*y*y)/3, y*z, z*z])
     coeff += 2*((1-r)*(y-x)+r*(z-y))
-    envelope = src._tails[:k]*np.maximum(-y, np.maximum(-x, -z))/h
+    envelope = tails[:k]*np.maximum(-y, np.maximum(-x, -z))/h
     # The final bin interpolates flux directly. Its initial differential
     # flux can jump downwards. The right derivative of flux is zero.
-    t = src._final_slopes[0]
-    u = -3*src._tails[k]/(edges[k+1]-edges[k])-t
+    t = final[0]
+    u = -3*tails[k]/(edges[k+1]-edges[k])-t
     envelope = np.r_[envelope, max(-t, -u)] * (model.temp/(model.n0*model.v0))
     convex = np.r_[np.all(coeff >= 0., axis=0), t <= u <= 0.]
     v = np.sqrt(np.maximum(0., b*b+2*(edges[:k+2]/model.temp-a)))

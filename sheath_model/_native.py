@@ -78,12 +78,12 @@ def reservoir(wind, source):
     electrons = np.array([(c.density_m3, c.core_temperature_ev, 0., c.kappa) if isinstance(c, KappaElectrons)
                           else (c.density_m3, c.temperature_ev, c.drift_mps, 0.) for c in wind.electrons], dtype=float)
     if isinstance(source, MaxwellianEmission):
-        n, energy, flux = 0, [source.temperature_ev], [source.flux_m2_s]
+        n, energy, flux = 0, np.array([source.temperature_ev], dtype=float), np.array([source.flux_m2_s], dtype=float)
     elif isinstance(source, BinnedEmission):
-        n, energy, flux = len(source.bin_flux_m2_s), source.energy_edges_ev, source.bin_flux_m2_s
+        n, energy, flux = len(source.bin_flux_m2_s), source._edges, source._bins
     else:
         raise ValueError("expected Maxwellian or binned emission")
-    return (params, len(electrons), electrons.ravel(), n, np.array(energy, dtype=float), np.array(flux, dtype=float))
+    return params, len(electrons), electrons.ravel(), n, energy, flux
 
 
 def vector(values):

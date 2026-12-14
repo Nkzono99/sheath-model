@@ -9,7 +9,7 @@ from scipy.integrate import quad
 from scipy.special import erfcx
 
 from sheath_model import ZhaoParams
-from sheath_model._orbits import electron_density
+from tests._orbit_moments import electron_density
 
 
 class OrbitTests(unittest.TestCase):

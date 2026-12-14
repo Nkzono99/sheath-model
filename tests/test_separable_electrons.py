@@ -7,7 +7,7 @@ import unittest
 import numpy as np
 
 from sheath_model import EquilibriumAtlas, SearchFailure, SheathSolver, ZhaoParams
-from sheath_model._orbits import electron_density, separable_electron_density
+from tests._orbit_moments import electron_density, separable_electron_density
 
 
 class SeparableElectronTests(unittest.TestCase):

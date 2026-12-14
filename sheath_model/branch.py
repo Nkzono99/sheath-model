@@ -230,13 +230,9 @@ class BinnedEmission:
         _check_spectrum(self.energy_edges_ev, self.bin_flux_m2_s)
         edges = np.asarray(self.energy_edges_ev, dtype=float)
         bins = np.asarray(self.bin_flux_m2_s, dtype=float)
-        tails, slopes, final, last = _native.bins(edges, bins)
+        edges.flags.writeable = bins.flags.writeable = False
         object.__setattr__(self, "_edges", edges)
         object.__setattr__(self, "_bins", bins)
-        object.__setattr__(self, "_tails", tails)
-        object.__setattr__(self, "_last", last)
-        object.__setattr__(self, "_log_slopes", slopes)
-        object.__setattr__(self, "_final_slopes", final)
 
     def flux_above(self, barrier_ev):
         return float(_native.emission(self, b"F", barrier_ev))

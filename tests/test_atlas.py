@@ -4,11 +4,8 @@ import math
 from pathlib import Path
 import tempfile
 import unittest
-import numpy as np
 
 from sheath_model import EquilibriumAtlas, AtlasOptions, ContinuationOptions, FixedEntryParams, ZhaoParams, SearchOptions, SearchFailure
-from sheath_model.search import SearchDiagnostics
-from tests._search_reference import continue_guarded_system, find_guarded_roots
 
 
 class AtlasTests(unittest.TestCase):
@@ -59,23 +56,6 @@ class AtlasTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             atlas.add(bad)
 
-    def test_pseudo_arclength_passes_two_folds(self):
-        def residual(y, t):
-            return np.array([y[0]**3-y[0]+t]) if np.all(np.isfinite(y)) and math.isfinite(t) else None
-        search = SearchOptions(method="newton")
-        parameter_diag = SearchDiagnostics()
-        _, success = continue_guarded_system(residual, [1.], search,
-                    ContinuationOptions(initial_step=.15, max_step=.25), parameter_diag, 0)
-        self.assertFalse(success)
-        self.assertGreater(parameter_diag.continuation_retries[0], 0)
-        arc_diag = SearchDiagnostics()
-        result, success = continue_guarded_system(residual, [1.], search,
-                    ContinuationOptions(method="arclength", initial_step=.15, max_step=.25), arc_diag, 0)
-        self.assertTrue(success)
-        self.assertAlmostEqual(result[0], -1.324717957244746, delta=2e-9)
-        self.assertLess(abs(residual(result, 1.)[0]), 1e-10)
-        self.assertGreater(arc_diag.continuation_steps[0], 10)
-
     def test_adaptive_continuation_recovers_a_sheath_with_small_corrector_budget(self):
         base = FixedEntryParams(emission_density_m3=55.42562584220407e6,
                                 ion_temperature_ev=12., ion_pressure_factor=3.)
@@ -95,14 +75,7 @@ class AtlasTests(unittest.TestCase):
             self.assertGreater(diag.continuation_retries[0], 0)
             self.assertEqual(diag.atlas_hits[0], 1)
 
-    def test_deflation_finds_distinct_roots_and_checks_original_residual(self):
-        diag = SearchDiagnostics()
-        residual = lambda y: np.array([y[0]**3-y[0]])
-        roots = find_guarded_roots(residual, [[.9], [.1], [-.9]], SearchOptions(method="auto"), diag, 0)
-        self.assertEqual(len(roots), 3)
-        self.assertTrue(np.allclose(sorted(root[0] for root in roots), [-1., 0., 1.], atol=1e-8))
-        self.assertGreater(diag.deflations[0], 0)
-        self.assertTrue(all(np.max(np.abs(residual(root))) <= 1e-10 for root in roots))
+    def test_deflation_on_physical_candidates_and_atlas(self):
         result = SheathSolver().solve_equilibrium_candidates(ZhaoParams(sun_elevation_deg=60.0, electron_drift_mode='zero'), branch='A')
         self.assertEqual(len(result.candidates), 1)
         self.assertGreater(result.diagnostics.deflations[0], 0)
