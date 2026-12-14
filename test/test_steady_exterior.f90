@@ -155,7 +155,7 @@ contains
       d = (target_out - log(1.0_dp + target_out)) - (y - log(1.0_dp + y))
       call cell_step(y, 1.0_dp, d, out, turned)
       if (turned) error stop 'cell_step unexpected turn'
-      if (abs(out - target_out) >= tol) error stop 'cell_step branch accuracy'
+      if (.not. (abs(out - target_out) < tol)) error stop 'cell_step branch accuracy'
     end do
 
     do i = 1, size(turn_y)
@@ -165,8 +165,15 @@ contains
       if (.not. turned) error stop 'cell_step expected turn'
       if (out*y >= 0.0_dp .or. out <= -1.0_dp) error stop 'cell_step turned branch'
       kout = out - log(1.0_dp + out)
-      if (abs(kout - ky) >= tol) error stop 'cell_step turned invariant'
+      if (.not. (abs(kout - ky) < tol)) error stop 'cell_step turned invariant'
     end do
+
+    ! Below y = -g the inverse changes variables at m = 1. Check both directions.
+    d = (4.0_dp + log(4.0_dp)) - (0.25_dp + log(0.25_dp))
+    call cell_step(-5.0_dp, 1.0_dp, d, out, turned)
+    if (turned .or. .not. (abs(out + 1.25_dp) < tol)) error stop 'cell_step near separatrix'
+    call cell_step(1.25_dp, -1.0_dp, d, out, turned)
+    if (turned .or. .not. (abs(out - 5.0_dp) < tol)) error stop 'cell_step large negative speed'
   end subroutine check_cell_step
 
   !> Potential [V] of the profile at a speed [m/s].

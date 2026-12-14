@@ -72,23 +72,6 @@ contains
     end if
   end function excess
 
-  !> exp(l) - 1 - l.
-  pure elemental real(dp) function excess_log(l)
-    real(dp), intent(in) :: l
-    integer :: k
-    real(dp) :: term
-    if (abs(l) < 0.05_dp) then
-      excess_log = 0
-      term = l
-      do k = 2, 13
-        term = term*l/k
-        excess_log = excess_log + term
-      end do
-    else
-      excess_log = exp(l) - 1 - l
-    end if
-  end function excess_log
-
   !> y after moving by d in xi along the orbit, inside a cell of slope g. turned: the orbit meets y = 0 before;
   !! out is then its other speed at the starting height. With da and dg, the derivatives of out with respect to
   !! y and g, from the conserved Y - g ln|Y| with Y = y + g. Y = 0 is itself an orbit, which its neighbours
@@ -122,13 +105,15 @@ contains
       else
         if (first == 0) then
           logarithm = -d/g
+          ratio = exp(logarithm)
         else if (abs(last) < 1.e-6_dp*abs(g)) then
           ! A turned orbit is back at its starting height.
           logarithm = (last - first - merge(0.0_dp, d, turned))/g
+          ratio = exp(logarithm)
         else
-          logarithm = log(abs(last/first))
+          ratio = abs(last/first)
+          logarithm = log(ratio)
         end if
-        ratio = exp(logarithm)
         da = ratio*(y/out)
         dg = (g*(1 - ratio) + last*logarithm)/out
       end if
@@ -139,21 +124,33 @@ contains
     real(dp), intent(in) :: y, g, d
     real(dp), intent(out) :: out
     logical, intent(out) :: turned
-    real(dp) :: s, k, l, f, step, kappa, r, first
+    ! For s - log(1+s) = r**2/2, the inverse s(r) with s'(0) = 1 satisfies
+    ! s*s' = r*(1+s). The first omitted term is below 8.e-18 at |r| = 1/4.
+    real(dp), parameter :: inverse(*) = [1._dp, 1._dp/3, 1._dp/36, -1._dp/270, 1._dp/4320, 1._dp/17010, &
+        -139._dp/5443200, 1._dp/204120, -571._dp/2351462400._dp, -281._dp/1515591000._dp, &
+        163879._dp/2172751257600._dp, -5221._dp/354648294000._dp]
+    real(dp) :: s, k, l, m, step, kappa, r, first
     integer :: iter
     turned = .false.
     if (y < -g) then
       ! Below the line y = -g, with m = -(y + g)/g > 0: m + ln m changes by -d/g.
       first = -(y + g)/g
       kappa = -first - log(first) + d/g
-      if (kappa > 1) then
-        l = -kappa
-      else
-        l = log(max(-kappa, 1.0_dp) + 1)
+      if (kappa < -1) then
+        ! Here m > 1. Solve in m directly to keep its relative accuracy at large m.
+        m = -kappa - log(-kappa)
+        do iter = 1, 60
+          step = (m + log(m) + kappa)*(m/(m + 1))
+          m = m - step
+          if (abs(step) <= 4*epsilon(m)*m) exit
+        end do
+        out = -g*m - g
+        return
       end if
+      l = -kappa
       do iter = 1, 60
-        f = exp(l) + l + kappa
-        step = f/(exp(l) + 1)
+        m = exp(l)
+        step = (m + l + kappa)/(m + 1)
         l = l - step
         if (abs(step) <= 4*epsilon(l)*max(1.0_dp, abs(l))) exit
       end do
@@ -164,26 +161,31 @@ contains
       return
     end if
     s = y/g
-    k = excess(s) + d/g
+    first = excess(s)
+    k = first + d/g
     if (k < 0) then
       turned = .true.
-      k = excess(s)
+      k = first
       s = -s
     end if
     r = sqrt(2*k)
-    if (s > 0) then
+    if (r <= 0.25_dp) then
+      ! Near rest Newton's residual loses digits and the steps may never settle.
+      if (s <= 0) r = -r
+      s = inverse(size(inverse))
+      do iter = size(inverse) - 1, 1, -1
+        s = inverse(iter) + r*s
+      end do
+      out = g*(r*s)
+    else if (s > 0) then
       ! excess(s) = k on s > 0.
       if (k < 0.5_dp) then
         s = r*(1 + r/3)
       else
         s = k + log(1 + k) + 1
       end if
-      if (s == 0) then
-        out = 0
-        return
-      end if
       do iter = 1, 60
-        step = (excess(s) - k)*(1 + s)/s
+        step = (s - log(1 + s) - k)*((1 + s)/s)
         s = s - step
         if (s <= 0) s = 0.5_dp*(s + step)
         if (abs(step) <= 4*epsilon(s)*s) exit
@@ -196,26 +198,14 @@ contains
       else
         l = -(1 + k)
       end if
-      if (l == 0) then
-        out = sign(0.0_dp, -1.0_dp)
-        return
-      end if
       do iter = 1, 60
-        f = excess_log(l) - k
-        if (abs(l) < 0.05_dp) then
-          step = f/(excess_log(l) + l)
-        else
-          step = f/(exp(l) - 1)
-        end if
+        s = exp(l) - 1
+        step = (s - l - k)/s
         if (l - step >= 0) step = 0.5_dp*l
         l = l - step
         if (abs(step) <= 4*epsilon(l)*abs(l)) exit
       end do
-      if (abs(l) < 0.05_dp) then
-        out = g*(excess_log(l) + l)
-      else
-        out = g*(exp(l) - 1)
-      end if
+      out = g*(exp(l) - 1)
     end if
   end subroutine rising_step
 
@@ -229,8 +219,8 @@ contains
     integer, intent(out) :: origin
     real(dp), intent(out) :: label
     real(dp), intent(out), optional :: dy, dg(:)
-    real(dp) :: y, out, a, b, ty, t(s%n)
-    integer :: lev, step, cell
+    real(dp) :: y, out, a, b, ty, t(s%n), d
+    integer :: lev, step, cell, next
     logical :: turned, want
     want = present(dy) .and. present(dg)
     y = y0
@@ -238,7 +228,7 @@ contains
     origin = 0
     label = 0
     ty = 1
-    t = 0
+    if (want) t = 0
     do step = 1, 40*(s%n + 2)
       if (y > 0) then
         if (lev == s%n) then
@@ -247,8 +237,7 @@ contains
           exit
         end if
         cell = lev + 1
-        call cell_step(y, g(cell), s%xi(lev + 1) - s%xi(lev), out, turned, a, b)
-        if (.not. turned) lev = lev + 1
+        next = lev + 1
       else if (y < 0) then
         if (lev == 0) then
           if (-y < s%b) then
@@ -266,18 +255,22 @@ contains
           end if
         end if
         cell = lev
-        call cell_step(y, g(cell), s%xi(lev - 1) - s%xi(lev), out, turned, a, b)
-        if (.not. turned) lev = lev - 1
+        next = lev - 1
       else
         y = tiny(y)
         cycle
       end if
-      y = out
-      ty = a*ty
+      d = s%xi(next) - s%xi(lev)
       if (want) then
+        call cell_step(y, g(cell), d, out, turned, a, b)
+        ty = a*ty
         t = a*t
         t(cell) = t(cell) + b
+      else
+        call cell_step(y, g(cell), d, out, turned)
       end if
+      if (.not. turned) lev = next
+      y = out
     end do
     if (want) then
       dy = ty
