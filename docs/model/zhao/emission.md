@@ -105,7 +105,7 @@ n_{\mathrm{capt}}(\phi) = \frac{4 g}{v_*}\left[\sqrt{\min(k_b, B) - q} - \sqrt{\
 
 で、条件を満たさない bin の寄与は 0 です。全体の密度は bin についての和です。戻る電子の密度は区間 $`[\max(k_a, q), \min(k_b, B)]`$ に対して往復分として係数を 2 倍（$`4g/v_*`$）にしています。密度・流束・Poisson 積分はすべて同一の $`g(K)`$ から整合的に計算されます。
 
-固定入射モデルは、同じ bin 源を各 bin の流束を保つ連続なスペクトルに再構成して使います（[bin 放出源の再構成](../fixed/binned-emission.md#fixed-binned-emission)）。Zhao モデルは再構成せず、区分一定のまま使います。
+遠方固定モデルは、同じ bin 源を各 bin の流束を保つ連続なスペクトルに再構成して使います（[bin 放出源の再構成](../fixed/binned-emission.md#fixed-binned-emission)）。Zhao モデルは再構成せず、区分一定のまま使います。
 
 ## 電位の形による違い
 
@@ -184,12 +184,12 @@ print(f"{gamma_out:.3e} {gamma_out * math.exp(-barrier / params.emission_tempera
 | 自由・捕捉の密度 | [`DensityResult`](../../python-api.md#結果) の `emitted_free_m3`、`emitted_captured_m3` | [`evaluate_density`](../../fortran-api.md#局所密度) の `emitted_free_m3`、`emitted_captured_m3` |
 | 速度分布 | `SheathProfile.vdf(z, species="phe")` の `g_free_outgoing`、`g_captured_outgoing`、`g_captured_returning` | 提供していません |
 
-Python の固定入射モデルは `BinnedEmission` を受け取りますが、これは連続に再構成したスペクトルで、この頁の区分一定の bin 源とは別のものです。
+Python の遠方固定モデルは `BinnedEmission` を受け取りますが、これは連続に再構成したスペクトルで、この頁の区分一定の bin 源とは別のものです。
 
 ## 関連する頁
 
 - [Zhao モデルの概要](index.md#zhao-モデル)：3 つの集団と方程式の全体
 - [電位の形](potential-types.md#電位の形type-abc)：どの Type のどこに捕捉集団があるか
 - [閉じ方と未知数](closures.md#太陽風と照射角からの入力)：太陽高度と太陽風からの入力の変換
-- [bin 放出源の再構成](../fixed/binned-emission.md#fixed-binned-emission)：固定入射モデルでの bin 源の扱い
+- [bin 放出源の再構成](../fixed/binned-emission.md#fixed-binned-emission)：遠方固定モデルでの bin 源の扱い
 - [粒子シミュレータとの結合](../../coupling.md)：シミュレータで数えた流束を放出源として渡す方法

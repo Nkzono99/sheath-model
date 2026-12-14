@@ -11,19 +11,19 @@ module sheath_model_projected
   use sheath_model_reservoir, only: fixed_reservoir_input
   use sheath_model_valley, only: inner_layer, valley_model, fit_valley, incident, panels
   use sheath_model_quadrature, only: gauss_legendre_unit
-  use sheath_model_steady_exterior, only: steady_exterior, exterior_of_layer, similarity_modes
+  use sheath_model_steady_exterior, only: crossflow_exterior, exterior_of_layer, similarity_modes
   implicit none
   private
-  public :: steady_sheath, steady_profile, exterior_plane, solve_steady_disk, solve_steady_sphere
+  public :: crossflow_sheath, crossflow_profile, exterior_plane, solve_crossflow_disk, solve_crossflow_sphere
 
   public :: projection_weights, disk_projection_weights, sphere_projection_weights
 
   !> Defaults of the steady geometry: the lunar radius [m], and a 468 km/s solar wind from the Sun at 45 degrees to
   !! the field (a typical Parker angle at 1 au). Its E cross B drift is 468 km/s sin 45 [m/s], and the representative
   !! point, whose normal is along the field, sees the Sun 45 degrees from the zenith (cosine).
-  real(dp), parameter, public :: STEADY_DEFAULT_RADIUS_M = 1737.4e3_dp
-  real(dp), parameter, public :: STEADY_DEFAULT_TRANSVERSE_SPEED_MPS = 468.0e3_dp*0.70710678118654752_dp
-  real(dp), parameter, public :: STEADY_DEFAULT_SOLAR_COSINE = 0.70710678118654752_dp
+  real(dp), parameter, public :: CROSSFLOW_DEFAULT_RADIUS_M = 1737.4e3_dp
+  real(dp), parameter, public :: CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS = 468.0e3_dp*0.70710678118654752_dp
+  real(dp), parameter, public :: CROSSFLOW_DEFAULT_SOLAR_COSINE = 0.70710678118654752_dp
 
   !> For n positive front speeds, n+1 states from the edge to the wind.
   !! Dot mean with a piecewise constant planar similarity solution to
@@ -35,7 +35,7 @@ module sheath_model_projected
 
   !> Faces start at user-specified heights above the wall. Cell
   !! averages have one fewer entry and use the reduced 1D Gauss law.
-  type :: steady_profile
+  type :: crossflow_profile
     real(dp), allocatable :: z_m(:), potential_v(:), electric_field_v_m(:)
     real(dp), allocatable :: cell_charge_c_m3(:), cell_electron_density_m3(:)
   end type
@@ -58,7 +58,7 @@ module sheath_model_projected
   !! similarity (height over elapsed time). The outward arrays are then
   !! empty, distribution_fraction_lower_bound is NaN and exterior_at is
   !! not available.
-  type :: steady_sheath
+  type :: crossflow_sheath
     ! Geometry of the solve; solar_cosine is 0 for a disk.
     real(dp) :: radius_m = 0, transverse_speed_mps = 0, solar_cosine = 0
     ! Signed integral of exterior potential from the edge to infinity [V m].
@@ -69,7 +69,7 @@ module sheath_model_projected
     real(dp) :: field_bounds_v_m(2) = 0, distribution_fraction_lower_bound = 0
     type(inner_layer) :: layer
     ! The planar profile behind the modes of the nonlinear exterior; not set for the linear one.
-    type(steady_exterior) :: similarity
+    type(crossflow_exterior) :: similarity
     real(dp), allocatable :: outward_speed_mps(:), outward_weights_mps(:), outward_vdf_s_m4(:)
     real(dp), allocatable :: mode_voltage_v(:), mode_reach_m(:)
     real(dp), allocatable, private :: wind(:), gradient(:), reach_derivative(:)
@@ -88,17 +88,17 @@ contains
   !! radius_m and transverse_speed_mps default to the STEADY_DEFAULT_* values.
   !! exterior is 'linear' (default) or 'nonlinear': the edge condition of the
   !! layer and the exterior that goes with it.
-  subroutine solve_steady_disk(input, result, status, message, radius_m, transverse_speed_mps, exterior)
+  subroutine solve_crossflow_disk(input, result, status, message, radius_m, transverse_speed_mps, exterior)
     type(fixed_reservoir_input), intent(in) :: input
-    type(steady_sheath), intent(out) :: result
+    type(crossflow_sheath), intent(out) :: result
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
     real(dp), intent(in), optional :: radius_m, transverse_speed_mps
     character(len=*), intent(in), optional :: exterior
-    type(steady_sheath) :: blank
+    type(crossflow_sheath) :: blank
     real(dp) :: radius, flow
-    radius = STEADY_DEFAULT_RADIUS_M
-    flow = STEADY_DEFAULT_TRANSVERSE_SPEED_MPS
+    radius = CROSSFLOW_DEFAULT_RADIUS_M
+    flow = CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS
     if (present(radius_m)) radius = radius_m
     if (present(transverse_speed_mps)) flow = transverse_speed_mps
     call solve(input, radius, flow, result, status, message, exterior=exterior)
@@ -112,22 +112,22 @@ contains
   !! with incidence already included. Freeze the outgoing spectrum over
   !! the cap and reduce each mode by its flux across the translated cap.
   !! The geometry defaults to the STEADY_DEFAULT_* values; exterior is as
-  !! for solve_steady_disk. A wind from the Sun at speed V and angle theta
+  !! for solve_crossflow_disk. A wind from the Sun at speed V and angle theta
   !! to the field has the transverse speed V sin(theta), the normal speed
   !! V cos(theta) and solar_cosine cos(theta); the three inputs are not
   !! tied to each other here.
-  subroutine solve_steady_sphere(input, result, status, message, radius_m, transverse_speed_mps, solar_cosine, exterior)
+  subroutine solve_crossflow_sphere(input, result, status, message, radius_m, transverse_speed_mps, solar_cosine, exterior)
     type(fixed_reservoir_input), intent(in) :: input
-    type(steady_sheath), intent(out) :: result
+    type(crossflow_sheath), intent(out) :: result
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
     real(dp), intent(in), optional :: radius_m, transverse_speed_mps, solar_cosine
     character(len=*), intent(in), optional :: exterior
-    type(steady_sheath) :: blank
+    type(crossflow_sheath) :: blank
     real(dp) :: radius, flow, mu
-    radius = STEADY_DEFAULT_RADIUS_M
-    flow = STEADY_DEFAULT_TRANSVERSE_SPEED_MPS
-    mu = STEADY_DEFAULT_SOLAR_COSINE
+    radius = CROSSFLOW_DEFAULT_RADIUS_M
+    flow = CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS
+    mu = CROSSFLOW_DEFAULT_SOLAR_COSINE
     if (present(radius_m)) radius = radius_m
     if (present(transverse_speed_mps)) flow = transverse_speed_mps
     if (present(solar_cosine)) mu = solar_cosine
@@ -138,7 +138,7 @@ contains
   subroutine solve(input, radius_m, transverse_speed_mps, result, status, message, mu, exterior)
     type(fixed_reservoir_input), intent(in) :: input
     real(dp), intent(in) :: radius_m, transverse_speed_mps
-    type(steady_sheath), intent(out) :: result
+    type(crossflow_sheath), intent(out) :: result
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
     real(dp), optional, intent(in) :: mu
@@ -233,7 +233,7 @@ contains
   subroutine solve_similar(input, radius_m, transverse_speed_mps, result, status, message, mu)
     type(fixed_reservoir_input), intent(in) :: input
     real(dp), intent(in) :: radius_m, transverse_speed_mps
-    type(steady_sheath), intent(inout) :: result
+    type(crossflow_sheath), intent(inout) :: result
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
     real(dp), optional, intent(in) :: mu
@@ -487,9 +487,9 @@ contains
   !! The exterior must change little across the inner layer. The zero
   !! of the total field can shift slightly from the inner minimum.
   subroutine profile_at(self, z_m, result, status, message)
-    class(steady_sheath), intent(in) :: self
+    class(crossflow_sheath), intent(in) :: self
     real(dp), intent(in) :: z_m(:)
-    type(steady_profile), intent(out) :: result
+    type(crossflow_profile), intent(out) :: result
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
     integer :: i, j, n
@@ -532,7 +532,7 @@ contains
   end subroutine
 
   !> As for a disk, with each front projected across the illuminated
-  !! cap in the same geometry as solve_steady_sphere.
+  !! cap in the same geometry as solve_crossflow_sphere.
   subroutine sphere_projection_weights(speed_edges_mps, height_m, radius_m, transverse_speed_mps, solar_cosine, &
       result, status, message)
     real(dp), intent(in) :: speed_edges_mps(:), height_m, radius_m, transverse_speed_mps, solar_cosine
@@ -635,7 +635,7 @@ contains
   end subroutine
 
   subroutine geometry(self, height_m, p, slope, status, message)
-    class(steady_sheath), intent(in) :: self
+    class(crossflow_sheath), intent(in) :: self
     real(dp), intent(in) :: height_m
     real(dp), allocatable, intent(out) :: p(:), slope(:)
     integer(i32), intent(out) :: status
@@ -650,7 +650,7 @@ contains
   end subroutine
 
   subroutine exterior_voltage_at(self, height_m, potential_v, status, message)
-    class(steady_sheath), intent(in) :: self
+    class(crossflow_sheath), intent(in) :: self
     real(dp), intent(in) :: height_m
     real(dp), intent(out) :: potential_v
     integer(i32), intent(out) :: status
@@ -663,7 +663,7 @@ contains
   end subroutine
 
   subroutine exterior_at(self, height_m, result, status, message)
-    class(steady_sheath), intent(in) :: self
+    class(crossflow_sheath), intent(in) :: self
     real(dp), intent(in) :: height_m
     type(exterior_plane), intent(out) :: result
     integer(i32), intent(out) :: status

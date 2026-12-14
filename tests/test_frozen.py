@@ -8,7 +8,7 @@ from scipy.special import erfc
 
 from sheath_model import (
     BinnedEmission, FixedReservoir, MaxwellianElectrons, MaxwellianEmission,
-    edge_inward_table, solve_steady_at_wall, solve_steady_layer,
+    edge_inward_table, solve_crossflow_at_wall, solve_crossflow_layer,
 )
 from sheath_model._constants import EPS0, ME, QE
 
@@ -20,7 +20,7 @@ class FrozenExteriorTests(unittest.TestCase):
         cls.wind = FixedReservoir((MaxwellianElectrons(cls.n, 12., cls.speed),), cls.n, cls.speed, 10.)
         cls.flux, cls.temp = 36.e-6/QE, 2.2
         cls.source = MaxwellianEmission(cls.flux, cls.temp)
-        cls.layer = solve_steady_layer(cls.wind, cls.source)
+        cls.layer = solve_crossflow_layer(cls.wind, cls.source)
         cls.wall = cls.layer.wall_potential_v
         cls.edges, cls.bins = edge_inward_table(cls.layer, ME)
         cls.c = math.sqrt(2*QE/ME)
@@ -28,7 +28,7 @@ class FrozenExteriorTests(unittest.TestCase):
         cls.x, cls.w = .5*(x+1), .5*w
 
     def at(self, offset):
-        return solve_steady_at_wall(self.wind, self.source, self.wall+offset, layer=self.layer)
+        return solve_crossflow_at_wall(self.wind, self.source, self.wall+offset, layer=self.layer)
 
     def table_density(self, psi, low, high):
         """Incoming electrons with low <= E < high at psi, one direction, by quadrature in sqrt(E - E_low)."""
@@ -140,11 +140,11 @@ class FrozenExteriorTests(unittest.TestCase):
 
     def test_rising_layer(self):
         source = MaxwellianEmission(.4e-6/QE, 2.2)
-        layer = solve_steady_layer(self.wind, source)
+        layer = solve_crossflow_layer(self.wind, source)
         self.assertEqual(layer.minimum_height_m, 0.)
         previous = -math.inf
         for offset in (-3., -.2, 0., .2, 2.):
-            (state,) = solve_steady_at_wall(self.wind, source, layer.wall_potential_v+offset, layer=layer)
+            (state,) = solve_crossflow_at_wall(self.wind, source, layer.wall_potential_v+offset, layer=layer)
             self.assertEqual(state.branch, "C")
             self.assertEqual(state.minimum_potential_v, state.wall_potential_v)
             self.assertLess(state.wall_field_v_m, 0.)
@@ -159,24 +159,24 @@ class FrozenExteriorTests(unittest.TestCase):
                 self.assertAlmostEqual(state.wall_field_v_m/layer.electric_field_v_m[0], 1., delta=1.e-4)
                 self.assertLess(abs(state.net_current_a_m2), 3.e-4*QE*self.n*self.speed)
         # A wall above the frozen edge cannot be the lowest potential.
-        self.assertEqual(solve_steady_at_wall(self.wind, source, layer.edge_potential_v+.5, layer=layer), ())
+        self.assertEqual(solve_crossflow_at_wall(self.wind, source, layer.edge_potential_v+.5, layer=layer), ())
 
     def test_binned_emission_follows_the_maxwellian(self):
         edges = np.linspace(0., 40., 161)
         tails = self.flux*np.exp(-edges/self.temp)
         binned = BinnedEmission(tuple(edges), tuple(-np.diff(tails)))
-        layer = solve_steady_layer(self.wind, binned)
+        layer = solve_crossflow_layer(self.wind, binned)
         for offset in (-2., .3):
             (smooth,) = self.at(offset)
-            (state,) = solve_steady_at_wall(self.wind, binned, layer.wall_potential_v+offset, layer=layer)
+            (state,) = solve_crossflow_at_wall(self.wind, binned, layer.wall_potential_v+offset, layer=layer)
             self.assertAlmostEqual(state.minimum_potential_v, smooth.minimum_potential_v, delta=1.e-4)
             self.assertAlmostEqual(state.top_potential_v, smooth.top_potential_v, delta=1.e-4)
             self.assertAlmostEqual(state.wall_field_v_m/smooth.wall_field_v_m, 1., delta=1.e-5)
             self.assertAlmostEqual(state.net_current_a_m2/smooth.net_current_a_m2, 1., delta=1.e-4)
 
     def test_linear_layer_can_be_frozen(self):
-        layer = solve_steady_layer(self.wind, self.source, exterior="linear")
-        (state,) = solve_steady_at_wall(self.wind, self.source, layer.wall_potential_v, layer=layer)
+        layer = solve_crossflow_layer(self.wind, self.source, exterior="linear")
+        (state,) = solve_crossflow_at_wall(self.wind, self.source, layer.wall_potential_v, layer=layer)
         self.assertAlmostEqual(state.minimum_potential_v, layer.minimum_potential_v, delta=1.e-3)
         self.assertAlmostEqual(state.top_potential_v, layer.edge_potential_v, delta=1.e-3)
         self.assertLess(abs(state.net_current_a_m2), 3.e-4*QE*self.n*self.speed)
@@ -188,23 +188,23 @@ class FrozenExteriorTests(unittest.TestCase):
         # wall is defined on it.
         wind = FixedReservoir((MaxwellianElectrons(20.e6, 3., 400.e3),), 20.e6, 400.e3, 10.)
         source = MaxwellianEmission(36.e-6 / QE, 2.2)
-        layer = solve_steady_layer(wind, source)
+        layer = solve_crossflow_layer(wind, source)
         self.assertEqual(layer.branch, "B")
         with self.assertRaises(ValueError):
-            solve_steady_at_wall(wind, source, layer.wall_potential_v - 1., layer=layer)
+            solve_crossflow_at_wall(wind, source, layer.wall_potential_v - 1., layer=layer)
 
     def test_default_layer_and_arguments(self):
-        self.assertEqual(solve_steady_at_wall(self.wind, self.source, self.wall-1.), self.at(-1.))
+        self.assertEqual(solve_crossflow_at_wall(self.wind, self.source, self.wall-1.), self.at(-1.))
         self.assertAlmostEqual(self.edges[0], -self.layer.edge_potential_v, delta=1.e-14)
         self.assertTrue(np.all(np.diff(self.edges) > 0) and np.all(self.bins >= 0))
         with self.assertRaises(ValueError):
-            solve_steady_at_wall(self.wind, self.source, math.nan, layer=self.layer)
+            solve_crossflow_at_wall(self.wind, self.source, math.nan, layer=self.layer)
         with self.assertRaises(ValueError):
-            solve_steady_at_wall(self.wind, MaxwellianEmission(0., 2.2), 1., layer=self.layer)
+            solve_crossflow_at_wall(self.wind, MaxwellianEmission(0., 2.2), 1., layer=self.layer)
         # The wind is tested with a supplied layer too.
         charged = FixedReservoir((MaxwellianElectrons(self.n, 12., self.speed),), 1.1*self.n, self.speed, 10.)
         with self.assertRaisesRegex(ValueError, "neutral"):
-            solve_steady_at_wall(charged, self.source, self.wall-1., layer=self.layer)
+            solve_crossflow_at_wall(charged, self.source, self.wall-1., layer=self.layer)
 
     def test_table_next_to_the_transition(self):
         # Without returned electrons (4.4 eV) and with unresolved ones (4.348 eV) the slowest nodes of the
@@ -212,7 +212,7 @@ class FrozenExteriorTests(unittest.TestCase):
         # the flux, and cover the speeds from zero.
         for temperature, returned in ((4.4, False), (4.348, True)):
             wind = FixedReservoir((MaxwellianElectrons(self.n, temperature, self.speed),), self.n, self.speed, 10.)
-            layer = solve_steady_layer(wind, self.source)
+            layer = solve_crossflow_layer(wind, self.source)
             self.assertEqual(layer.branch, "B")
             self.assertEqual(layer.returned_speed_mps > 0., returned)
             u, w, f = layer.inward_speed_mps, layer.speed_weights_mps, layer.inward_vdf_s_m4

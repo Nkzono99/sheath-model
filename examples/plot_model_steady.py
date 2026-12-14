@@ -1,4 +1,4 @@
-"""Draw the figures of the steady connected model pages (docs/model/steady/).
+"""Draw the figures of the cross-flow model pages (docs/model/steady/).
 
 The model overview, connection schematic and branch comparison are diagrams.
 The other figures use the Python package or the equations on those pages.
@@ -18,16 +18,16 @@ from matplotlib.patches import Circle
 import numpy as np
 
 from sheath_model import (
-    STEADY_DEFAULT_RADIUS_M, STEADY_DEFAULT_TRANSVERSE_SPEED_MPS,
+    CROSSFLOW_DEFAULT_RADIUS_M, CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS,
     FixedReservoir, MaxwellianElectrons, MaxwellianEmission, disk_projection_weights,
-    solve_steady_at_wall, solve_steady_disk, solve_steady_exterior, solve_steady_layer,
-    solve_steady_sphere, steady_density_lower_bound, trace_magnetic_connection,
+    solve_crossflow_at_wall, solve_crossflow_disk, solve_crossflow_exterior, solve_crossflow_layer,
+    solve_crossflow_sphere, steady_density_lower_bound, trace_magnetic_connection,
 )
 
 QE = 1.602176634e-19
 ME = 9.1093837015e-31
-R = STEADY_DEFAULT_RADIUS_M
-C = STEADY_DEFAULT_TRANSVERSE_SPEED_MPS
+R = CROSSFLOW_DEFAULT_RADIUS_M
+C = CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS
 
 
 def wind(temperature_ev=12.0):
@@ -44,7 +44,7 @@ def schematic(output):
     """Geometry of the model and the potential along one field line (not computed)."""
     fig, (plane, line) = plt.subplots(1, 2, figsize=(11.8, 5.5), gridspec_kw={"width_ratios": (1.18, 1)})
     fig.subplots_adjust(left=0.035, right=0.975, top=0.80, bottom=0.12, wspace=0.10)
-    heading(fig, "定常接続モデル：日照面の上のシースを太陽風へつなぐ", y=0.93)
+    heading(fig, "横流れモデル：日照面の上のシースを太陽風へつなぐ", y=0.93)
     fig.text(0.975, 0.94, "模式図", ha="right", size=10, color=MUTED)
     for axis in (plane, line):
         axis.set(xticks=[], yticks=[])
@@ -251,11 +251,11 @@ def projection(output):
 
 def structure(output):
     """Inner layers of Type A and C, and the composite profile from the wall to the wind."""
-    strong = solve_steady_sphere(wind(), emission(36.0))
-    weak = solve_steady_sphere(wind(), emission(0.4))
+    strong = solve_crossflow_sphere(wind(), emission(36.0))
+    weak = solve_crossflow_sphere(wind(), emission(0.4))
     fig, (inner, outer) = plt.subplots(1, 2, figsize=(11.8, 4.9), gridspec_kw={"width_ratios": (1, 1.25)})
     fig.subplots_adjust(left=0.07, right=0.975, top=0.80, bottom=0.14, wspace=0.24)
-    heading(fig, "定常接続モデルの電位：内層と外側", y=0.93)
+    heading(fig, "横流れモデルの電位：内層と外側", y=0.93)
 
     for sheath, color, label in ((strong, BLUE, "A：36 µA/m²"), (weak, ORANGE, "C：0.4 µA/m²")):
         layer = sheath.layer
@@ -277,8 +277,8 @@ def structure(output):
     inner.legend(frameon=False, fontsize=10.5, loc="upper right", labelcolor=INK)
     panel_title(inner, "内層（太陽風 12 eV、放出 2.2 eV）")
 
-    disk = solve_steady_disk(wind(), emission(36.0))
-    overhead = solve_steady_sphere(wind(), emission(36.0), solar_cosine=1.0)
+    disk = solve_crossflow_disk(wind(), emission(36.0))
+    overhead = solve_crossflow_sphere(wind(), emission(36.0), solar_cosine=1.0)
     z = np.geomspace(0.1, 3e8, 900)
     for sheath, color, line, width, label in ((strong, BLUE, "-", 2.6, "球の昼側、天頂角 45°（既定）"),
                                               (overhead, BLUE, "--", 2.0, "球の昼側、天頂角 0°"),
@@ -298,7 +298,7 @@ def structure(output):
 
 def edge(output):
     """Edge distribution against the undisturbed wind for the Type A layer."""
-    sheath = solve_steady_sphere(wind(), emission(36.0))
+    sheath = solve_crossflow_sphere(wind(), emission(36.0))
     layer = sheath.layer
     plane = sheath.exterior_at(0.0)
     v0 = math.sqrt(12.0 * QE / ME)
@@ -334,9 +334,9 @@ def edge(output):
 
 def exterior(output):
     """Projected overlap of single modes and the exterior recovery for the sphere and the disk."""
-    sheath = solve_steady_sphere(wind(), emission(36.0))
-    overhead = solve_steady_sphere(wind(), emission(36.0), solar_cosine=1.0)
-    disk = solve_steady_disk(wind(), emission(36.0))
+    sheath = solve_crossflow_sphere(wind(), emission(36.0))
+    overhead = solve_crossflow_sphere(wind(), emission(36.0), solar_cosine=1.0)
+    disk = solve_crossflow_disk(wind(), emission(36.0))
     fig, (overlap, recovery) = plt.subplots(1, 2, figsize=(11.8, 4.8))
     fig.subplots_adjust(left=0.07, right=0.975, top=0.80, bottom=0.15, wspace=0.24)
     heading(fig, "日照面の投影と外側の回復", y=0.93)
@@ -371,7 +371,7 @@ def exterior(output):
 
 def spread(output):
     """Local similarity profile above a disk, before averaging over the sunlit area."""
-    result = solve_steady_exterior(wind(), emission(36.0))
+    result = solve_crossflow_exterior(wind(), emission(36.0))
     thermal = math.sqrt(12*QE/ME)/1e3  # km/s
     flow = C/1e3
     # Sample cell centres. The upstream rim itself has zero exposure time.
@@ -410,7 +410,7 @@ def similarity(output):
     heading(fig, "非線形の外側の電位：端から風まで", y=0.93)
 
     def curve(axis, temperature_ev, current_ua_m2, color, line, label):
-        result = solve_steady_exterior(wind(temperature_ev), emission(current_ua_m2))
+        result = solve_crossflow_exterior(wind(temperature_ev), emission(current_ua_m2))
         xi = result.speed_mps / math.sqrt(QE * temperature_ev / ME)
         axis.plot(xi, result.potential_v, color=color, ls=line, lw=2.2,
                   label=f"{result.layer.branch}：{label}（端 {signed(result.layer.edge_potential_v)} V）")
@@ -440,7 +440,7 @@ def similarity(output):
 
 def orbits(output):
     """Representative Type A trajectories; v^2/2 - phi/T is conserved in the inner layer."""
-    layer = solve_steady_layer(wind(), emission(36.0), exterior="linear")
+    layer = solve_crossflow_layer(wind(), emission(36.0), exterior="linear")
     fig, ax = plt.subplots(figsize=(9, 4.6))
     fig.subplots_adjust(left=0.11, right=0.71, top=0.84, bottom=0.17)
     panel_title(ax, "端で見た速度の違いを、内層の軌道で読む")
@@ -486,11 +486,11 @@ def orbits(output):
 def wall(output):
     """The two top conditions and the current, for the voltage offsets in at-wall.md."""
     plasma, source = wind(), emission(36.0)
-    layer = solve_steady_layer(plasma, source)
+    layer = solve_crossflow_layer(plasma, source)
     offset = np.array([-2., -1., 0., 0.25, 0.5, 1.])
     states = []
     for delta in offset:
-        state, = solve_steady_at_wall(plasma, source, layer.wall_potential_v + delta, layer=layer)
+        state, = solve_crossflow_at_wall(plasma, source, layer.wall_potential_v + delta, layer=layer)
         states.append(state)
     fig, (top, current) = plt.subplots(1, 2, figsize=(9.6, 4.1))
     fig.subplots_adjust(left=0.095, right=0.97, top=0.84, bottom=0.2, wspace=0.34)

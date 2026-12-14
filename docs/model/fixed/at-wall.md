@@ -2,7 +2,7 @@
 
 <a id="fixed-reservoir-at-wall"></a>
 
-固定入射モデルの標準の解は、壁の零電流から壁電位を決めます。ここでは逆に **壁電位** $`W`$ **を与え、壁を流れる電流** $`J`$ **と壁の電場を出力にする** 解を説明します。[有限箱](finite-column.md) と [外側領域付きモデル](presheath.md#presheath) の両方にあり、Fortran だけが提供します（`solve_finite_column_at_wall`、`solve_presheath_at_wall`）。粒子シミュレータとの結合で、面の電位・電場・電流を同時に合わせる候補を選ぶときに使います（[方式 B](../../coupling.md#combined-matching)）。
+遠方固定モデルの標準の解は、壁の零電流から壁電位を決めます。ここでは逆に **壁電位** $`W`$ **を与え、壁を流れる電流** $`J`$ **と壁の電場を出力にする** 解を説明します。[有限箱](finite-column.md) と [外側領域付きモデル](presheath.md#presheath) の両方にあり、Fortran だけが提供します（`solve_finite_column_at_wall`、`solve_presheath_at_wall`）。粒子シミュレータとの結合で、面の電位・電場・電流を同時に合わせる候補を選ぶときに使います（[方式 B](../../coupling.md#combined-matching)）。
 
 ## 零電流の解との関係
 
@@ -64,4 +64,4 @@ call solver%solve_presheath_at_wall(input, 1.5_dp, solutions, status, message, b
 ## 関連する頁
 
 - 零電流の解の方程式と未知数 → [外側領域付きモデル](presheath.md#presheath)、[有限箱](finite-column.md)
-- 面の電位・電場・電流を合わせる候補選択 → [粒子シミュレータとの結合（方式 B）](../../coupling.md#combined-matching)、[固定入射モデルでの結合](../../coupling.md#fixed-combined)
+- 面の電位・電場・電流を合わせる候補選択 → [粒子シミュレータとの結合（方式 B）](../../coupling.md#combined-matching)、[遠方固定モデルでの結合](../../coupling.md#fixed-combined)

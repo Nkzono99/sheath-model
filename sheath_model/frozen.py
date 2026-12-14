@@ -1,4 +1,4 @@
-"""Inner layers of the steady connected model at a prescribed wall potential.
+"""Inner layers of the cross-flow model at a prescribed wall potential.
 
 The exterior is frozen at a zero-current root: the electrons entering at the sheath
 edge keep that root's distribution in E = K - phi (K the normal energy where the
@@ -16,7 +16,7 @@ from ._constants import EPS0, QE
 from ._fixed_orbits import NormalizedEmission
 from ._orbits import unit_gauss
 from .branch import BinnedEmission, FixedReservoir, MaxwellianEmission, _check_connection_wind
-from .valley import InnerLayer, solve_steady_layer
+from .valley import InnerLayer, solve_crossflow_layer
 
 _TOP_SCAN = 64
 _CHECKS = 32
@@ -24,7 +24,7 @@ _ORDER = 32
 
 
 @dataclass(frozen=True)
-class SteadyWallState:
+class CrossflowWallState:
     """Inner layer at a prescribed wall potential under a frozen exterior.
 
     Voltages are relative to the unperturbed wind. branch is "A" (the lowest
@@ -185,9 +185,9 @@ class _Frozen:
             return None
         escaping = self.emission.flux_above(wall-lowest)
         inward = self.inward(-lowest)
-        return SteadyWallState(branch, float(wall), float(lowest), float(top), float(self.excess(wall, lowest, top)),
-                               field*self.field_unit, inward*self.unit, escaping*self.unit,
-                               QE*self.unit*(inward-self.ion_flux-escaping), float(np.max(abs(ions-1.))))
+        return CrossflowWallState(branch, float(wall), float(lowest), float(top), float(self.excess(wall, lowest, top)),
+                                  field*self.field_unit, inward*self.unit, escaping*self.unit,
+                                  QE*self.unit*(inward-self.ion_flux-escaping), float(np.max(abs(ions-1.))))
 
     def valleys(self, wall):
         """Every interior minimum found on a scan of its depth below the wall and the frozen edge."""
@@ -222,13 +222,14 @@ class _Frozen:
         return self.state("C", wall, wall, top)
 
 
-def solve_steady_at_wall(reservoir: FixedReservoir, emission: MaxwellianEmission | BinnedEmission,
-                         wall_potential_v: float, *, layer: InnerLayer | None = None) -> tuple[SteadyWallState, ...]:
+def solve_crossflow_at_wall(reservoir: FixedReservoir, emission: MaxwellianEmission | BinnedEmission,
+                            wall_potential_v: float, *,
+                            layer: InnerLayer | None = None) -> tuple[CrossflowWallState, ...]:
     """Inner layers at a prescribed wall potential [V] with the exterior frozen.
 
     layer is the inner layer of the zero-current root whose exterior is kept, from
-    solve_steady_layer with either edge condition (or the layer of
-    solve_steady_sphere or solve_steady_disk); by default it is solved for the same
+    solve_crossflow_layer with either edge condition (or the layer of
+    solve_crossflow_sphere or solve_crossflow_disk); by default it is solved for the same
     reservoir and emission with the nonlinear edge condition. Its
     incoming edge distribution is binned by edge_inward_table and kept fixed in
     E = K - phi, and the ions keep their far density. The Poisson first integral
@@ -243,7 +244,7 @@ def solve_steady_at_wall(reservoir: FixedReservoir, emission: MaxwellianEmission
     layer at another wall potential.
     The exterior answers the changed outflow only over the transit
     time of the body, so these states describe times much shorter than that; they
-    are not steady states of the connected model unless the current vanishes.
+    are not steady states of the cross-flow model unless the current vanishes.
     """
     if not math.isfinite(wall_potential_v):
         raise ValueError("the prescribed wall potential must be finite")
@@ -251,7 +252,7 @@ def solve_steady_at_wall(reservoir: FixedReservoir, emission: MaxwellianEmission
         raise ValueError("a steady layer requires positive Maxwellian or binned emission")
     _check_connection_wind(reservoir)
     if layer is None:
-        layer = solve_steady_layer(reservoir, emission)
+        layer = solve_crossflow_layer(reservoir, emission)
     if layer.branch == "B":
         raise ValueError("the frozen exterior needs a zero-current layer of branch A or C")
     model = _Frozen(reservoir, emission, layer)

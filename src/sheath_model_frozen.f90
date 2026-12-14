@@ -1,5 +1,5 @@
 ! SPDX-License-Identifier: MIT
-!> Inner layers of the steady connected model at a prescribed wall potential (port of sheath_model/frozen.py).
+!> Inner layers of the cross-flow model at a prescribed wall potential (port of sheath_model/frozen.py).
 !! The exterior is frozen at a zero-current root: the electrons entering at the sheath edge keep that root's
 !! distribution in E = K - phi (K the normal energy where the potential is phi), and the exterior stays at that
 !! root's edge potential. Only the Debye layer answers the wall, so the wall current is free.
@@ -15,7 +15,7 @@ module sheath_model_frozen
   use sheath_model_valley, only: inner_layer
   implicit none
   private
-  public :: steady_wall_state, solve_steady_at_wall, edge_inward_table
+  public :: crossflow_wall_state, solve_crossflow_at_wall, edge_inward_table
   ! Shared internally with the matching conditions, which carry the edge table.
   public :: steady_states_from_table
 
@@ -35,13 +35,13 @@ module sheath_model_frozen
   !! net_current_a_m2 = e (inward - ion - escaping) the conventional current along the outward normal.
   !! ion_density_change is the largest |n_i/n_0 - 1| the steady ion law would give at the three voltages; the
   !! calculation itself holds n_i fixed.
-  type :: steady_wall_state
+  type :: crossflow_wall_state
     character(len=1) :: branch = ''
     real(dp) :: wall_potential_v = 0.0_dp, minimum_potential_v = 0.0_dp, top_potential_v = 0.0_dp
     real(dp) :: top_charge_excess = 0.0_dp, wall_field_v_m = 0.0_dp
     real(dp) :: inward_flux_m2_s = 0.0_dp, escaping_flux_m2_s = 0.0_dp, net_current_a_m2 = 0.0_dp
     real(dp) :: ion_density_change = 0.0_dp
-  end type steady_wall_state
+  end type crossflow_wall_state
 
   type :: frozen_model
     real(dp) :: unit = 0.0_dp, edge = 0.0_dp, ion_flux = 0.0_dp, field_unit = 0.0_dp, scale = 0.0_dp
@@ -89,22 +89,22 @@ contains
   end subroutine edge_inward_table
 
   !> Inner layers at a prescribed wall potential [V] with the exterior frozen. layer is the inner layer of the
-  !! zero-current root whose exterior is kept (solve_steady_layer with either edge condition, or the layer of
-  !! solve_steady_sphere or solve_steady_disk), normally solved for the same input. Its incoming edge distribution is binned by
-  !! edge_inward_table and kept fixed in E = K - phi, and the ions keep their far density. The Poisson first
-  !! integral is closed inside the layer: zero field at an interior minimum (A) and at the top of the layer, which is
-  !! the highest neutral potential at or below the frozen edge, or the frozen edge itself when the layer is ion rich
-  !! there. states holds the A states found on a scan of the valley depth, ascending in depth, followed by the C
-  !! state; it is empty with SHEATH_NO_PHYSICAL_SOLUTION when there is none. A finite scan can miss roots.
-  !! A branch B layer is refused (SHEATH_INVALID_ARGUMENT): the charge at its edge has no slope in the potential,
-  !! and freezing the edge does not define the layer at another wall potential.
-  !! The exterior answers the changed outflow only over the transit time of the body, so these states describe times
-  !! much shorter than that; they are not steady states of the connected model unless the current vanishes.
-  subroutine solve_steady_at_wall(input, layer, wall_potential_v, states, status, message)
+  !! zero-current root whose exterior is kept (solve_crossflow_layer with either edge condition, or the layer of
+  !! solve_crossflow_sphere or solve_crossflow_disk), normally solved for the same input. Its incoming edge
+  !! distribution is binned by edge_inward_table and kept fixed in E = K - phi, and the ions keep their far density.
+  !! The Poisson first integral is closed inside the layer: zero field at an interior minimum (A) and at the top of
+  !! the layer, which is the highest neutral potential at or below the frozen edge, or the frozen edge itself when
+  !! the layer is ion rich there. states holds the A states found on a scan of the valley depth, ascending in depth,
+  !! followed by the C state; it is empty with SHEATH_NO_PHYSICAL_SOLUTION when there is none. A finite scan can miss
+  !! roots. A branch B layer is refused (SHEATH_INVALID_ARGUMENT): the charge at its edge has no slope in the
+  !! potential, and freezing the edge does not define the layer at another wall potential. The exterior answers the
+  !! changed outflow only over the transit time of the body, so these states describe times much shorter than that;
+  !! they are not steady states of the cross-flow model unless the current vanishes.
+  subroutine solve_crossflow_at_wall(input, layer, wall_potential_v, states, status, message)
     type(fixed_reservoir_input), intent(in) :: input
     type(inner_layer), intent(in) :: layer
     real(dp), intent(in) :: wall_potential_v
-    type(steady_wall_state), allocatable, intent(out) :: states(:)
+    type(crossflow_wall_state), allocatable, intent(out) :: states(:)
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
     real(dp), allocatable :: edges(:), flux(:)
@@ -120,18 +120,18 @@ contains
     if (layer%branch == 'B') return
     call edge_inward_table(layer, input%electron_mass_kg, edges, flux)
     call steady_states_from_table(input, edges, flux, wall_potential_v, states, status, message)
-  end subroutine solve_steady_at_wall
+  end subroutine solve_crossflow_at_wall
 
-  !> solve_steady_at_wall for a frozen edge table as edge_inward_table returns it: ascending energy edges [eV]
+  !> solve_crossflow_at_wall for a frozen edge table as edge_inward_table returns it: ascending energy edges [eV]
   !! starting at minus the frozen edge potential, and the incoming number flux of each bin [m^-2 s^-1].
   subroutine steady_states_from_table(input, edges, flux, wall_potential_v, states, status, message)
     type(fixed_reservoir_input), intent(in) :: input
     real(dp), intent(in) :: edges(:), flux(:), wall_potential_v
-    type(steady_wall_state), allocatable, intent(out) :: states(:)
+    type(crossflow_wall_state), allocatable, intent(out) :: states(:)
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
     type(frozen_model) :: m
-    type(steady_wall_state) :: trial
+    type(crossflow_wall_state) :: trial
     real(dp), allocatable :: depth(:), value(:), gx(:), gw(:)
     real(dp) :: high, reach, step, lowest, top, wall
     integer :: i, linear
@@ -334,7 +334,7 @@ contains
     type(frozen_model), intent(in) :: m
     character(len=1), intent(in) :: branch
     real(dp), intent(in) :: wall, lowest, top
-    type(steady_wall_state), intent(out) :: state
+    type(crossflow_wall_state), intent(out) :: state
     logical, intent(out) :: ok
     real(dp) :: t, field, total, ions(3), inner, flux_in, escaping
     integer :: k

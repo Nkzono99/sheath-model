@@ -35,7 +35,7 @@ BLUE = "#2F80D8"
 GREEN = "#14B396"
 YELLOW = "#F0A50A"
 ORANGE = "#F26A30"
-JAPANESE_FONTS = ("BIZ UDPGothic", "Noto Sans JP", "Yu Gothic", "Hiragino Sans", "IPAexGothic")
+JAPANESE_FONTS = ("BIZ UDPGothic", "Noto Sans JP", "Noto Sans CJK JP", "Yu Gothic", "Hiragino Sans", "IPAexGothic")
 SAMPLE_TAU = (0.0, 0.25, 0.75, 2.0, 10.0)
 MARKS = "①②③④⑤"
 
@@ -208,7 +208,7 @@ def draw(data, output, law):
                 else "外へ向かう電子だけが、進んだ距離に応じて太陽風の分布へ入れ替わる（速さに依らない）")
     fig.text(0.065, 0.955, headline, size=17, color=INK)
     fig.text(0.065, 0.912, (
-        f"固定入射モデル A（{'滞在時間' if law == 'time' else '距離'}に比例する置換）、太陽高度 {values['sun_elevation_deg']:.0f}°、"
+        f"遠方固定モデル A（{'滞在時間' if law == 'time' else '距離'}に比例する置換）、太陽高度 {values['sun_elevation_deg']:.0f}°、"
         f"電子ドリフト {values['electron_drift_mps'] / 1e3:.0f} km/s"
         f"（{values['density_m3'] / 1e6:.1f} cm⁻³、Tₑ {values['electron_temperature_ev']:.0f} eV、"
         f"光電子 {values['emission_temperature_ev']:.1f} eV）。"

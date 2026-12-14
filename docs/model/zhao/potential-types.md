@@ -153,4 +153,4 @@ for elevation, branch in ((60.0, "A"), (60.0, "B"), (10.0, "C")):
 - [閉じ方と未知数](closures.md#閉じ方と未知数)：Type ごとの未知数と条件
 - [物理解の判定条件](admissibility.md#物理解の判定)：$`E^2 \ge 0`$ と Type B の上流漸近条件
 - [仮定と解釈](../../interpretation.md#zhao-の読み方)：Type A と B の共存の読み方
-- [固定入射モデルの分岐判定](../fixed/branch-criterion.md#fixed-criterion)：遠方の電子分布を固定したときに谷ができる条件
+- [遠方固定モデルの分岐判定](../fixed/branch-criterion.md#fixed-criterion)：遠方の電子分布を固定したときに谷ができる条件

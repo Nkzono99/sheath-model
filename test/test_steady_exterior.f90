@@ -7,9 +7,9 @@ program test_steady_exterior
   implicit none
   real(dp), parameter :: qe = 1.602176634e-19_dp, pi = acos(-1.0_dp)
   type(fixed_reservoir_input) :: wind
-  type(steady_exterior) :: x
-  type(steady_sheath) :: sheath, disk
-  type(steady_profile) :: profile
+  type(crossflow_exterior) :: x
+  type(crossflow_sheath) :: sheath, disk
+  type(crossflow_profile) :: profile
   type(exterior_plane) :: plane
   type(valley_model) :: m
   integer(i32) :: status
@@ -25,7 +25,7 @@ program test_steady_exterior
 
   ! A layer with an inner valley (A): the exterior rises from the edge to the wind.
   wind%electrons = [maxwellian_electrons(20.e6_dp, 7.0_dp, 400.e3_dp)]
-  call solve_steady_exterior(wind, x, status, message)
+  call solve_crossflow_exterior(wind, x, status, message)
   if (status /= SHEATH_OK) then
     print *, trim(message)
     error stop 'rising exterior'
@@ -45,7 +45,7 @@ program test_steady_exterior
   call check_opening('rising')
 
   ! The same layer under the area average over a disk and over the sphere.
-  call solve_steady_disk(wind, disk, status, message, radius_m=1.0e6_dp, transverse_speed_mps=3.0e5_dp, &
+  call solve_crossflow_disk(wind, disk, status, message, radius_m=1.0e6_dp, transverse_speed_mps=3.0e5_dp, &
       exterior='nonlinear')
   if (status /= SHEATH_OK) error stop 'similar disk'
   if (maxval(abs(disk%similarity%potential_v - x%potential_v)) > 1.e-12_dp) error stop 'profile behind the disk'
@@ -86,15 +86,15 @@ program test_steady_exterior
   end block
   call disk%exterior_at(1.0e5_dp, plane, status, message)
   if (status /= SHEATH_INVALID_ARGUMENT) error stop 'no linear distribution behind the similar exterior'
-  call solve_steady_disk(wind, disk, status, message, exterior='smooth')
+  call solve_crossflow_disk(wind, disk, status, message, exterior='smooth')
   if (status /= SHEATH_INVALID_ARGUMENT) error stop 'unknown exterior'
 
   ! A layer with returned electrons (B), where the linear exterior has no layer: the potential falls from
   ! the edge to a lowest point and rises to the wind.
   wind%electrons = [maxwellian_electrons(20.e6_dp, 3.5_dp, 400.e3_dp)]
-  call solve_steady_sphere(wind, sheath, status, message)
+  call solve_crossflow_sphere(wind, sheath, status, message)
   if (status == SHEATH_OK) error stop 'linear layer of the cold wind'
-  call solve_steady_sphere(wind, sheath, status, message, exterior='nonlinear')
+  call solve_crossflow_sphere(wind, sheath, status, message, exterior='nonlinear')
   if (status /= SHEATH_OK) then
     print *, trim(message)
     error stop 'similar sphere'
@@ -123,12 +123,12 @@ program test_steady_exterior
     edges = [0.0_dp, 2.0_dp, 6.0_dp]
     wind%electrons = [maxwellian_electrons(20.e6_dp, 12.0_dp, 400.e3_dp)]
     wind%emission = binned_emission(edges, [1.5e14_dp, 0.7e14_dp])
-    call solve_steady_exterior(wind, x, status, message)
+    call solve_crossflow_exterior(wind, x, status, message)
     if (status /= SHEATH_INVALID_ARGUMENT) error stop 'binned emission'
     ! A failure leaves nothing of an earlier result.
     if (allocated(x%speed_mps) .or. allocated(x%layer%potential_v) .or. x%minimum_potential_v /= 0 .or. &
         x%density_error /= 0 .or. len_trim(x%layer%branch) /= 0) error stop 'result of a failure'
-    call solve_steady_sphere(wind, sheath, status, message, exterior='nonlinear')
+    call solve_crossflow_sphere(wind, sheath, status, message, exterior='nonlinear')
     if (status /= SHEATH_INVALID_ARGUMENT) error stop 'binned emission under the sphere'
     if (allocated(sheath%similarity%speed_mps) .or. allocated(sheath%layer%potential_v)) &
         error stop 'sheath of a failure'
@@ -138,7 +138,7 @@ contains
 
   !> Potential [V] of the profile at a speed [m/s].
   real(dp) function interpolate(e, speed) result(value)
-    type(steady_exterior), intent(in) :: e
+    type(crossflow_exterior), intent(in) :: e
     real(dp), intent(in) :: speed
     integer :: k
     value = 0
@@ -150,7 +150,7 @@ contains
 
   !> Mean over a disk of the profile at height over the time since the flow entered the disk.
   real(dp) function disk_average(e, height, radius, flow) result(value)
-    type(steady_exterior), intent(in) :: e
+    type(crossflow_exterior), intent(in) :: e
     real(dp), intent(in) :: height, radius, flow
     integer, parameter :: count = 600
     real(dp) :: across, chord, along

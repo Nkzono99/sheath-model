@@ -5,10 +5,11 @@ import unittest
 import numpy as np
 
 from sheath_model import (
-    BinnedEmission, FixedReservoir, MaxwellianElectrons, MaxwellianEmission, solve_steady_disk, solve_steady_sphere,
+    BinnedEmission, FixedReservoir, MaxwellianElectrons, MaxwellianEmission, solve_crossflow_disk,
+    solve_crossflow_sphere,
 )
 from sheath_model._constants import QE
-from sheath_model.steady_exterior import SteadyExterior, _Similarity, _moments, solve_steady_exterior
+from sheath_model.steady_exterior import CrossflowExterior, _Similarity, _moments, solve_crossflow_exterior
 from sheath_model.valley import _Valley
 
 
@@ -27,7 +28,7 @@ class SteadyExteriorTests(unittest.TestCase):
         for key, temperature, current in (("A", 7., 36.), ("B", 3.5, 36.), ("C", 12., .36)):
             wind, source = _wind(temperature), _source(current)
             model = _Valley(wind, source, 12, linear_exterior=False)
-            cls.cases[key] = model, solve_steady_exterior(wind, source)
+            cls.cases[key] = model, solve_crossflow_exterior(wind, source)
 
     def moments(self, key):
         """Moments of the returned profile, recomputed from its knots alone."""
@@ -56,7 +57,7 @@ class SteadyExteriorTests(unittest.TestCase):
 
     def test_rising_profile_above_a_valley(self):
         model, exterior = self.cases["A"]
-        self.assertIsInstance(exterior, SteadyExterior)
+        self.assertIsInstance(exterior, CrossflowExterior)
         self.assertEqual((exterior.layer.exterior, exterior.layer.branch), ("nonlinear", "A"))
         self.assertEqual(exterior.layer.returned_speed_mps, 0.)
         phi = exterior.potential_v
@@ -185,7 +186,7 @@ class SteadyExteriorTests(unittest.TestCase):
         edges = np.arange(21.)
         source = BinnedEmission(edges, -36.e-6/QE*np.diff(np.exp(-edges/2.2)))
         with self.assertRaisesRegex(ValueError, "Maxwellian emission"):
-            solve_steady_exterior(_wind(12.), source)
+            solve_crossflow_exterior(_wind(12.), source)
 
 
 class SteadySimilarSheathTests(unittest.TestCase):
@@ -194,9 +195,9 @@ class SteadySimilarSheathTests(unittest.TestCase):
     def test_disk_average_of_the_profile(self):
         radius, flow = 1.e6, 3.e5
         wind, source = _wind(7.), _source(36.)
-        sheath = solve_steady_disk(wind, source, radius_m=radius, transverse_speed_mps=flow, exterior="nonlinear")
+        sheath = solve_crossflow_disk(wind, source, radius_m=radius, transverse_speed_mps=flow, exterior="nonlinear")
         exterior = sheath.similarity
-        self.assertIsInstance(exterior, SteadyExterior)
+        self.assertIsInstance(exterior, CrossflowExterior)
         self.assertEqual((sheath.layer.exterior, sheath.layer.branch), ("nonlinear", "A"))
         self.assertIs(exterior.layer, sheath.layer)
         self.assertAlmostEqual(exterior.potential_v[0], -1.58525, delta=1.e-4)
@@ -234,8 +235,8 @@ class SteadySimilarSheathTests(unittest.TestCase):
         wind, source = _wind(3.5), _source(36.)
         # The linear edge condition has no layer in this wind.
         with self.assertRaises(ArithmeticError):
-            solve_steady_sphere(wind, source)
-        sheath = solve_steady_sphere(wind, source, exterior="nonlinear")
+            solve_crossflow_sphere(wind, source)
+        sheath = solve_crossflow_sphere(wind, source, exterior="nonlinear")
         exterior = sheath.similarity
         self.assertEqual(sheath.layer.branch, "B")
         self.assertGreater(sheath.layer.returned_speed_mps, 0.)
@@ -247,16 +248,16 @@ class SteadySimilarSheathTests(unittest.TestCase):
         self.assertLess(voltage, sheath.layer.edge_potential_v)
         self.assertGreaterEqual(voltage, exterior.minimum_potential_v)
         self.assertEqual(len(sheath.mode_voltage_v), 4*(len(exterior.speed_mps) - 1))
-        self.assertIsNone(solve_steady_sphere(_wind(12.), source).similarity)
+        self.assertIsNone(solve_crossflow_sphere(_wind(12.), source).similarity)
 
     def test_exterior_argument(self):
         wind = _wind(12.)
         with self.assertRaisesRegex(ValueError, "exterior must be"):
-            solve_steady_disk(wind, _source(36.), exterior="smooth")
+            solve_crossflow_disk(wind, _source(36.), exterior="smooth")
         edges = np.arange(21.)
         source = BinnedEmission(edges, -36.e-6/QE*np.diff(np.exp(-edges/2.2)))
         with self.assertRaisesRegex(ValueError, "Maxwellian emission"):
-            solve_steady_sphere(wind, source, exterior="nonlinear")
+            solve_crossflow_sphere(wind, source, exterior="nonlinear")
 
 
 if __name__ == "__main__":

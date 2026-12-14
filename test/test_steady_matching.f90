@@ -1,5 +1,5 @@
 ! SPDX-License-Identifier: MIT
-! Steady closures on a matching plane: conditions against a direct solve of the inner layer, zero current from the
+! Cross-flow closures on a matching plane: conditions against a direct solve of the inner layer, zero current from the
 ! plane fluxes and the edge table, updates, checkpoints, the linear exterior, the falling layer of a cold wind with
 ! returned emitted electrons, the plane above the surface, and rejections.
 program test_steady_matching
@@ -27,23 +27,31 @@ program test_steady_matching
   reservoir%ion_temperature_ev = 10.0_dp
   reservoir%emission = maxwellian_flux(36e-6_dp/qe, 2.2_dp)
 
-  ! The default closure is the inner layer of the steady connected model with the nonlinear edge condition.
-  call check(trim(solver%closure) == 'steady', 'default closure')
+  ! The default closure is the inner layer of the cross-flow model with the nonlinear edge condition.
+  call check(trim(solver%closure) == 'crossflow', 'default closure')
   call iteration%update(reservoir%emission, status, message)
   call check(status == SHEATH_INVALID_ARGUMENT, 'update needs initialization')
   call iteration%initialize(reservoir, solver, status, message)
   call ok('default initialize')
   before = iteration%conditions()
-  call solve_steady_layer(reservoir, direct, status, message)
+  call solve_crossflow_layer(reservoir, direct, status, message)
   call ok('direct default layer')
   call check(direct%exterior == 'nonlinear', 'direct solve has the nonlinear edge condition')
-  call check(trim(before%closure) == 'steady' .and. trim(before%branch) == 'A', 'steady A')
+  call check(trim(before%closure) == 'crossflow' .and. trim(before%branch) == 'A', 'cross-flow A')
   call near(before%plane_potential_v, direct%wall_potential_v, 1e-14_dp, 'wall of the direct solve')
   call near(before%plane_field_v_m, direct%electric_field_v_m(1), 1e-14_dp, 'wall field of the direct solve')
   call near(before%electron_path_minimum_v, direct%minimum_potential_v, 1e-14_dp, 'valley on the path')
   call near(before%emitted_escape_flux_m2_s, direct%escaping_flux_m2_s, 1e-9_dp, 'escape over the valley')
   call check(before%plane_field_v_m > 0.0_dp, 'A field points away from the wall')
   call plane_checks(before, 'default')
+  ! The deprecated keyword solves the same closure and reports its current name.
+  solver%closure = 'steady'
+  call other%initialize(reservoir, solver, status, message)
+  call ok('deprecated closure keyword')
+  plane = other%conditions()
+  call check(trim(plane%closure) == 'crossflow', 'deprecated keyword reported as crossflow')
+  call near(plane%plane_potential_v, before%plane_potential_v, 0.0_dp, 'deprecated keyword solves the same layer')
+  solver%closure = 'crossflow'
 
   ! The edge table carries the whole incoming distribution; the barrier over the valley is one of its edges.
   edges = before%exterior_inward_energy_edges_ev
@@ -100,14 +108,14 @@ program test_steady_matching
   call round_trip(other, 'C')
 
   ! The linear exterior is its own closure, with a root below that of the nonlinear edge condition.
-  solver%closure = 'steady_linear'
+  solver%closure = 'crossflow_linear'
   reservoir%emission = maxwellian_flux(36e-6_dp/qe, 2.2_dp)
   call other%initialize(reservoir, solver, status, message)
   call ok('linear initialize')
   plane = other%conditions()
-  call check(trim(plane%closure) == 'steady_linear', 'linear closure name')
+  call check(trim(plane%closure) == 'crossflow_linear', 'linear closure name')
   call plane_checks(plane, 'linear')
-  call solve_steady_layer(reservoir, direct, status, message, exterior='linear')
+  call solve_crossflow_layer(reservoir, direct, status, message, exterior='linear')
   call ok('direct linear layer')
   call near(plane%plane_potential_v, direct%wall_potential_v, 1e-14_dp, 'linear wall of the direct solve')
   call check(before%plane_potential_v - plane%plane_potential_v > 0.1_dp, 'linear root lies lower')
@@ -117,14 +125,14 @@ program test_steady_matching
 
   ! A cold wind: the wall is the highest potential and the exterior returns the slowest emitted electrons (B). They
   ! are the lowest bins of the edge table, so the plane fluxes close the current as in A and C. Values of
-  ! sheath_model.solve_steady_layer.
-  solver%closure = 'steady'
+  ! sheath_model.solve_crossflow_layer.
+  solver%closure = 'crossflow'
   reservoir%electrons = [maxwellian_electrons(20e6_dp, 3.0_dp, 400e3_dp)]
   call other%initialize(reservoir, solver, status, message, branch='B')
   call ok('B initialize')
   plane = other%conditions()
   call plane_checks(plane, 'B')
-  call check(trim(plane%closure) == 'steady' .and. trim(plane%branch) == 'B', 'steady B')
+  call check(trim(plane%closure) == 'crossflow' .and. trim(plane%branch) == 'B', 'steady B')
   call check(abs(plane%plane_potential_v - 9.743734486_dp) < 1e-6_dp, 'B wall')
   call check(abs(plane%electron_path_minimum_v - 0.193602740_dp) < 1e-6_dp, 'B edge is the lowest potential')
   call check(plane%plane_field_v_m > 0.0_dp, 'B field points away from the wall')
@@ -148,7 +156,7 @@ program test_steady_matching
       'cooler, weaker source lowers the B wall')
   call round_trip(other, 'B')
   ! A plane inside the falling layer sees the same B, with the edge as the lowest potential on the path.
-  call solve_steady_layer(reservoir, direct, status, message)
+  call solve_crossflow_layer(reservoir, direct, status, message)
   call ok('direct falling layer')
   node = minloc(abs(direct%z_m - 2.0_dp), dim=1)
   call iteration%initialize_from_wall(reservoir, solver, direct%z_m(node), status, message)
@@ -172,14 +180,14 @@ program test_steady_matching
   call check(abs(plane%plane_potential_v - 8.817105863_dp) < 1e-6_dp, 'wall at the transition')
   call check(abs(plane%electron_path_minimum_v + 0.442532669_dp) < 1e-6_dp, 'edge at the transition')
   reservoir%electrons = [maxwellian_electrons(20e6_dp, 12.0_dp, 400e3_dp)]
-  solver%closure = 'steady_sphere'
+  solver%closure = 'crossflow_sphere'
   call other%initialize(reservoir, solver, status, message)
   call check(status == SHEATH_INVALID_ARGUMENT, 'unknown closure')
 
   ! A plane above the surface: below the valley it sees the same A, above it a plane that is the lowest point (C).
   ! The planes sit on nodes of the layer profile.
-  solver%closure = 'steady'
-  call solve_steady_layer(reservoir, direct, status, message)
+  solver%closure = 'crossflow'
+  call solve_crossflow_layer(reservoir, direct, status, message)
   call ok('direct surface layer')
   do i = 1, 2
     node = minloc(abs(direct%z_m - merge(0.4_dp, 2.0_dp, i == 1)*direct%minimum_height_m), dim=1)
@@ -251,7 +259,7 @@ contains
       call check(restored%accepted_solves() == source_iteration%accepted_solves(), label//' restored counter')
       rewind (unit)
       changed = solver
-      changed%closure = merge('steady_linear', 'steady       ', trim(solver%closure) == 'steady')
+      changed%closure = merge('crossflow_linear', 'crossflow       ', trim(solver%closure) == 'crossflow')
       call restored%read_state(unit, reservoir, changed, status, message)
       call check(status == SHEATH_INVALID_ARGUMENT, label//' other closure rejected')
       close (unit)

@@ -72,7 +72,7 @@ nav:
   - 導入と最初の計算: getting-started.md
   - 物理モデル:
       - model/index.md
-      - 定常接続モデル（既定）:
+      - 横流れモデル（既定）:
           - model/steady/index.md
           - 内層: model/steady/inner-layer.md
           - 外側: model/steady/exterior.md
@@ -88,7 +88,7 @@ nav:
           - 閉じ方と未知数: model/zhao/closures.md
           - 物理解の判定条件: model/zhao/admissibility.md
           - ドリフトのある A/C と上流の帯: model/zhao/upstream-band.md
-      - 固定入射モデル:
+      - 遠方固定モデル:
           - model/fixed/index.md
           - 入力と粒子集団: model/fixed/populations.md
           - 局所的な分岐判定: model/fixed/branch-criterion.md
