@@ -10,7 +10,7 @@
 
 | 用途 | モデルと境界条件 | 得られるもの | 対応言語 | 詳細 |
 | --- | --- | --- | --- | --- |
-| **月の昼側のシースを太陽風までつなぐ**（既定） | **定常接続モデル**：遠方の太陽風（電流 0 の Maxwell 分布と高マッハのイオン）を固定し、壁から準中性の端までの内層と、磁化された外側の線形応答を、日照面の幾何（球の昼側・円板）でつなぐ | Type A / C の零電流解、壁・谷・端の電位、壁から月半径の程度の高さまでの電位、端の電子分布 | **Fortran**・**Python**：全機能 | [定常接続モデル](docs/model/steady/index.md#steady-connection) |
+| **月の昼側のシースを太陽風までつなぐ**（既定） | **定常接続モデル**：遠方の太陽風（電流 0 の Maxwell 分布と高マッハのイオン）を固定し、壁から準中性の端までの内層と、磁化された準中性の外側を、日照面の幾何（球の昼側・円板）でつなぐ | Type A / B / C の零電流解、壁・谷・端の電位、端から風までの外側の電位、壁から月半径の程度の高さまでの電位、端の電子分布 | **Fortran**・**Python**：全機能 | [定常接続モデル](docs/model/steady/index.md#steady-connection) |
 | **準中性の上流へつなぐ標準シースを解く** | **Zhao モデル**：上流（$`z \to \infty`$）で $`\phi = 0`$、$`E = 0`$ の準中性域を仮定し、背景電子の規格化 $`N_e`$ を未知数として解く | Type A / B / C の平衡解・プロファイル・流束・解マップ。<br>・零電流（$`J_z = 0`$）<br>・境界電場指定（$`E_H`$ 指定）<br>・任意電位での静的評価 | **Fortran**：全機能（bin 放出スペクトル含む）<br>**Python**：$`J_z = 0`$（Maxwell 源・VDF 評価含む） | [物理モデル](docs/model/index.md) |
 | **遠方の電子分布を固定して調べる** | **固定入射モデル**：遠方 0 V の電子分布（複数 Maxwell・$`\kappa`$ 分布）の密度をそのまま固定する | 谷底での分岐判定（Type A / B の境界）、上端 0 V の有限箱解、電子が遠方の分布へ入れ替わる準中性の外側領域付きプロファイル（入れ替わり方は滞在時間比例・距離比例・数を保存する置換から選択、Maxwell・bin 放出源、枝の省略可）。<br>・零電流<br>・壁電位指定（壁電流が出力） | **Fortran**：全機能<br>**Python**：零電流 | [固定入射モデル](docs/model/fixed/index.md#fixed-reservoir) |
 | **PIC 等の粒子シミュレータと結合する** | **Matching Plane 結合**：計算領域の上端面（$`z = 0`$）を外側のシース（定常接続モデル（既定）、Zhao モデル、固定入射モデル）に接続する | 面の電位・電場・粒子注入／反射条件、流出電子スペクトルからの放出源構築、零電流反復・電場電流の候補選択・checkpoint | **Fortran** | [シミュレータ結合](docs/coupling.md) |
@@ -68,8 +68,9 @@ print(f"phi_H = {eq.surface_potential_v:.3f} V, phi_min = {eq.minimum_potential_
 Fortran 2008（submodule 対応）コンパイラと [fpm](https://fpm.fortran-lang.org/) が必要です。外部依存はありません。
 
 ```bash
-fpm run --example steady_sphere   # 定常接続モデル（上の Python 例と同じ条件）
-fpm run --example fixed_entry     # Zhao モデル
+fpm run --example steady_sphere      # 定常接続モデル（上の Python 例と同じ条件）
+fpm run --example steady_cold_wind   # 冷たい風の Type B と、端から風までの外側の電位
+fpm run --example fixed_entry        # Zhao モデル
 ```
 
 自分の Fortran プロジェクトから使う場合は、`fpm.toml` に依存を追加して `use sheath_model` で呼び出します。
