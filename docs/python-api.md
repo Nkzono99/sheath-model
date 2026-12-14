@@ -37,6 +37,7 @@ Python パッケージ `sheath_model` は、次の **4 つの物理モデル** �
 6. [Part 5：斜め磁場と三次元の幾何](#steady-geometry)
 7. [Part 6：希薄波モデル](#rarefaction-model)
     - [昼夜の切り替え](#diurnal)
+    - [磁力線移流](#field-line)
 8. [Part 7：補助関数とコマンドライン](#補助関数とコマンドライン)
 
 ---
@@ -55,6 +56,7 @@ Python パッケージ `sheath_model` は、次の **4 つの物理モデル** �
 | **遠方固定モデル・横流れモデルの入力** | `FixedReservoir`, `MaxwellianElectrons`, `KappaElectrons`, `MaxwellianEmission`, `BinnedEmission`, `EmissionSpectrum`, `lambertian_emission` |
 | **遠方固定モデル診断・求解** | `classify_branch`, `BranchCriterion`, `turning_field_difference`, `solve_finite_column`, `FiniteColumnSolution`, `solve_presheath`, `PresheathSolution`, `OuterWellSeed`, `replacement_targets` |
 | **希薄波モデル** | `solve_rarefaction_sheath`, `solve_rarefaction_at_wall`, `RarefactionWind`, `RarefactionSecondaries`, `RarefactionSheath`, `RarefactionProfile` |
+| **磁力線移流** | [`solve_field_line_contact`, `solve_field_line_contacts`, `prepare_field_line`](#field-line), `FieldLineWind`, `FieldLineContact`, `FieldLineProfile`, `FieldLineFan`, `FieldLineHistory`, `FieldLineSlice` |
 | **昼夜の切り替え** | [`solve_diurnal_cycle`, `solve_diurnal_sheath`](#diurnal), `DiurnalWind`, `DiurnalBoundary`, `DiurnalSheath`, `DiurnalExterior` |
 | **定常の仮定の検査** | `steady_outflow_above`, `SteadyOutflow`, `steady_inflow_balance`, `InflowBalance`, `steady_density_lower_bound`, `steady_ion_reflection_bound`, `IonReflectionBound`, `valley_density_upper_bound`, `similarity_drop_lower_bound` |
 | **時間依存の平面** | `solve_connection`, `KineticWind`, `ConnectionOptions`, `ConnectionSolution`, `EnergyBarriers`, `KineticEnergyBudget` |
@@ -854,6 +856,39 @@ for hour, point in zip(hours, points):
 - `solve_diurnal_sheath(wind, solar_elevation_deg, *, with_profile=False)` は単点の `DiurnalSheath`、`solve_diurnal_cycle(wind, local_hours, *, latitude_deg=0., declination_deg=0., with_profile=False)` は入力順のタプルを返します。角度は度で −90〜90、地方太陽時は 0〜24 の空でない 1 次元配列です。入力不正は `ValueError`、採用できる解がない場合は `ArithmeticError` です。
 - `point.selected` が採用した `DiurnalBoundary`、`point.estimate` は比較用の補間です。各量は [Fortran の成分名](fortran-api.md#diurnal)と同じで、`net_current_a_m2` は属性です。`point.model` と `point.branch` で採用モデルと枝を確認できます。候補の `point.crossflow`、`point.rarefaction` は未試行または失敗時に `None` です。`crossflow_status`、`rarefaction_status`、`exterior_status` は未試行で −1、成功で 0、失敗で正です。
 - `with_profile=True` で、`point.profile` は壁からの高さに対する `RarefactionProfile`、`point.exterior` は `speed_mps`（高さ ÷ 経過時間）、`potential_v`、`density_m3` の配列を持つ `DiurnalExterior` です。波がない希薄波解は空配列を返します。要求しなかったプロファイルや失敗した外側は `None` です。要求時のみ横流れ候補で外側を検査し、必要なら内層も含めて線形で解き直します（`linear_exterior=True`）。このため、同じ風でも要求の有無で境界値が変わる場合があります。
+
+<a id="field-line"></a>
+
+### 磁力線移流
+
+[交点・入口電場・後流のモデル](model/field-line.md) ／ [動作例](../examples/field_line.py)
+
+`FieldLineWind(radius_m, density_m3, electron_temperature_ev, speed_mps, zenith_photo_flux_m2_s=0., photo_temperature_ev=2.2, ion_mass_kg=MP, electron_mass_kg=ME)` に円の半径、風の数密度、電子温度、風速、天頂の光電子流束、光電子温度、イオンと電子の質量を指定します。温度は eV、その他は SI 単位です。質量の既定値は陽子と電子で、風速はイオン音速を超える必要があります。
+
+```python
+from sheath_model import FieldLineWind, prepare_field_line, solve_field_line_contacts
+
+wind = FieldLineWind(1737.4e3, 8.7e6, 12., 468.e3, 1.58822518786716e13)
+points = solve_field_line_contacts(wind, [-.5, 0., .3, .5], with_profile=True)
+for p in points:
+    if p.resolved:
+        print(p.x_r, p.branch, p.wall_v, p.edge_v)
+    else:
+        print(p.x_r, "unresolved", p.status)
+
+history = prepare_field_line(wind, 12, allow_partial=True)
+print(history.missed_day, history.missed_night)
+wake = history.sample(4., dy_r=.002, cells=1024)
+print(wake.y_r[0], wake.ion_density_m3[0])
+```
+
+- `solve_field_line_contact(wind, x_r, *, bins=32, transition="curvature", with_profile=False)` は `FieldLineContact` を返します。$`-1 < X < 1`$ の風下座標 `x_r` を使い、$`X=-\sin\alpha`$（太陽高度 $`\alpha`$）です。解が得られなければ `ArithmeticError` です。
+- `solve_field_line_contacts` は同じ引数で、`x_r` に空でない 1 次元の列を取り、入力順のタプルを返します。未解では `p.resolved` が偽、`p.branch` は空文字、`p.wall_v` は NaN、`p.profile` は `None` です。`p.status` は成功 0、成立条件を満たさないとき 2、数値的に分解できないとき 3 です。入力不正は呼び出し全体の `ValueError` になります。
+- `bins` は正の速度区間数、`transition` は `"curvature"`、`"fan"`、`"frozen"` のいずれかです。`with_profile=True` で解けた点の `profile` が `FieldLineProfile` になります。`profile.fan` は `"fan"` のときに `FieldLineFan`、それ以外で `None` です。
+- `prepare_field_line(wind, panels_per_quadrant, *, bins=32, transition="curvature", allow_partial=False)` は昼と夜をそれぞれ正の整数 `panels_per_quadrant` に分け、`FieldLineHistory` を返します。`contacts` は風下座標順の交点で、プロファイルはありません。未解の区間を含むときは `ArithmeticError` です。`allow_partial=True` なら未解の区間を除いて続けますが、全区間が未解なら失敗します。
+- `history.sample(x_r, *, dy_r, cells)` は `FieldLineSlice` を返します。$`X\ge-1`$、`dy_r` は正のセル幅（半径単位）、`cells` は 4 以上で希薄波の先頭を越える数です。同じ履歴で断面を任意の順序で求められます。`missed_day`、`missed_night`、`launched_column_m2`、`missing_source_bound_m2` は履歴では全体、断面ではその位置までの集計です。
+
+交点の電位の基準、断面の `background_v` と `mode_v` の違い、密度や流束の単位を含む全成分は [Fortran の成分表](fortran-api.md#field-line)と共通です。計算はすべて Fortran で実行します。[OpenMP ビルド](getting-started.md#crossflow-openmp)では異なる交点を並列に解けます。
 
 ---
 

@@ -24,6 +24,7 @@ Fortran ライブラリの公開窓口は **`use sheath_model` のみ** です�
 12. [斜め磁場と三次元の幾何](#steady-geometry)
 13. [希薄波モデル（`solve_rarefaction_sheath` / `solve_rarefaction_at_wall`）](#rarefaction-model)
     - [昼夜の切り替え](#diurnal)
+    - [磁力線移流](#field-line)
 14. [補助関数と定数](#補助関数と定数)
 
 ---
@@ -41,6 +42,7 @@ Fortran ライブラリの公開窓口は **`use sheath_model` のみ** です�
 | **遠方固定モデル** | [`fixed_reservoir_input`](#fixed-reservoir-input)、`reservoir_electrons`、`maxwellian_electrons`、`kappa_electrons`、[`fixed_reservoir_solver`](#fixed-reservoir-solver)、[`fixed_branch_criterion`](#fixed-reservoir-results)、`finite_column_result`、`presheath_result`、`outer_well_seed` |
 | **横流れモデル** | [`solve_crossflow_layer`、`solve_crossflow_exterior`、`solve_crossflow_exteriors`、`solve_crossflow_sphere`、`solve_crossflow_disk`](#steady-connection)、`inner_layer`、`crossflow_exterior`、`crossflow_sheath`、`crossflow_profile`、`exterior_plane`、[`solve_crossflow_at_wall`](#steady-at-wall)、`crossflow_wall_state`、`edge_inward_table`、`disk_projection_weights`、`sphere_projection_weights`、`projection_weights`、`CROSSFLOW_DEFAULT_RADIUS_M`、`CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS`、`CROSSFLOW_DEFAULT_SOLAR_COSINE` |
 | **希薄波モデル** | [`solve_rarefaction_sheath`、`solve_rarefaction_at_wall`](#rarefaction-model)、`rarefaction_sheath_profile`、`rarefaction_input`、`rarefaction_sheath`、`rarefaction_profile` |
+| **磁力線移流** | [`solve_field_line_contact`、`solve_field_line_contacts`、`prepare_field_line`、`sample_field_line`](#field-line)、`field_line_input`、`field_line_contact`、`field_line_profile`、`field_line_fan`、`field_line_history`、`field_line_slice` |
 | **昼夜の切り替え** | [`solve_diurnal_sheath`、`solve_diurnal_cycle`](#diurnal)、`diurnal_input`、`diurnal_boundary`、`diurnal_sheath` |
 | **定常の仮定の検査・時間依存の平面** | [`steady_outflow_above`](#steady-tools)、`steady_outflow`、`steady_inflow_balance`、`inflow_balance`、`steady_density_lower_bound`、`steady_ion_reflection_bound`、`ion_reflection_bound`、`valley_density_upper_bound`、`similarity_drop_lower_bound`、`solve_connection`、`kinetic_wind_input`、`connection_options`、`connection_result`、`energy_barriers`、`kinetic_energy_budget` |
 | **斜め磁場と三次元の幾何** | [`solve_magnetized_connection`](#steady-geometry)、`gyrotropic_wind`、`gyrotropic_electrons`、`lambertian_spectrum`、`magnetized_options`、`magnetized_result`、`return_response`、`reconstruct_column_voltage`、`column_voltage`、`trace_magnetic_connection`、`magnetic_connection`、`ballistic_source`、`electron_projection`、`trace_electron_orbit`、`electron_crossing`、`sheath_transit`、`planar_exterior`、`exterior_flight`、`maxwellian_gyro_escape`、`gyro_escape`、`linear_spherical_response`、`spherical_response`、`planar_charge_mode`、`spherical_charge_mode`、`mode_field` |
@@ -870,6 +872,69 @@ call solve_diurnal_cycle(input, hours, results, status, message, &
 - `ion_flux_m2_s`、`electron_flux_m2_s` は吸収イオンと風電子の流束。`emitted_flux_m2_s` は全放出、`escaping_flux_m2_s` は外側からの戻りも除いた正味の脱出流束です。`net_current_a_m2()` は外向きの電流密度 [A/m²] です。
 
 `with_profile=.true.` では、`%profile` は両モデルとも壁から測った `rarefaction_profile` 型です。`%exterior_status` は外側についての状態コードです。0 のときに限り `%exterior_speed_mps(:)`（高さ ÷ 経過時間）、`%exterior_potential_v(:)`、`%exterior_density_m3(:)` を使えます。波がない希薄波解では長さ 0 です。`%linear_exterior` は比較用も含む横流れ候補を線形で解き直した印です。プロファイルを要求しない場合と境界値が変わり得ます。
+
+<a id="field-line"></a>
+
+### 円を通過する磁力線の交点と外側の断面
+
+[磁力線移流の仮定と適用範囲](model/field-line.md) ／ [実行例](../example/field_line.f90)
+
+#### 入力と呼び出し
+
+`field_line_input` の成分を宣言順に示します。すべて `real(dp)` の有限値です。
+
+| 成分 | 意味・単位 | 既定値と条件 |
+| --- | --- | --- |
+| `radius_m`、`density_m3` | 半径 m、未擾乱の数密度 m⁻³ | いずれも初期値 0。正の値を設定 |
+| `electron_temperature_ev`、`speed_mps` | 風の電子温度 eV、磁場に垂直な風速 m/s | 初期値 0。正の温度とイオン音速を超える風速を設定 |
+| `zenith_photo_flux_m2_s`、`photo_temperature_ev` | 天頂での放出数流束 m⁻² s⁻¹、光電子温度 eV | 0 以上（既定 0）、正（既定 2.2） |
+| `ion_mass_kg`、`electron_mass_kg` | 各粒子の質量 kg | 陽子質量と電子質量、いずれも正 |
+
+次の手続きは `use sheath_model` から呼び出せます。角括弧内は省略できる引数です。`status` は `integer(i32)`、`message` は文字列、分割数は既定の整数型です。
+
+- `solve_field_line_contact(input, x_r, point, status, message [, bins, transition, profile])` は、風下座標 $`-1 < X < 1`$ で交点 `point` を 1 つ求めます。`x_r` は半径単位の `real(dp)` です。太陽高度 $`\alpha`$ からは $`X=-\sin\alpha`$ とします。
+- `solve_field_line_contacts(input, x_r, points, codes, status, message [, bins, transition, profiles])` は同じ風で複数の位置を求めます。`x_r(:)`、`points(:)`、`codes(:)`（`integer(i32)`）、省略可能な `profiles(:)` は同じ正の長さで用意します。入力順を保ちます。全体の `status` が 0 でも個々の `codes(i)` を確認します。
+- `prepare_field_line(input, panels_per_quadrant, history, status, message [, bins, allow_partial, transition])` は上半円の昼と夜を各 `panels_per_quadrant` 等分し、交点の解と飛び出す電子のスペクトルを保存します。分割数は正です。既定の `allow_partial=.false.` では、未解の区間があれば失敗します。`.true.` でも全区間が未解なら失敗します。
+- `sample_field_line(history, x_r, dy_r, cells, result, status, message)` は作成済みの履歴で $`X\ge-1`$ の断面を求めます。`dy_r` は半径単位の正の幅、`cells` は 4 以上です。外側の面 $`Y_0+N\,\Delta Y`$ が希薄波の先頭 $`\sqrt{1+M^{-2}}+X/M`$ より外に来るように、`cells`（$`N`$）と `dy_r`（$`\Delta Y`$）を指定します。
+
+`bins` は放出の速度区間数（既定 32、正）、`transition` は入口電場の求め方で、`'curvature'`（既定）、`'fan'`、`'frozen'` から選びます。入力不正は `SHEATH_INVALID_ARGUMENT`、単点の成立条件を満たさなければ `SHEATH_NO_PHYSICAL_SOLUTION`、未収束や分解能不足は `SHEATH_NUMERICAL_FAILURE` です。未解の交点にプロファイルは作りません。
+
+#### 交点と内層
+
+`field_line_contact` は 1 つの交点に対応します。まず `resolved` または対応するステータスを確認してください。未解では `branch` は空白で、壁電位などは NaN です。`thin` 単独では収束を示しません。
+
+| 成分 | 意味 |
+| --- | --- |
+| `x_r`、`y_r`、`transition` | 風下座標と上側の交点の高さ（半径単位）、入口電場の指定 |
+| `resolved`、`thin`、`branch` | 採用可否、評価した薄層条件の成否、`'A'` または `'C'` |
+| `density_m3`、`relative_speed_mps` | 交点に届くイオンの密度 m⁻³ と交点に対する速さ m/s |
+| `debye_to_gradient`、`curvature`、`layer_to_curvature` | 局所 Debye 長と密度変化尺度の比、Debye 長と曲率長の比、計算した層厚と曲率長の比。`frozen` では後二者は 0、NaN |
+| `layer_height_m`、`ion_density_change` | 解いた層の厚さ m、冷イオンの定常応答で見積もる最大相対密度変化。`frozen` の後者は風からの電位差に対する診断値 |
+| `background_v`、`edge_v`、`minimum_v`、`wall_v` | 風を基準にした局所背景、内層の端、最低点、壁の電位 V |
+| `edge_field_v_m`、`parallel_field_v_m` | 端と壁での磁場方向の電場 V/m。円の上側で外向きが正 |
+| `ion_flux_m2_s`、`electron_flux_m2_s` | 壁に入るイオンと風の電子の数流束 m⁻² s⁻¹。実表面積あたりの正の大きさ |
+| `source_flux_m2_s`、`escaping_flux_m2_s` | 交点を追い越せる光電子と、そのうち電位障壁を越えた光電子の数流束 m⁻² s⁻¹。実表面積あたり |
+
+`field_line_profile` は壁から磁場に沿う `height_m(:)`、`potential_v(:)`、`field_v_m(:)`、`ion_density_m3(:)`、全電子の `electron_density_m3(:)`、うち光電子の `photo_density_m3(:)` を持ちます。最後の点は端のすぐ内側です。
+
+`transition='fan'` の場合だけ、`profile%fan`（`field_line_fan`）の配列が割り当てられます。添字 0 は内層の入口に対応し、高さの原点もここです。`height_m`、`potential_v`、`field_v_m`、`ion_density_m3`、`electron_density_m3` は輸送モードを含まない背景です。さらに磁場方向のイオン速度 `ion_velocity_mps`、接線特性の対数密度比 `tangent_log_density`、反復数 `iterations` と無次元の残差 `gauss_error` が得られます。希薄波がない場合は 0 番の 1 点だけです。
+
+#### 履歴と断面
+
+`field_line_history` の `contact(:)` と `code(:)` は $`X`$ の昇順で、長さは `2*panels_per_quadrant` です。`field_line_slice` にもある次の集計値は、履歴では全区間、断面ではその位置までの分です。
+
+- `missed_day`、`missed_night` は解が得られなかった昼・夜の区間数です。
+- `launched_column_m2` は脱出した光電子の柱数密度 m⁻²、`missing_source_bound_m2` は欠損区間での放出の上限 m⁻² です。どちらも片側について数えます。断面の計算領域の外へ出た粒子も含みます。
+
+`result` は `field_line_slice` です。`x_r`、`time_s`（風上端からの通過時間 s）、`y0_r`（内側の面 $`Y_0`$）、`dy_r` と、次の長さ `cells` の配列を持ちます。
+
+| 配列 | 意味 |
+| --- | --- |
+| `y_r` | 半径単位のセル中心。内側の面は円の表面、円を通り過ぎた後は対称軸 |
+| `ion_density_m3`、`opposite_density_m3` | 全イオン密度と、そのうち反対側から届いた分 m⁻³ |
+| `parallel_flux_m2_s` | 磁場方向の符号付きイオン数流束 m⁻² s⁻¹ |
+| `electron_density_m3`、`background_v` | 背景の Boltzmann 電子密度 m⁻³ と電位 V |
+| `mode_v`、`photo_density_m3` | 移流したモード電位 V と光電子の追跡密度 m⁻³。[合算と解釈の注意](model/field-line.md#円の外側の断面) |
 
 ---
 

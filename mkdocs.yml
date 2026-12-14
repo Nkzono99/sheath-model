@@ -1,5 +1,5 @@
 site_name: sheath-model
-site_description: 電子を放出する平面境界の上にできる一次元・定常プラズマシースを解く Fortran ライブラリと Python パッケージ
+site_description: 天体表面や粒子シミュレータの上端面のプラズマシースを解く Fortran ライブラリと Python パッケージ
 site_url: https://nkzono99.github.io/sheath-model/
 repo_url: https://github.com/Nkzono99/sheath-model
 repo_name: Nkzono99/sheath-model
@@ -85,6 +85,7 @@ nav:
           - シースと壁電位: model/rarefaction/sheath.md
           - 夜側の電子と空間電荷制限: model/rarefaction/night.md
       - 昼夜の切り替え: model/diurnal.md
+      - 磁力線移流: model/field-line.md
       - Zhao モデル:
           - model/zhao/index.md
           - 背景電子: model/zhao/background-electrons.md

@@ -1,9 +1,9 @@
 ! SPDX-License-Identifier: MIT
-!> Inner layer of the cross-flow model: a floating Debye layer
-!! under constant ion density. At constant ion density the Cauchy
-!! transform of the electron VDF is transported along the same
-!! characteristics as f. Match both parts of its boundary value on each
-!! incident orbit.
+!> Floating Debye layer of the cross-flow and moving field-line models.
+!! With constant ion density the Cauchy transform of the electron VDF
+!! follows the same characteristics as f. Match both parts of its boundary
+!! value on each incident orbit. Moving contacts may instead use the linear
+!! exterior with accelerating cold ions and a prescribed entrance field.
 module sheath_model_valley
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite, ieee_value, ieee_quiet_nan
   use sheath_model_constants, only: dp, i32, pi, eps0, qe, electron_mass

@@ -1,4 +1,6 @@
 include fpm.toml NOTICE
 recursive-include src *.f90
 recursive-include tests *.py
+include examples/field_line.py examples/wind_connection.py
+include examples/data/wind_*.dat
 recursive-include LICENSES *.txt
