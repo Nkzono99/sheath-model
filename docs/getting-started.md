@@ -127,13 +127,18 @@ gfortran host.o /path/to/sheath-model-install/lib/libsheath-model.a -o host
 
 - Python 3.10 以上
 - 依存パッケージ（NumPy・SciPy）はインストール時に自動で入ります。
-- Python パッケージは Fortran 実装とは独立した純 Python（NumPy / SciPy）実装です。
+- ソースからのインストールには `submodule` を扱える Fortran 2008 コンパイラが必要です。既定は `gfortran` で、環境変数 `FC` で指定できます。pip のビルド環境に fpm 0.12 以上が自動で入ります。
 
 リポジトリ直下でインストールします。
 
 ```bash
 python -m pip install -e .
 ```
+
+Python パッケージは、3 つのモデルと補助計算に共通の Fortran 共有ライブラリを使います。ソースからインストールすると、fpm が Fortran の数値計算部分をビルドし、インストーラが Python から呼ぶための手続きと一緒に共有ライブラリにまとめます。ビルド済みのホイールを使う場合は、Python の版と実行環境に合うものを選び、コンパイラのランタイムライブラリを利用できるようにします。
+
+> [!IMPORTANT]
+> 編集可能なインストールでも、`src/` や `bindings/` の Fortran コードを変更したときは、上のインストールコマンドを再実行してください。すでにライブラリを読み込んだ Python プロセスやノートブックのカーネルは、再起動すると新しい版を読み込みます。共有ライブラリを読み込めないときは、最初にそれを使う入力の作成時や求解時に `ImportError` が発生します。
 
 図の描画スクリプト（`examples/plot_*.py`）を使う場合は、`plot` オプション付きで Matplotlib も導入します。
 

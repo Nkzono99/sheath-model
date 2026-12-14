@@ -1,0 +1,4 @@
+include fpm.toml NOTICE
+recursive-include src *.f90
+recursive-include tests *.py
+recursive-include LICENSES *.txt

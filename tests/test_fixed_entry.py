@@ -1,5 +1,4 @@
 from sheath_model import SheathSolver
-from sheath_model._equilibrium import EquilibriumProblem
 from dataclasses import replace
 import math
 import unittest
@@ -29,12 +28,11 @@ class FixedEntryTests(unittest.TestCase):
                         emission_temperature_ev=solar.emission_temperature_ev,
                         ion_mass_kg=solar.ion_mass_kg,
                     )
-                    solver = EquilibriumProblem(fixed)
                     reference = SheathSolver().solve_equilibrium(solar, branch=branch)
-                    actual = SheathSolver(search=solver.search).solve_equilibrium(solver.p, branch=branch)
+                    actual = SheathSolver().solve_equilibrium(fixed, branch=branch)
                     for name in ("surface_potential_v", "minimum_potential_v", "ambient_electron_density_m3"):
                         self.assertAlmostEqual(getattr(actual, name), getattr(reference, name), delta=2e-07 * max(1.0, abs(getattr(reference, name))))
-                    profile = SheathSolver(search=solver.search).solve_profile(solver.p, branch=branch)
+                    profile = SheathSolver().solve_profile(fixed, branch=branch)
                     for height in (0., float(profile.z_m[-1])):
                         state = profile.sample(height, unit='m')
                         energy = fixed.ion_mass_kg*fixed.ion_entry_speed_mps**2/(2*QE)
@@ -65,8 +63,7 @@ class FixedEntryTests(unittest.TestCase):
 
     def test_zero_emission_and_auto_profile(self):
         params = FixedEntryParams(emission_density_m3=0., ion_temperature_ev=12.)
-        solver = EquilibriumProblem(params)
-        profile = SheathSolver(search=solver.search).solve_profile(solver.p, branch='C')
+        profile = SheathSolver().solve_profile(params, branch='C')
         self.assertLess(profile.equilibrium.surface_potential_v, 0.0)
         np.testing.assert_array_equal(profile.density.emitted_free_m3 / profile.equilibrium.inputs.density_scale_m3, 0.0)
         self.assertAlmostEqual(profile.fluxes(0.0, unit='hat')['J_net_Apm2'], 0.0, delta=1e-12)
@@ -81,11 +78,11 @@ class FixedEntryTests(unittest.TestCase):
                       {"ion_density_m3": -1.}, {"electron_temperature_ev": 0.},
                       {"electron_drift_mps": math.inf}, {"emission_density_m3": -1.}):
             with self.subTest(extra=extra), self.assertRaises(ValueError):
-                EquilibriumProblem(FixedEntryParams(**extra))
+                SheathSolver().solve_equilibrium(FixedEntryParams(**extra))
 
 
         # This speed passes the ion thermal condition but cannot connect the proposed A sheath.
-        solver = EquilibriumProblem(FixedEntryParams(ion_entry_speed_mps=10000.0, emission_density_m3=64000000.0 * math.sin(math.pi / 3)))
+        params = FixedEntryParams(ion_entry_speed_mps=10000.0, emission_density_m3=64000000.0 * math.sin(math.pi / 3))
         with self.assertRaises(RuntimeError):
-            SheathSolver(search=solver.search).solve_equilibrium(solver.p, branch='A')
-        self.assertEqual(solver.p.ion_entry_speed_mps, 10e3)
+            SheathSolver().solve_equilibrium(params, branch='A')
+        self.assertEqual(params.ion_entry_speed_mps, 10e3)

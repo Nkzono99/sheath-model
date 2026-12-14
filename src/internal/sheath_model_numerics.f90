@@ -183,7 +183,7 @@ contains
     real(dp), intent(out) :: x(n)
     logical, intent(out) :: success
 
-    real(dp) :: a(n, n), b(n), factor, pivot_value, tmp
+    real(dp) :: a(n, n), b(n), tmp
     integer :: i, j, k, pivot
 
     a = a_in
@@ -211,12 +211,13 @@ contains
         b(pivot) = tmp
       end if
 
-      pivot_value = a(k, k)
-      do i = k + 1, n
-        factor = a(i, k)/pivot_value
-        a(i, k:n) = a(i, k:n) - factor*a(k, k:n)
-        b(i) = b(i) - factor*b(k)
+      ! Store the multipliers in the eliminated column. Updating whole columns keeps the
+      ! inner loop contiguous for the large normal systems of the steady layer.
+      a(k + 1:n, k) = a(k + 1:n, k)/a(k, k)
+      do j = k + 1, n
+        a(k + 1:n, j) = a(k + 1:n, j) - a(k + 1:n, k)*a(k, j)
       end do
+      b(k + 1:n) = b(k + 1:n) - a(k + 1:n, k)*b(k)
     end do
 
     do i = n, 1, -1

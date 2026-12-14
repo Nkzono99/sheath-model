@@ -1,13 +1,21 @@
 """Magnetic contact, electron orbits and a local sheath in the body frame."""
 
+import ctypes as ct
 from dataclasses import dataclass
-import math
 
 import numpy as np
 
-from ._constants import ME, QE
+from ._constants import ME
+from ._native import _collect, _Sink, bind, error_ptr, vec, vector
 from .branch import MaxwellianElectrons
 from .connection import ConnectionSolution
+
+
+def _xyz(value):
+    a = vector(value)
+    if a.size != 3:
+        raise ValueError("expected a three-dimensional vector")
+    return a
 
 
 @dataclass(frozen=True)
@@ -56,6 +64,13 @@ class MagneticConnection:
     parallel_inflow_mps: float
     age_s: float
 
+    def _packed(self):
+        # Match unpack_line in geometry_bindings. Fields may be strided views.
+        return np.array([*_xyz(self.footpoint_m), *_xyz(self.outward), self.field_polarity,
+                         *_xyz(self.normal), self.distance_m, *_xyz(self.convection_mps),
+                         *_xyz(self.footpoint_velocity_mps), self.normal_inflow_mps,
+                         self.parallel_inflow_mps, self.age_s], dtype=float)
+
     def project_electrons(self, density_m3: float, parallel_temperature_ev: float,
                           perpendicular_temperature_ev: float, *, inward_drift_mps: float = 0.,
                           electron_mass_kg: float = ME) -> ElectronProjection:
@@ -67,16 +82,10 @@ class MagneticConnection:
         limits of a local unmagnetized planar approximation. It supplies
         no prescription for replacing lost electrons.
         """
-        if not (math.isfinite(perpendicular_temperature_ev) and perpendicular_temperature_ev > 0
-                and math.isfinite(electron_mass_kg) and electron_mass_kg > 0):
-            raise ValueError("require positive finite perpendicular temperature and mass")
-        cosine = min(1., float(self.normal @ self.outward))
-        parallel = MaxwellianElectrons(density_m3, parallel_temperature_ev,
-                                       self.parallel_inflow_mps + inward_drift_mps)
-        temperature = cosine**2 * parallel_temperature_ev + (1 - cosine**2) * perpendicular_temperature_ev
-        normal = MaxwellianElectrons(density_m3, temperature, self.normal_inflow_mps + inward_drift_mps * cosine)
-        unit = math.sqrt(2 * QE / electron_mass_kg)
-        return ElectronProjection(normal, normal.inward_flux(0., unit), cosine * parallel.inward_flux(0., unit))
+        fn = bind("sm_project_electrons", error_ptr, vec, *([ct.c_double] * 5), _Sink)
+        a = _collect(fn, self._packed(), density_m3, parallel_temperature_ev, perpendicular_temperature_ev,
+                     inward_drift_mps, electron_mass_kg)["projection"]
+        return ElectronProjection(MaxwellianElectrons(*a[:3]), *a[3:])
 
     def ballistic_source(self, parallel_velocity_mps: float) -> BallisticSource | None:
         """Backtrace an outward guiding centre in the undisturbed convective field.
@@ -85,18 +94,9 @@ class MagneticConnection:
         transverse velocity is E x B / B^2. A miss returns None. This
         geometric test omits parallel fields, scattering and gyromotion.
         """
-        if not math.isfinite(parallel_velocity_mps) or parallel_velocity_mps <= 0:
-            raise ValueError("require a positive finite outward parallel velocity")
-        velocity = self.convection_mps + parallel_velocity_mps * self.outward
-        observer = self.footpoint_m + self.distance_m * self.outward
-        # Solve |r - v*t|^2 = R^2 using the smaller root, also near the surface.
-        height2 = self.distance_m * (self.distance_m + 2 * (self.footpoint_m @ self.outward))
-        rv = observer @ velocity
-        discriminant = rv**2 - (velocity @ velocity) * height2
-        if rv <= 0 or discriminant <= 0:
-            return None
-        time = float(height2 / (rv + math.sqrt(discriminant)))
-        return BallisticSource(observer - time * velocity, time)
+        fn = bind("sm_ballistic", error_ptr, vec, ct.c_double, _Sink)
+        a = _collect(fn, self._packed(), parallel_velocity_mps).get("source")
+        return None if a is None else BallisticSource(a[:3], a[3])
 
 
 def trace_magnetic_connection(observer_position_m, wind_velocity_mps, magnetic_field_t,
@@ -109,40 +109,12 @@ def trace_magnetic_connection(observer_position_m, wind_velocity_mps, magnetic_f
     different history. Only for a normal field do the normal and parallel
     speeds coincide and directly specify a one-dimensional wind.
     """
-    r, wind, b = (np.asarray(v, dtype=float) for v in
-                  (observer_position_m, wind_velocity_mps, magnetic_field_t))
-    if any(v.shape != (3,) or not np.all(np.isfinite(v)) for v in (r, wind, b)):
-        raise ValueError("require finite three-dimensional vectors")
-    radius = body_radius_m
-    size = np.linalg.norm(r)
-    if not math.isfinite(radius) or radius <= 0 or size < radius * (1 - 8 * np.finfo(float).eps):
-        raise ValueError("require a positive radius and an observer outside or on the body")
-    strength = np.linalg.norm(b)
-    if not 0 < strength < math.inf:
-        raise ValueError("a magnetic direction is required")
-    b = b / strength
-    polarity = -1 if r @ b < 0 else 1
-    b *= polarity
-    rho = r - (r @ b) * b
-    half2 = radius**2 - rho @ rho
-    if half2 <= 0:
+    fn = bind("sm_trace_line", error_ptr, vec, vec, vec, ct.c_double, _Sink)
+    a = _collect(fn, _xyz(observer_position_m), _xyz(wind_velocity_mps), _xyz(magnetic_field_t),
+                 body_radius_m).get("line")
+    if a is None:
         return None
-    half = math.sqrt(half2)
-    foot = rho + half * b
-    normal = foot / radius
-    distance = max(0., float(r @ b - half))
-    convection = wind - (wind @ b) * b
-    speed = np.linalg.norm(convection)
-    age = math.inf
-    if speed > 8 * np.finfo(float).eps * np.linalg.norm(wind):
-        # |rho - convection*age| = radius at first contact.
-        a = rho @ convection / speed
-        root = math.sqrt(a**2 + half2)
-        age = (a + root if a >= 0 else half2 / (root - a)) / speed
-    inward = float(-wind @ normal)
-    parallel = inward * radius / half
-    return MagneticConnection(foot, b, polarity, normal, distance, convection, wind + parallel * b,
-                              inward, parallel, float(age))
+    return MagneticConnection(a[:3], a[3:6], int(a[6]), a[7:10], a[10], a[11:14], a[14:17], *a[17:])
 
 
 @dataclass(frozen=True)
@@ -184,38 +156,13 @@ class ElectronCrossing:
         the layer. Check the displacement and flight time against these
         assumptions. A positive physical normal velocity means backtracing.
         """
-        local = profile.barriers_at(height_m, -1).height_potential_v
-        radius = np.linalg.norm(self.position_m)
-        if not (0 <= height_m < radius and math.isfinite(radius)
-                and 0 < self.normal_energy_ev < math.inf):
-            raise ValueError("require a crossing at positive normal energy above a positive wall radius")
-        normal = self.position_m / radius
-        vn = self.velocity_mps @ normal
-        if not (0 < abs(vn) < math.inf and np.all(np.isfinite(self.velocity_mps))):
-            raise ValueError("require a nontangential crossing")
-        tangent = self.velocity_mps - vn * normal
-        speed = abs(vn)
-        time = 0.
-        z, energy = height_m, self.normal_energy_ev
-        for j in range(np.searchsorted(profile.z_m, height_m) - 1, -1, -1):
-            target = profile.z_m[j]
-            delta = profile.potential_v[j] - local
-            end = self.normal_energy_ev + delta
-            # At a barrier maximum in potential energy the flight can
-            # be singular. A rounded sign cannot decide transmission.
-            tol = 32 * np.finfo(float).eps * (self.normal_energy_ev + abs(local) + abs(delta))
-            if abs(end) <= tol and (j == 0 or profile.potential_v[j-1] >= profile.potential_v[j]):
-                raise ArithmeticError("Normal energy is indistinguishable from the barrier")
-            if end <= 0.:
-                path = (z - target) * energy / (energy - end)
-                time = 2 * (time + 2 * path / speed)
-                drift = -math.copysign(time, vn) * tangent
-                return SheathTransit(False, z - path, time, drift, tangent - vn * normal)
-            new_speed = abs(vn) * math.sqrt(end / self.normal_energy_ev)
-            time += 2 * (z - target) / (speed + new_speed)
-            z, speed, energy = target, new_speed, end
-        displacement = -math.copysign(time, vn) * tangent - height_m * normal
-        return SheathTransit(True, 0., time, displacement, tangent + math.copysign(speed, vn) * normal)
+        z, phi = vector(profile.z_m), vector(profile.potential_v)
+        if not z.size or z.size != phi.size:
+            raise ValueError("expected a solved column with matching heights and potentials")
+        fn = bind("sm_transit", error_ptr, vec, vec, ct.c_double, ct.c_int, vec, vec, ct.c_double, _Sink)
+        a = _collect(fn, _xyz(self.position_m), _xyz(self.velocity_mps), self.normal_energy_ev,
+                     z.size, z, phi, height_m)["transit"]
+        return SheathTransit(bool(a[0]), a[1], a[2], a[3:6], a[6:])
 
 
 def trace_electron_orbit(position_m, velocity_mps, wind_velocity_mps, magnetic_field_t,
@@ -229,78 +176,7 @@ def trace_electron_orbit(position_m, velocity_mps, wind_velocity_mps, magnetic_f
     from the sphere is not counted. Return None on a miss. This geometric
     control omits plasma polarization, a sheath and scattering.
     """
-    r, v, wind, field = (np.asarray(a, dtype=float) for a in
-                         (position_m, velocity_mps, wind_velocity_mps, magnetic_field_t))
-    if any(a.shape != (3,) or not np.all(np.isfinite(a)) for a in (r, v, wind, field)):
-        raise ValueError("require finite three-dimensional vectors")
-    radius, mass = body_radius_m, electron_mass_kg
-    size = np.linalg.norm(r)
-    if (not math.isfinite(radius) or radius <= 0 or size < radius * (1 - 8 * np.finfo(float).eps)
-            or not math.isfinite(mass) or mass <= 0):
-        raise ValueError("require positive radius and mass and a start on or outside the body")
-    sign = -1. if backward else 1.
-
-    def crossing(x, velocity, time):
-        normal = float(x @ velocity) / radius
-        return ElectronCrossing(x, velocity, float(time), mass * normal**2 / (2 * QE))
-
-    strength = np.linalg.norm(field)
-    if strength > 0:
-        b = field / strength
-        gyration = (v - wind) - ((v - wind) @ b) * b
-        speed = np.linalg.norm(gyration)
-    else:
-        speed = 0.
-    if speed <= 8 * np.finfo(float).eps * np.linalg.norm(v - wind):
-        # Straight flight, also the zero-field limit.
-        height2 = max(0., (size - radius) * (size + radius))
-        inward = -sign * (r @ v)
-        disc = inward**2 - (v @ v) * height2
-        if inward <= 0 or disc <= 0:
-            return None
-        time = height2 / (inward + math.sqrt(disc))
-        return crossing(r + sign * time * v, v, time)
-
-    omega = QE * strength / mass
-    turn = np.cross(b, gyration)
-    drift = v - gyration
-    bulk = np.linalg.norm(drift)
-    rho = speed / omega
-    acceleration = omega * speed
-    # The centre translates uniformly. Once it has travelled farther
-    # than this bound the entire orbit is beyond the body. For a fixed
-    # centre a single revolution suffices.
-    end = (size + radius + 2*rho) / bulk if bulk > 0 else 2*math.pi / omega
-    time = 0.
-    tol = 1.e-12 * radius
-    for _ in range(4096):
-        phase = sign * omega * time
-        sine, versine = math.sin(phase), 2 * math.sin(.5 * phase)**2
-        x = r + sign * time * drift + (sine * gyration + versine * turn) / omega
-        velocity = v - versine * gyration + sine * turn
-        length = np.linalg.norm(x)
-        height = length - radius
-        radial = sign * (x @ velocity) / length
-        if height <= tol and radial < 0:
-            return crossing(x, velocity, time)
-        # The radial acceleration is at least -|a|. The first positive
-        # root of height + radial*t - |a|*t^2/2 bounds a safe jump.
-        gap = max(height, 0.)
-        root = math.sqrt(radial**2 + 2 * acceleration * gap)
-        step = (root + radial) / acceleration if radial >= 0 else 2 * gap / (root - radial)
-        # At any gyro phase the nearest possible point on the circle
-        # is also a lower bound. Its distance changes at most at |drift|.
-        centre = r + turn / omega + sign * time * drift
-        along = centre @ b
-        clearance = math.hypot(along, np.linalg.norm(centre - along*b) - rho) - radius
-        margin = tol + 32 * np.finfo(float).eps * (size + rho + bulk * time)
-        if clearance > margin:
-            if bulk == 0:
-                return None
-            step = max(step, (clearance - margin) / bulk)
-        if time + step <= time:
-            raise ArithmeticError("unresolved grazing electron orbit")
-        time += step
-        if time > end:
-            return None
-    raise ArithmeticError("electron orbit did not resolve a crossing or escape")
+    fn = bind("sm_trace_orbit", error_ptr, vec, vec, vec, vec, ct.c_double, ct.c_bool, ct.c_double, _Sink)
+    a = _collect(fn, _xyz(position_m), _xyz(velocity_mps), _xyz(wind_velocity_mps), _xyz(magnetic_field_t),
+                 body_radius_m, backward, electron_mass_kg).get("hit")
+    return None if a is None else ElectronCrossing(a[:3], a[3:6], a[6], a[7])

@@ -176,12 +176,15 @@ program test_atlas
   diagnostics = sheath_search_diagnostics()
   call continue_guarded_system(1, fold_residual, [1.0_dp], search, continuation, diagnostics, 1, y, success)
   if (.not. success .or. abs(y(1) + 1.324717957244746_dp) > 2e-9_dp) error stop 'arclength follows folds'
+  if (abs(y(1)**3 - y(1) + 1) >= 1e-10_dp .or. diagnostics%continuation_steps(1) <= 10) &
+      error stop 'arclength reaches the final parameter through both folds'
   starts(1, :) = [0.9_dp, 0.1_dp, -0.9_dp]
   search%method = 'auto'
   diagnostics = sheath_search_diagnostics()
   call find_guarded_roots(1, polynomial, starts, search, diagnostics, 1, roots, 16, .true.)
   if (size(roots, 2) /= 3 .or. diagnostics%deflations(1) == 0) error stop 'deflation finds distinct roots'
   do i = 1, 3
+    if (minval(abs(roots(1, :) - (i - 2))) > 1e-8_dp) error stop 'expected roots -1, 0 and 1'
     if (abs(roots(1, i)**3 - roots(1, i)) > 1e-10_dp) error stop 'original residual'
   end do
   print *, 'Atlas, continuation, folds and deflation checks passed.'

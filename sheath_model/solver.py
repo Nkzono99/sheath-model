@@ -1,13 +1,11 @@
 """Numerical orchestration for independent fixed-entry and Zhao sheath inputs."""
 from dataclasses import dataclass, replace
-import numpy as np
 from .params import FixedEntryParams, ZhaoParams
-from .search import SearchOptions, SearchDiagnostics, SearchFailure
+from .search import SearchOptions, SearchFailure
 from .continuation import ContinuationOptions
 from .atlas import EquilibriumAtlas, AtlasOptions
 from .results import EquilibriumResult, CandidateSet, ProfileOptions, SheathProfile
-from ._equilibrium import EquilibriumProblem
-from ._profile import ProfilePhysics
+from . import _zhao_native
 
 
 @dataclass(frozen=True)
@@ -31,69 +29,25 @@ class SheathSolver:
             if not isinstance(value, kind):
                 raise TypeError(f'{name} must be {kind.__name__}')
 
-    def _problem(self, inputs):
-        return EquilibriumProblem(inputs, search=self.search, continuation=self.continuation)
-
-    def _branches(self, inputs, branch):
-        if branch in {'A', 'B', 'C'}:
-            return (branch,)
-        if branch != 'auto':
-            raise ValueError('branch must be A, B, C, or auto')
-        if self.search.method == 'bracket':
-            raise ValueError('bracket requires an explicit B/C branch')
-        return ('C', 'A', 'B') if isinstance(inputs, ZhaoParams) and inputs.sun_elevation_deg < 20. else ('A', 'B', 'C')
-
     def solve_equilibrium(self, inputs: FixedEntryParams | ZhaoParams, *, branch='auto',
                           initial_guess: EquilibriumResult | None = None) -> EquilibriumResult:
         """First connecting root; an explicit previous result supplements starts."""
-        problem = self._problem(inputs)
-        diagnostics = SearchDiagnostics()
-        errors = []
         if initial_guess is not None and not isinstance(initial_guess, EquilibriumResult):
             raise TypeError('initial_guess must be EquilibriumResult')
-        for kind in self._branches(inputs, branch):
-            guess = None
-            if initial_guess is not None and initial_guess.branch == kind:
-                guess = ((initial_guess.surface_potential_v, initial_guess.minimum_potential_v,
-                          initial_guess.ambient_electron_density_m3) if kind == 'A' else
-                         (initial_guess.surface_potential_v, initial_guess.ambient_electron_density_m3))
-            try:
-                result = problem.solve_branch(kind, guess, atlas=self.equilibrium_atlas)
-                diagnostics.include(result.diagnostics)
-                return replace(result, diagnostics=diagnostics)
-            except SearchFailure as exc:
-                diagnostics.include(exc.diagnostics)
-                errors.append(f'{kind}: {exc}')
-        raise SearchFailure('finite search found no admissible root: '+' | '.join(errors), diagnostics)
+        return _zhao_native.solve(self, inputs, branch, initial_guess)
 
     def solve_equilibrium_candidates(self, inputs: FixedEntryParams | ZhaoParams, *, branch='auto',
                                      deflation=True, max_roots=16) -> CandidateSet:
         """Located admissible roots; finite per-branch budgets do not prove completeness."""
-        problem = self._problem(inputs)
-        diagnostics = SearchDiagnostics()
-        candidates = []
-        for kind in self._branches(inputs, branch):
-            found = problem.find_branch_candidates(kind, atlas=self.equilibrium_atlas,
-                                             deflation=deflation, max_roots=max_roots)
-            diagnostics.include(found.diagnostics)
-            candidates.extend(found.candidates)
-        return CandidateSet(tuple(replace(root, diagnostics=diagnostics) for root in candidates), diagnostics)
+        if not isinstance(max_roots, int) or isinstance(max_roots, bool) or max_roots < 1:
+            raise ValueError('max_roots must be a positive integer')
+        return _zhao_native.solve(self, inputs, branch, deflation=deflation, max_roots=max_roots)
 
     def build_profile(self, equilibrium: EquilibriumResult) -> SheathProfile:
         """Reconstruct an existing root without running another root search."""
         if not isinstance(equilibrium, EquilibriumResult):
             raise TypeError('equilibrium must be EquilibriumResult')
-        problem = self._problem(equilibrium.inputs)
-        data = equilibrium._kernel_data()
-        y = problem._encode_unknowns(equilibrium.branch,
-            [equilibrium.surface_potential_v, equilibrium.minimum_potential_v, equilibrium.ambient_electron_density_m3])
-        raw = None if y is None else problem._encoded_residual(equilibrium.branch, y, self.search)
-        if raw is None or np.max(np.abs(raw)) > self.search.residual_tolerance:
-            raise ValueError('result does not satisfy the original equations')
-        physics = ProfilePhysics(equilibrium.inputs, self.profile)
-        physics._validate_profile_root(equilibrium.branch, data['phi0_hat'], data['phi_m_hat'], data['n_swe_inf_hat'],
-                                       self.search.upstream_band_tolerance, self.search.upstream_field_floor_v_m)
-        return SheathProfile(equilibrium, physics.build_profile(equilibrium), physics)
+        return _zhao_native.build_profile(self, equilibrium)
 
     def solve_profile(self, inputs: FixedEntryParams | ZhaoParams, *, branch='auto',
                       initial_guess: EquilibriumResult | None = None) -> SheathProfile:

@@ -1,6 +1,6 @@
-from sheath_model import SheathSolver, ProfileOptions
-from sheath_model._equilibrium import EquilibriumProblem
-from sheath_model._profile import ProfilePhysics
+from sheath_model import SheathSolver, EquilibriumResult, SearchDiagnostics
+from sheath_model._zhao_native import local
+from tests._zhao_reference import SheathPhysics
 import math
 import unittest
 
@@ -9,7 +9,7 @@ from scipy.integrate import quad
 from scipy.special import erfcx
 
 from sheath_model import ZhaoParams
-from sheath_model._orbits import electron_density
+from tests._orbit_moments import electron_density
 
 
 class OrbitTests(unittest.TestCase):
@@ -56,38 +56,39 @@ class OrbitTests(unittest.TestCase):
             self.assertEqual(float(bounced), 0.0)
 
     def test_a_to_b_density_limit(self):
-        solver = EquilibriumProblem(ZhaoParams())
-        phi = np.array([0.0, 0.2, 1.0])
-        b = solver._densities_hat("B", phi, 1.5, 0.12)
-        a = solver._densities_hat_type_a_side(phi, 1.5, 0.12, -1e-14, "lower")
-        for name in b:
-            np.testing.assert_allclose(a[name], b[name], atol=1e-7, rtol=1e-6)
+        p = ZhaoParams()
+        phi = np.array([0.0, 0.2, 1.0])*p.emission_temperature_ev
+        surface, density = 1.5*p.emission_temperature_ev, 0.12*p.density_scale_m3
+        b = EquilibriumResult(p, "B", surface, 0., density, 0., SearchDiagnostics()).density(phi)
+        a = EquilibriumResult(p, "A", surface, -1e-14*p.emission_temperature_ev, density, 0.,
+                              SearchDiagnostics()).density(phi, side="lower")
+        for name in vars(b):
+            np.testing.assert_allclose(getattr(a, name)/p.density_scale_m3, getattr(b, name)/p.density_scale_m3,
+                                       atol=1e-7, rtol=1e-6)
 
     def test_vdf_support_and_orbit_invariance(self):
-        solver = EquilibriumProblem(ZhaoParams())
+        p = ZhaoParams()
         # Follow one incoming orbit from infinity into positive and negative potentials.
         upstream = 0.8
+        root = EquilibriumResult(p, "A", 0.3*p.electron_temperature_ev, -0.2*p.electron_temperature_ev,
+                                 1., 0., SearchDiagnostics())
         amplitudes = []
         for psi in (0.0, -0.1, 0.25):
             w = math.sqrt(upstream**2 + psi)
-            cutoff = math.sqrt(psi + 0.2)
-            state = dict(
-                n_swe_inf_m3=1.0,
-                phi_hat=psi * solver.p.tau,
-                a_swe=cutoff,
-                vcut_swe_mps=cutoff * solver.p.v_swe_th_mps,
-                swe_reflected_active=False,
-            )
-            vdf = ProfilePhysics(solver.p, ProfileOptions())._swe_vdf_components(state, np.array([-w, 0.0]) * solver.p.v_swe_th_mps)
-            amplitudes.append(vdf["g_free_incoming"][0])
-            self.assertEqual(vdf["g_total"][1], 0.0)
+            # Choose the grid width so its first velocity is exactly this orbit.
+            data = local(root, psi*p.electron_temperature_ev, True, b"e", 201, upstream-p.u)
+            self.assertAlmostEqual(data["swe_velocity"][0]/p.v_swe_th_mps, -w, delta=1e-14)
+            amplitudes.append(data["swe_g"][0])
+            self.assertEqual(data["swe_total"][100], 0.0)
         np.testing.assert_allclose(amplitudes, amplitudes[0], rtol=1e-13)
+        self.assertAlmostEqual(amplitudes[0]*p.v_swe_th_mps*math.sqrt(math.pi),
+                               math.exp(-(upstream-p.u)**2), delta=1e-13)
 
     def test_zero_drift_type_a_integral_is_regular(self):
         # Keep ion drift nonzero while electron normal drift tends to zero.
         values = []
         for alpha in (0.0, 1e-12, 1e-8, 1e-4):
-            solver = EquilibriumProblem(ZhaoParams(sun_elevation_deg=alpha, ion_drift_mode='full'))
+            solver = SheathPhysics(ZhaoParams(sun_elevation_deg=alpha, ion_drift_mode='full'))
             value = solver._type_a_upper_e2(3.0/solver.p.emission_temperature_ev,
                                             -1.0/solver.p.emission_temperature_ev,
                                             8e6/solver.p.density_scale_m3)
@@ -97,8 +98,8 @@ class OrbitTests(unittest.TestCase):
 
     def test_public_fluxes_are_position_independent(self):
         for branch, alpha in [("A", 19.0), ("B", 20.0), ("C", 10.0)]:
-            solver = EquilibriumProblem(ZhaoParams(sun_elevation_deg=alpha, electron_drift_mode='zero'))
-            profile = SheathSolver(search=solver.search).solve_profile(solver.p, branch=branch)
+            p = ZhaoParams(sun_elevation_deg=alpha, electron_drift_mode='zero')
+            profile = SheathSolver().solve_profile(p, branch=branch)
             currents, passing = [], []
             for z in np.linspace(profile.z_hat[0], profile.z_hat[-1], 7):
                 flux = profile.fluxes(float(z), unit='hat')
@@ -157,7 +158,7 @@ class OrbitTests(unittest.TestCase):
 
     def test_b_upstream_obstruction_despite_positive_boundary_integral(self):
         p = ZhaoParams(sun_elevation_deg=60.0, electron_drift_mode="zero")
-        solver = EquilibriumProblem(p)
+        solver = SheathPhysics(p)
         phi0 = 10.0 / p.emission_temperature_ev
         # At infinity B has one incoming half-Maxwellian and escaping PE.
         density = 2 * (p.ion_density_m3 - 0.5 * p.emission_density_m3 * math.exp(-phi0)) / p.density_scale_m3

@@ -13,7 +13,7 @@ from sheath_model import (
     trace_electron_orbit, trace_magnetic_connection, valley_density_upper_bound,
 )
 from sheath_model._constants import EPS0, ME, QE
-from sheath_model._transport import Streaming, accelerate, ion_stream
+from tests._transport_reference import Streaming, accelerate, ion_stream
 
 
 class SteadyOutflowTests(unittest.TestCase):
@@ -393,6 +393,33 @@ class ConnectionTests(unittest.TestCase):
             np.testing.assert_allclose(np.diff(s.z_m) @ n, s.mean_time_s * emission.flux_above(0.), rtol=1.e-12)
             np.testing.assert_allclose(s.emitted_electron_flux_m2_s[0], emission.flux_above(0.), rtol=1.e-12)
 
+    def test_single_step_matches_independent_transport(self):
+        # With zero initial field the first transport is a free flight. The
+        # farthest cell retains the initial wind. Compare both grids in SI.
+        wind = KineticWind(self.wind.electrons, 8.)
+        source = MaxwellianEmission(1.e13, 2.)
+        opt = replace(self.opt, track_emission=True)
+        s = solve_connection(wind, source, end_omega_pe_t=.08, options=opt)
+        for speed, vdf, flux, electrons in (
+                (s.electron_velocity_mps, s.electron_vdf_s_m4, s.electron_flux_m2_s, True),
+                (s.ion_velocity_mps, s.ion_vdf_s_m4, s.ion_flux_m2_s, False)):
+            dv = speed[1] - speed[0]
+            initial = vdf[-1]*dv
+            emitted = np.zeros_like(speed)
+            if electrons:
+                edges = np.arange(len(speed)//2 + 1)*dv
+                tails = source.flux_m2_s*np.exp(-ME*edges**2/(2*QE*source.temperature_ev))
+                emitted[speed > 0] = -np.diff(tails)/speed[speed > 0]
+            stream = Streaming(s.z_m, speed, s.end_time_s, initial, emitted)
+            f = np.broadcast_to(initial, vdf.shape)
+            moved, transfer, wall, wall_transfer = stream.advance(f, np.zeros_like(f))
+            np.testing.assert_allclose(vdf*dv, .5*(moved + f), rtol=1.e-11, atol=1.e-8)
+            np.testing.assert_allclose(flux, transfer/s.end_time_s, rtol=1.e-11)
+            if electrons:
+                np.testing.assert_allclose(s.emitted_electron_vdf_s_m4*dv, .5*wall, rtol=1.e-11, atol=1.e-8)
+                np.testing.assert_allclose(s.emitted_electron_flux_m2_s, wall_transfer/s.end_time_s,
+                                           rtol=1.e-11, atol=1.e-3)
+
     def test_relative_voltage_statistics_from_snapshots(self):
         opt = replace(self.opt, max_step_omega_pe_t=.0625, average_fraction=0.)
         def solve(step, options):
@@ -432,6 +459,11 @@ class ConnectionTests(unittest.TestCase):
             self.assertEqual((b.height_potential_v, b.wall_relative_v), (-1., 4.))
             self.assertEqual((b.wall_to_height_ev, b.height_to_wall_ev,
                               b.height_to_wind_ev, b.wind_to_height_ev), expected)
+
+        strided = replace(s, z_m=s.z_m[::2], potential_v=s.potential_v[::2])
+        self.assertEqual(strided.barriers_at(2., 2**32).height_to_wind_ev, 4.*2**32)
+        with self.assertRaises(ValueError):
+            replace(s, potential_v=s.potential_v[:-1]).barriers_at(1., 1)
 
     def test_local_flight_and_reflection_at_an_interpolated_height(self):
         from scipy.integrate import quad
@@ -629,6 +661,11 @@ class ConnectionTests(unittest.TestCase):
                 ConnectionOptions(**kwargs)
         with self.assertRaisesRegex(ValueError, "velocity_cells"):
             solve_connection(self.wind, self.source, end_omega_pe_t=1., options=ConnectionOptions(velocity_cells=4))
+
+        # A large Python integer must not wrap to a valid C velocity count.
+        with self.assertRaises(ValueError):
+            solve_connection(self.wind, self.source, end_omega_pe_t=1.,
+                             options=replace(self.opt, velocity_cells=2**32 + self.opt.velocity_cells))
 
     def test_multicell_transport(self):
         # An exact integral test for the spatial remap with nonuniform

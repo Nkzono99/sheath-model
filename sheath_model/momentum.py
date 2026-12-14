@@ -12,12 +12,12 @@ F contains the local momentum flux excess, electric stress and the
 motional field correction. Only the initial state is set to zero.
 """
 from dataclasses import dataclass
-import math
+import ctypes as ct
 
 import numpy as np
-from scipy.linalg import expm
 
-from ._constants import EPS0, ME, QE
+from . import _native
+from ._constants import ME
 
 
 @dataclass(frozen=True)
@@ -40,20 +40,6 @@ class ColumnVoltage:
     @property
     def inertia_v(self) -> np.ndarray:
         return self.mean_potential_v - self.normal_stress_v - self.magnetic_v
-
-
-def _propagator(normal, gyro, step):
-    # The three blocks are exp(A*h), its average from 0 to h, and
-    # integral_0^1 (1-s) exp(A*h*s) ds. A is skew-symmetric. No inverse
-    # of A is needed for a tangential or vanishing magnetic field.
-    x, y, z = gyro
-    a = np.zeros((12, 12))
-    a[0, 1:4] = normal
-    a[1:4, 0] = -normal
-    a[1:4, 1:4] = [[0., -z, y], [z, 0., -x], [-y, x, 0.]]
-    a[:4, :4] *= step
-    a[:8, 4:] = np.eye(8)
-    return np.hsplit(expm(a)[:4], 3)
 
 
 def reconstruct_column_voltage(normal, wind_velocity_mps, magnetic_field_t, density_m3: float, step_s: float,
@@ -79,38 +65,20 @@ def reconstruct_column_voltage(normal, wind_velocity_mps, magnetic_field_t, dens
     The identity does not establish the existence of a distribution or
     a sheath supplying these data.
     """
-    n, wind, field = (np.asarray(v, dtype=float) for v in (normal, wind_velocity_mps, magnetic_field_t))
-    if (any(v.shape != (3,) or not np.all(np.isfinite(v)) for v in (n, wind, field))
-            or abs(math.hypot(*n) - 1.) > 1.e-12):
-        raise ValueError("supply a unit normal and finite Cartesian wind and magnetic field vectors")
-    if not all(math.isfinite(a) and a > 0 for a in (electron_mass_kg, density_m3, step_s)):
-        raise ValueError("electron mass, density and time step must be positive and finite")
+    axes = [_native.vector(v) for v in (normal, wind_velocity_mps, magnetic_field_t)]
+    if any(v.size != 3 for v in axes):
+        raise ValueError("supply Cartesian vectors with three components")
     flux = np.asarray(momentum_flux_excess_pa, dtype=float)
-    e = np.asarray(normal_field_v_m, dtype=float)
-    if (flux.ndim != 2 or flux.shape[1] != 3 or not len(flux) or e.shape != (len(flux)+1,)
-            or e[0] != 0. or not np.all(np.isfinite(flux)) or not np.all(np.isfinite(e))):
-        raise ValueError("require N finite momentum flux vectors and N+1 normal fields starting at zero")
-
-    with np.errstate(over="raise", divide="raise", invalid="raise"):
-        charge = QE*density_m3
-        omega = math.sqrt((charge/EPS0)*(QE/electron_mass_kg))
-        if not (0 < omega < math.inf and 0 < omega*step_s < math.inf):
-            raise ArithmeticError("plasma frequency or time step out of range")
-        gyro = (QE/electron_mass_kg)*field/omega
-        dt = omega*step_s
-        advance, average, integral = _propagator(n, gyro, dt)
-        electric = .25*EPS0*(e[1:]**2+e[:-1]**2)
-        stress = (flux-electric[:, None]*n)/charge
-        # Integral of n_e-n0 above the plane is eps0*E/e.
-        correction = (.5*(e[1:]+e[:-1])/omega)[:, None]*np.cross(gyro, wind)
-        impulse = np.zeros((len(flux), 4))
-        impulse[:, 1:] = dt*(stress-correction)
-        state = np.zeros((len(flux)+1, 4))
-        for i, jump in enumerate(impulse @ average.T):
-            state[i+1] = advance @ state[i] + jump
-        mean = state[:-1] @ average.T + impulse @ integral.T
-        magnetic = mean[:, 1:] @ np.cross(n, gyro) - correction @ n
-        current = (-EPS0*omega)*mean[:, 1:]
-        if not all(np.all(np.isfinite(v)) for v in (state, mean, magnetic, current)):
-            raise ArithmeticError("nonfinite voltage response")
-    return ColumnVoltage(state[:, 0].copy(), mean[:, 0].copy(), stress @ n, magnetic, current)
+    electric = _native.vector(normal_field_v_m)
+    n = electric.size - 1
+    if n < 1 or flux.shape != (n, 3):
+        raise ValueError("require N momentum flux vectors and N+1 normal fields")
+    result = ColumnVoltage(np.empty(n+1), np.empty(n), np.empty(n), np.empty(n), np.empty((n, 3)))
+    v, d = _native.vec, ct.c_double
+    fn = _native.bind("sm_column", _native.error_ptr, v, v, v, d, d, ct.c_int, v, v, d, v, v, v, v, v)
+    error = _native._Error()
+    fn(ct.byref(error), *axes, density_m3, step_s, n, _native.vector(flux.ravel()), electric, electron_mass_kg,
+       result.potential_v, result.mean_potential_v, result.normal_stress_v, result.magnetic_v,
+       result.integrated_current_a_m.ravel())
+    error.check()
+    return result

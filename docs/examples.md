@@ -283,7 +283,7 @@ fpm run --example presheath_point --profile release -- 8.7e6 12 405300 405300 0 
 | --- | --- |
 | [steady_type_maps.csv](figures/data/steady_type_maps.csv) | 格子点ごとの地図の名前（`family`）・座標（`x`, `y`）。非線形の条件の形（`nonlinear`）、戻ってきた放出電子があるか（`returned`）、壁・最低・端の電位（`wall_v`, `minimum_v`, `edge_v`）、`ion_density_change`、解が返らないときのメッセージ（`nonlinear_error`）。非線形の外側が返ったか（`exterior`：1 が返った、0 が返らない）、その誤差の指標（`density_error`, `pressure_error_v`）と最低電位（`exterior_minimum_v`）、メッセージ（`exterior_error`）。線形の条件の形と電位（`linear`, `linear_wall_v`, `linear_minimum_v`, `linear_edge_v`）、メッセージ（`linear_error`） |
 
-[examples/steady_type_maps.py](../examples/steady_type_maps.py) が Python の実装で格子点ごとに解き、CSV と図を書き出します。計算ノードの 56 並列で約 3 分かかりました（1 点あたり、2 つの条件の内層と非線形の外側を合わせて 5〜30 s）。`--reuse` を付けると保存済みの CSV から図だけを描き直します。図の文字には日本語フォント（BIZ UDPGothic、Noto Sans JP などのいずれか）が必要です。
+[examples/steady_type_maps.py](../examples/steady_type_maps.py) が Python API から Fortran の解法を呼び、格子点ごとの結果を CSV と図に書き出します。`--reuse` を付けると保存済みの CSV から図だけを描き直します。図の文字には日本語フォント（BIZ UDPGothic、Noto Sans JP などのいずれか）が必要です。
 
 ```bash
 python examples/steady_type_maps.py --workers 8
@@ -448,6 +448,7 @@ python examples/plot_model_outer.py --only wall_scan --wall-scan build/wall_scan
 | [exterior_charge.py](../examples/exterior_charge.py) | Fortran の `exterior_charge` と同じ | [電荷からの電位](model/steady/geometry.md#電荷からの電位) |
 | [exterior_flight.py](../examples/exterior_flight.py) | Fortran の `exterior_flight` と同じ | [斜め磁場と三次元の幾何](python-api.md#steady-geometry) |
 | [spherical_exterior.py](../examples/spherical_exterior.py) | Fortran の `spherical_exterior` と同じ | [球の外側の線形応答](model/steady/geometry.md#球の外側の線形応答) |
+| [tilted_field_site.py](../examples/tilted_field_site.py) | Parker 角の磁場の下で月の赤道の地点を朝から夕方へたどり、磁場と法線の傾き、風の電子の到達、放出電子の脱出の割合を表示 | [地点ごとの磁場の傾き](model/steady/geometry.md#steady-tilt) |
 | [plot_model_steady.py](../examples/plot_model_steady.py) | 横流れモデルの模式図と各頁の計算例を生成 | [模式図の一覧](#模式図) · [物理モデルの頁の図](#steady-figures) |
 | [steady_populations_data.py](../examples/steady_populations_data.py) | 横流れモデルの内層を Type A・B・C の 3 条件で解き、電位と密度の図（PNG）と、ホームの対話図が読むデータ（JSON：電位、電場、密度、端に入る電子の分布）を生成 | [物理モデルの頁の図](#steady-figures) |
 | [steady_type_maps.py](../examples/steady_type_maps.py) | 横流れモデルの内層を 2 つの端の条件で、非線形の外側とあわせて格子点ごとに解き、型マップ（PNG）とデータ（CSV）を生成 | [横流れモデルの型マップ](#steady-maps) |

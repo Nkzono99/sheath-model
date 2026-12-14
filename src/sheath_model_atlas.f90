@@ -8,6 +8,9 @@ module sheath_model_atlas
   private
   public :: sheath_equilibrium_atlas, sheath_field_atlas, sheath_atlas_options, sheath_atlas_point
 
+  ! Package-internal bulk import, for a snapshot of an already validated Python table.
+  public :: restore_equilibrium_points
+
   type :: sheath_atlas_options
     integer :: neighbors = 8
     real(dp) :: max_distance = 1.0_dp
@@ -103,6 +106,12 @@ contains
     type(sheath_atlas_point) :: point
     point = self%points(index)
   end function
+
+  subroutine restore_equilibrium_points(atlas, points)
+    type(sheath_equilibrium_atlas), intent(inout) :: atlas
+    type(sheath_atlas_point), allocatable, intent(inout) :: points(:)
+    call move_alloc(points, atlas%points)
+  end subroutine
 
   subroutine atlas_clear(self)
     class(sheath_root_atlas), intent(inout) :: self

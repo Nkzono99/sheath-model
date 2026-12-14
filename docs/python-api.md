@@ -1,6 +1,6 @@
 # Python API リファレンス
 
-Python パッケージ `sheath_model` は NumPy / SciPy による独立実装で、次の **3 つの物理モデル** と補助計算を提供します。
+Python パッケージ `sheath_model` は、次の **3 つの物理モデル** と補助計算を提供します。数値計算には `ctypes` を通じて共通の Fortran 共有ライブラリを使います。初めに [Python の導入手順](getting-started.md#python-で始める) に従ってインストールしてください。
 
 1. **横流れモデル**（既定）：`solve_crossflow_layer` による内層（壁・谷・端の電位）、`solve_crossflow_exterior` による端から風までの非線形の外側（高さ ÷ 経過時間だけで決まる電位）、`solve_crossflow_sphere` / `solve_crossflow_disk` による球の昼側・円板の上の壁から遠方までの電位、`solve_crossflow_at_wall` による壁電位を指定した内層
 2. **Zhao モデル**（$`J_z = 0`$）：`SheathSolver` による平衡解・プロファイル・局所流束・1 次元速度分布（VDF）・解マップ
@@ -10,9 +10,17 @@ Python パッケージ `sheath_model` は NumPy / SciPy による独立実装で
 > [!NOTE]
 > Zhao モデルの $`E_H`$ 指定、静的評価、bin 放出源、遠方固定モデルの壁電位指定の解、および粒子シミュレータ結合 API は [Fortran API](fortran-api.md) / [結合 API](coupling.md) で提供しています。
 
-- すべての入力・ソルバー・結果・プロファイルは **不変（`frozen=True`）の dataclass** です。一部だけ変更して作り直すには `dataclasses.replace` を使います。
+- 物理入力や設定の多くは不変の dataclass です。値を一部だけ変更するときは `dataclasses.replace` が使えます。解はソルバーから取得してください。
 - `SheathSolver` は前回の解を保持せず、異なる入力にそのまま再利用できます。
 - 単位・符号・例外の基本方針は [共通の規約](conventions.md) を参照してください。
+
+<a id="native-results"></a>
+
+### 配列と解の保存
+
+`CrossflowSheath`（高さごとの再評価）、`MagnetizedSolution`（帰還応答）、`PlanarExterior`（電子の軌道追跡）は、後続の計算に必要なデータを Fortran 側に保持します。これらのオブジェクトをコピーしても、`copy.deepcopy` を含めて読み取り専用の内部データは共有され、最後の参照がなくなると解放されます。
+
+出力の NumPy 配列は Python が所有し、解放後も利用できます。出力配列を変更しても Fortran が保持するデータは更新されません。上の 3 種類のオブジェクトは `pickle` で保存できません。別のプロセスで計算を再開するには、元の入力条件からオブジェクトを作り直してください。計算結果だけを使うときは必要な配列を保存できます。
 
 ## 目次
 
@@ -75,7 +83,7 @@ Python パッケージ `sheath_model` は NumPy / SciPy による独立実装で
 
 ## Part 1：横流れモデル（既定）
 
-日照面の上の定常シースを、磁化された外側を通して太陽風へつなぐモデルです（物理と仮定は [物理モデル：横流れモデル](model/steady/index.md#steady-connection)）。壁から準中性の端までの内層は `solve_crossflow_layer` が解き、`solve_crossflow_exterior` は端から風までの非線形の外側（高さ ÷ 経過時間だけで決まる電位）を、`solve_crossflow_sphere` / `solve_crossflow_disk` は球の昼側・円板の幾何で、端から遠方までの外側を加えます。`solve_crossflow_at_wall` は、零電流解の外側を固定したまま、壁電位を指定した内層を解きます。同じ物理・既定値の Fortran 版は [Fortran API 第 9 節](fortran-api.md#steady-connection) です。
+日照面の上の定常シースを、磁化された外側を通して太陽風へつなぐモデルです（物理と仮定は [物理モデル：横流れモデル](model/steady/index.md#steady-connection)）。壁から準中性の端までの内層は `solve_crossflow_layer` が解き、`solve_crossflow_exterior` は端から風までの非線形の外側（高さ ÷ 経過時間だけで決まる電位）を、`solve_crossflow_sphere` / `solve_crossflow_disk` は球の昼側・円板の幾何で、端から遠方までの外側を加えます。`solve_crossflow_at_wall` は、零電流解の外側を固定したまま、壁電位を指定した内層を解きます。
 
 ### 計算例
 
@@ -382,10 +390,12 @@ Fortran の `sheath_search_options` と同じ意味です（$`E_H`$ 指定専用
 | --- | --- | --- |
 | `zmax_hat` | `80.0` | 正。返す高さの上限（`length_scale_m` の倍数） |
 | `n_profile_grid` | `600` | 32 以上。B / C の電位点数（内部では最低 600 点を使用） |
-| `n_type_a_grid` | `8000` | 32 以上。A の上流側の電位点数（内部では最低 2000 点を使用） |
-| `profile_phi_tol_hat` | `1e-3` | 正。上流側の打ち切り電位 $`\lvert \hat{\phi} \rvert`$（B / C は $`\lvert \hat{\phi}_H \rvert / 2`$ が上限） |
-| `type_a_phi_m_eps_hat` | `1e-5` | 正。A の格子を極小からわずかにずらして始める幅（$`\lvert \hat{\phi}_m \rvert`$ の 5% が上限） |
+| `n_type_a_grid` | `8000` | 32 以上。Type A の境界側と上流側の各区間で使う電位点数（各区間で最低 2000 点） |
+| `profile_phi_tol_hat` | `1e-3` | 正。上流側の打ち切り電位 $`\lvert \hat{\phi} \rvert`$。上限は Type A では極小電位の絶対値の半分、B / C では壁電位の絶対値の半分 |
+| `type_a_phi_m_eps_hat` | `1e-5` | 正。Type A で極小電位との差がこの値未満の出力点を間引く幅（$`\lvert \hat{\phi}_m \rvert`$ の 5% が上限） |
 | `upstream_band_margin` | `0.05` | 0 より大きく 1 未満。受理した上流帯がある根で帯の手前に残す余白の割合 |
+
+Type A は極小点から両側へ積分します。`type_a_phi_m_eps_hat` は積分後の出力にだけ適用し、出力区間の両端と、区間内にある極小点は必ず残します。高さや電位の打ち切りと間引きにより、返る点数は設定した格子点数と異なります。複数の解を比較する場合は `profile.z_m` で高さを確認し、`profile.sample(z)` で同じ高さの値を取り出せます。
 
 #### `ContinuationOptions`
 
@@ -417,7 +427,7 @@ Fortran と同一です（`method="parameter"` または `"arclength"`, `initial
 | `fluxes(z, *, unit="m") -> dict` | 位置 `z` での正確な軌道流束・電流・平均速度（表示格子ではなく分布積分で計算）。`electron_distribution="separable"` では、背景電子の流束はその位置の分布の流束で、位置によって変わる |
 | `vdf(z, *, species="all", unit="m", n_v=4001, n_sigma=6.0, ion_sigma_frac=0.03) -> dict` | 位置 `z` での 1 次元速度分布関数 $`g(v_z)`$（$`\int g\,dv_z = n(z)`$） |
 
-- 位置 `z` の単位は既定で `"m"` です。無次元位置を渡す場合は `unit="hat"` を明示します。計算区間外は `ValueError` です。
+- 位置 `z` の単位は既定で `"m"` です。無次元位置を渡す場合は `unit="hat"` を明示します。計算区間外は `ValueError` です。格子点の間では、電位と電場を高さについて線形補間し、その電位と極小点に対する位置から局所密度・流束・速度分布を計算します。
 - **`sample` / `fluxes` の主なキー**（集団略称：`swe`＝背景電子、`swi`＝イオン、`phe`＝放出電子）：
   - `sample`：`branch`, `side`, `z_m`, `z_hat`, `phi_V`, `E_Vpm`, `vcut_swe_mps`, `vcut_phe_mps`, `v_i_mps`, `swe_reflected_active`, `phe_captured_active`, `n_swi_m3`, `n_swe_f_m3`, `n_swe_r_m3`, `n_phe_f_m3`, `n_phe_c_m3`, `n_total_m3`, `rho_m3`（および対応する `*_hat`）
   - `fluxes`：`sample` の全キーに加え、`Gamma_net_m2s`, `J_net_Apm2`、集団別の `Gamma_{swi,swe,phe}_signed_m2s`, `J_{swi,swe,phe}_signed_Apm2`, `mean_v_{swi,swe,phe}_mps`、および成分別の `Gamma_*_m2s`, `J_*_Apm2`。**`*_signed_m2s` と `*_Apm2` はすべて $`+z`$ 向きを正とします**（例：境界へ入るイオン数流束は `-fluxes["Gamma_swi_signed_m2s"]`）。
@@ -455,7 +465,7 @@ Fortran が保存した bin スペクトルの記録も読み込めますが、P
 
 - 入射速度は壁向き（$`-z`$ 向き）を正、温度は eV、放出は外向き数流束 [m⁻² s⁻¹] で指定します。
 - 有限箱では 0 V の上端からの入射分を用い、外側領域付きモデルでは遠方で全電子密度 $`=`$ イオン密度（準中性）である必要があります。
-- 同じ物理・既定値の Fortran 版は [`fixed_reservoir_solver`](fortran-api.md#fixed-reservoir) です。
+- 有限箱と外側領域の計算には Fortran の [`fixed_reservoir_solver`](fortran-api.md#fixed-reservoir) を使います。
 
 ### 計算例
 
@@ -499,7 +509,7 @@ print("presheath:", outer.branch, f"phi_band={outer.band_potential_v:.3f} V, phi
 | `MaxwellianEmission(flux_m2_s, temperature_ev)` | 半 Maxwell 放出の総外向き数流束（非負、プロファイルソルバーは正）と温度（正、eV） |
 | `BinnedEmission(energy_edges_ev, bin_flux_m2_s)` | 厳密に増加する非負のエネルギー境界 [eV] と各 bin の積分数流束（非負）。各 bin の流束を保つ連続なスペクトルに再構成する（[再構成の定義](model/fixed/binned-emission.md#fixed-binned-emission)）。`flux_above`・`differential_flux` はこの再構成を返す |
 | `lambertian_emission(total_energy_edges_ev, bin_flux_m2_s) -> BinnedEmission` | 全運動エネルギーの境界 [eV]（厳密に増加・非負）と各 bin の半球の数流束 [m⁻² s⁻¹] を、法線エネルギーの bin 源へ写す。各エネルギーの殻の中で位相空間密度が一定で、角度分布が余弦則に従うと仮定する。下端が正なら 0 を補う。境界で厳密で、bin の間の形は bin を細かくして確かめる |
-| `EmissionSpectrum`（`Protocol`） | 任意の放出スペクトル用プロトコル。`flux_above(barrier_ev)` [m⁻² s⁻¹] と `differential_flux(energy_ev)` [m⁻² s⁻¹ eV⁻¹]（スカラー／配列対応）を実装する |
+| `EmissionSpectrum`（`Protocol`） | 独自の放出スペクトルを `classify_branch`、`turning_field_difference`、`steady_outflow_above` に渡す場合は、Python で `flux_above(barrier_ev)` [m⁻² s⁻¹] と `differential_flux(energy_ev)` [m⁻² s⁻¹ eV⁻¹] を実装する。各呼び出しではエネルギー [eV] が 1 つ渡され、実数を 1 つ返す |
 
 `FixedReservoir` の補助メソッド（規格化速度 $`u = v / \sqrt{2e/m_e}`$、単位 $`\sqrt{\mathrm{eV}}`$）：
 
@@ -534,7 +544,7 @@ print("presheath:", outer.branch, f"phi_band={outer.band_potential_v:.3f} V, phi
   - 残差・継続：`current_residual_a_m2`, `outer_neutrality_residual_m3`, `outer_well_seed`（fold 端の `B_out` のみ。他は `None`）
 - **`OuterWellSeed(minimum_depth_v, band_above_minimum_v, minimum_tau, escaping_flux_m2_s, turning_path=())`**：
   - fold 端の `B_out` の継続用シード。近い条件の解の `outer.outer_well_seed` を次の `solve_presheath(..., seed=...)` へ渡すと、折り返し領域をその形から解き始めます。`turning_path` は谷を 0、準中性域の端を 1 とする昇順座標と $`\tau`$ の組です。
-- **例外**：両プロファイルソルバーは引数不正で `ValueError`、解が見つからないときに `ArithmeticError` を送出します。`solve_presheath` の `ArithmeticError` の文は枝ごとの理由を `"; "` でつなぎ、物理条件による棄却（[受理の条件](model/fixed/branches.md#presheath-branches)）と収束しなかったものを区別して書きます。主な文は次のとおりです。
+- **例外**　両プロファイルソルバーは引数不正で `ValueError`、解が見つからないときに `ArithmeticError` を送出します。`solve_presheath` では、メッセージに含まれる枝とその理由から、[物理条件による棄却](model/fixed/branches.md#presheath-branches) と収束の失敗を区別できます。
 
 | 文（抜粋） | 意味 |
 | --- | --- |
