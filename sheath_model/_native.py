@@ -37,6 +37,7 @@ def _library():
     edge = [i, vec, vec, vec, d]
     signatures = {
         "sm_solve": [error, *wind, ct.c_char, ct.c_bool, d, d, d, _Sink, ct.POINTER(ptr)],
+        "sm_reproject": [error, ptr, d, d, d, _Sink, ct.POINTER(ptr)],
         "sm_release": [ptr],
         "sm_profile": [error, ptr, i, vec, vec, vec, vec, vec],
         "sm_voltage": [error, ptr, d, ct.POINTER(d)],
@@ -103,18 +104,22 @@ def _edge(layer):
 def _collect(func, *args, owner=None):
     """Copy variable-length results synchronously, before Fortran frees its temporaries."""
     result = {}
+    current = result
     error = _Error()
     failure = None
 
     @_Sink
     def receive(key, n, data):
-        nonlocal failure
+        nonlocal failure, current
         try:
             value = np.ctypeslib.as_array(data, shape=(n,)).copy() if n else np.empty(0)
-            if key == b"state":
-                result.setdefault("states", []).append(value.tolist())
+            if key == b"case":
+                current = {}
+                result.setdefault("cases", []).append(current)
+            elif key == b"state":
+                current.setdefault("states", []).append(value.tolist())
             else:
-                result[key.decode("ascii")] = value
+                current[key.decode("ascii")] = value
         except BaseException as exc:
             # Exceptions must not unwind across the C callback.
             failure = exc
@@ -139,6 +144,12 @@ class Projected:
 
     def __deepcopy__(self, memo):
         return self  # all operations on a solved sheath are read-only
+
+    def reproject(self, radius, flow, mu):
+        result = Projected()
+        data = _collect(_library().sm_reproject, self._ptr, radius, flow, 0. if mu is None else mu,
+                        owner=result._ptr)
+        return data, result
 
     def profile(self, z):
         potential, field = np.empty_like(z), np.empty_like(z)
@@ -168,6 +179,28 @@ def solve(wind, source, kind, exterior, radius=0., flow=0., mu=None):
     data = _collect(_library().sm_solve, *_wind(wind, source), kind, exterior == "linear",
                     radius, flow, 0. if mu is None else mu, owner=owner)
     return data, projected
+
+
+def crossflow_exteriors(cases):
+    from .branch import FixedReservoir, MaxwellianEmission, _check_connection_wind
+    params, components = [], []
+    for i, case in enumerate(cases):
+        try:
+            wind, source = case
+            if not isinstance(wind, FixedReservoir) or not isinstance(source, MaxwellianEmission):
+                raise ValueError("expected a FixedReservoir and a MaxwellianEmission")
+            _check_connection_wind(wind)
+            if source.flux_m2_s <= 0:
+                raise ValueError("a steady layer requires positive Maxwellian emission")
+            scalars, count, electrons, _, energy, flux = reservoir(wind, source)
+            params.append((*scalars, count, energy[0], flux[0]))
+            components.append(electrons)
+        except (ValueError, TypeError) as exc:
+            raise ValueError(f"cases[{i}]: {exc}") from exc
+    if not params:
+        return ()
+    fn = bind("sm_crossflow_exteriors", error_ptr, ct.c_int, vec, vec, _Sink)
+    return _collect(fn, len(params), vector(np.ravel(params)), vector(np.concatenate(components)))["cases"]
 
 
 def weights(speed, height, radius, flow, mu):

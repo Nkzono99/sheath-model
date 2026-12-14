@@ -46,7 +46,7 @@ Python パッケージ `sheath_model` は、次の **4 つの物理モデル** �
 
 | カテゴリ | シンボル |
 | --- | --- |
-| **横流れモデル** | `solve_crossflow_layer`, `InnerLayer`, `solve_crossflow_exterior`, `CrossflowExterior`, `solve_crossflow_sphere`, `solve_crossflow_disk`, `CrossflowSheath`, `CrossflowProfile`, `ExteriorPlane`, `solve_crossflow_at_wall`, `CrossflowWallState`, `edge_inward_table`, `CROSSFLOW_DEFAULT_RADIUS_M`, `CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS`, `CROSSFLOW_DEFAULT_SOLAR_COSINE`, `disk_projection_weights`, `sphere_projection_weights`, `ProjectionWeights` |
+| **横流れモデル** | `solve_crossflow_layer`, `InnerLayer`, `solve_crossflow_exterior`, `solve_crossflow_exteriors`, `CrossflowExterior`, `solve_crossflow_sphere`, `solve_crossflow_disk`, `CrossflowSheath`, `CrossflowProfile`, `ExteriorPlane`, `solve_crossflow_at_wall`, `CrossflowWallState`, `edge_inward_table`, `CROSSFLOW_DEFAULT_RADIUS_M`, `CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS`, `CROSSFLOW_DEFAULT_SOLAR_COSINE`, `disk_projection_weights`, `sphere_projection_weights`, `ProjectionWeights` |
 | **Zhao モデル入力** | `FixedEntryParams`, `ZhaoParams` |
 | **Zhao モデル求解・設定** | `SheathSolver`, `SearchOptions`, `ProfileOptions`, `ContinuationOptions` |
 | **Zhao モデル結果・診断** | `EquilibriumResult`, `CandidateSet`, `DensityResult`, `SheathProfile`, `SearchDiagnostics`, `SearchFailure` |
@@ -144,7 +144,24 @@ sheath = solve_crossflow_sphere(cold, emission, exterior="nonlinear")
 print(sheath.profile_at([0.0, 100.0, 1e5, 1e6, 1e7, 1e8]).potential_v)
 ```
 
-端（+0.194 V）の外で電位は風の電位より 8.0 mV 低い点まで下がり、そこから 0 V へ戻ります。最低点は高さ ÷ 経過時間が 1453 km/s（風の熱速度の 2 倍）の所で、誤差の指標は順に $`1.3 \times 10^{-5}`$、0.35 mV、$`8.7 \times 10^{-5}`$ です。外側の軌道が端へ戻す放出電子の速さの上限は 84.0 km/s で、内層の 84.2 km/s と 0.3 % で合います（[非線形の外側](model/steady/exterior.md#steady-nonlinear-exterior)）。月の上の電位は、高さ 0、100 m、100 km、10³ km、10⁴ km、10⁵ km で 9.744、0.194、0.176、0.067、−0.002、0 V です。どちらの呼び出しも内層を解き直すので、この例は合わせて 20 s ほどかかります。
+端（+0.194 V）の外で電位は風の電位より 8.0 mV 低い点まで下がり、そこから 0 V へ戻ります。最低点は高さ ÷ 経過時間が 1453 km/s（風の熱速度の 2 倍）の所で、誤差の指標は順に $`1.3 \times 10^{-5}`$、0.35 mV、$`8.7 \times 10^{-5}`$ です。外側の軌道が端へ戻す放出電子の速さの上限は 84.0 km/s で、内層の 84.2 km/s と 0.3 % で合います（[非線形の外側](model/steady/exterior.md#steady-nonlinear-exterior)）。月の上の電位は、高さ 0、100 m、100 km、10³ km、10⁴ km、10⁵ km で 9.744、0.194、0.176、0.067、−0.002、0 V です。球や円板をすでに解いたときは、`sheath.similarity` から非線形の外側を取り出せます。
+
+### 条件を変えて繰り返し計算する
+
+風や放出が変わるときは、独立な条件を `solve_crossflow_exteriors` でまとめて解けます。[OpenMP を有効にしたビルド](getting-started.md#crossflow-openmp)では複数の条件を並列に解きます。
+
+```python
+from sheath_model import solve_crossflow_exteriors
+
+warm_result, cold_result = solve_crossflow_exteriors([(wind, emission), (cold, emission)])
+```
+
+入射分布と入射角の補正を済ませた放出が同じときは、非線形解の `reproject` で、内層と外側の軌道を解き直さずに幾何を変えられます。次は上の `sheath` から別の球と円板の解を作る例です。太陽天頂角とともに放出強度も変える場合や、流れの法線成分を変える場合は、新しい入力で解き直します。
+
+```python
+sphere = sheath.reproject(radius_m=1e6, transverse_speed_mps=3e5, solar_cosine=0.6)
+disk = sheath.reproject(radius_m=1e6, transverse_speed_mps=3e5)
+```
 
 ### 入力
 
@@ -159,6 +176,7 @@ print(sheath.profile_at([0.0, 100.0, 1e5, 1e6, 1e7, 1e8]).potential_v)
 | --- | --- |
 | `solve_crossflow_layer(reservoir, emission, *, exterior="nonlinear") -> InnerLayer` | 壁から準中性の端までの零電流の内層。`exterior` は端に入ってくる電子の条件（[端の条件](model/steady/inner-layer.md#steady-edge-condition)）で、`"nonlinear"`（既定）は端に入る風の電子の軌道を未擾乱の風までたどり、天体の幾何も横流れの速さも含まない。`"linear"` は外側の定常な線形応答。形（Type A：内層の中に谷、Type C：壁が最低、Type B：壁が最高）は [形の判定](model/steady/inner-layer.md#steady-branch-decision) の順に解き、Type B は `"nonlinear"` だけにある |
 | `solve_crossflow_exterior(reservoir, emission) -> CrossflowExterior` | 非線形の条件の内層と、それに続く非線形の外側（[非線形の外側](model/steady/exterior.md#steady-nonlinear-exterior)）。端から未擾乱の風までの電位を、高さ ÷ 経過時間の関数として返す。`emission` は `MaxwellianEmission` に限る。幾何を取らない |
+| `solve_crossflow_exteriors(cases) -> tuple[CrossflowExterior, ...]` | `(FixedReservoir, MaxwellianEmission)` の組を入力順に解いて返す。空なら空タプル。失敗時は添字（0 始まり）を含む例外を送出し、部分解は返さない |
 | `solve_crossflow_sphere(reservoir, emission, *, radius_m=CROSSFLOW_DEFAULT_RADIUS_M, transverse_speed_mps=CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS, solar_cosine=CROSSFLOW_DEFAULT_SOLAR_COSINE, exterior="linear") -> CrossflowSheath` | 半径 `radius_m` [m] の球の昼側。`transverse_speed_mps` [m/s] は磁場に垂直な風の速さ（$`\mathbf E\times\mathbf B`$ ドリフト）、`solar_cosine` は代表地点の太陽天頂角の余弦 $`0 < \mu \le 1`$。磁場を代表地点の法線に取り、その面へ投影した太陽の方向を風上とする。`exterior` は内層の端の条件と、それに続く外側：`"linear"`（既定）は線形のモードの和、`"nonlinear"` は非線形の外側を日照面で平均したもの（`MaxwellianEmission` に限る。[日照面の投影](model/steady/exterior.md#steady-projection)） |
 | `solve_crossflow_disk(reservoir, emission, *, radius_m=CROSSFLOW_DEFAULT_RADIUS_M, transverse_speed_mps=CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS, exterior="linear") -> CrossflowSheath` | 半径 `radius_m` の一様な円板。外側は円板の面平均。`exterior` は球と同じ |
 
@@ -217,6 +235,7 @@ print(sheath.profile_at([0.0, 100.0, 1e5, 1e6, 1e7, 1e8]).potential_v)
 | `potential_integral_vm` | 外側の電位を端から無限遠まで高さで積分した値 [V m]（内層を除く） |
 | `field_bounds_v_m` | 全ての高さでの外側の電場の下限と上限 [V/m]（[外側の検査](model/steady/exterior.md#steady-checks)） |
 | `distribution_fraction_lower_bound` | 全ての高さで外側の分布 $`\ge \alpha\,[P F_d + (1-P) M]`$ となる $`\alpha`$。負なら判定保留。`"nonlinear"` では NaN |
+| `reproject(*, radius_m, transverse_speed_mps, solar_cosine=None) -> CrossflowSheath` | 非線形解から別の幾何の解を作る。半径 [m] と横流れの速さ [m/s] は正。余弦を省くと円板、(0, 1] なら球。線形解では `ValueError` |
 | `profile_at(z_m) -> CrossflowProfile` | 壁からの高さ `z_m` [m]（有限・非負・厳密に増加する 1 次元配列、1 点以上）での、内層と外側を合成した電位と電場（[壁から遠方までの電位](model/steady/exterior.md#steady-composite)） |
 | `exterior_voltage_at(height_m) -> float` | 端から磁場に沿って測った高さ `height_m` [m]（有限・非負）での外側の電位 [V]。計算量は速度点数に比例 |
 | `exterior_at(height_m) -> ExteriorPlane` | 同じ高さでの外側の電位・電場・電子分布。計算量は速度点数の二乗に比例。分布が有意に負になると `ArithmeticError`。`"nonlinear"` の解では `ValueError`（電位は `exterior_voltage_at` と `profile_at` で得る） |

@@ -357,12 +357,11 @@ contains
   end subroutine side
 
   !> Gauss nodes of the panels between edges, with the derivatives of the nodes and weights.
-  pure subroutine nodes(edges, dedges, y, w, dy, dw)
+  pure subroutine nodes(edges, dedges, x, wt, y, w, dy, dw)
     real(dp), intent(in) :: edges(:), dedges(:, :)
     real(dp), allocatable, intent(out) :: y(:), w(:), dy(:, :), dw(:, :)
-    real(dp) :: x(order), wt(order)
+    real(dp), intent(in) :: x(order), wt(order)
     integer :: i, j, k
-    call gauss_legendre_unit(order, x, wt)
     k = (size(edges) - 1)*order
     allocate (y(k), w(k), dy(size(dedges, 1), k), dw(size(dedges, 1), k))
     do i = 1, size(edges) - 1
@@ -382,17 +381,21 @@ contains
   !! returned is the inward speed at the edge below which the electrons there left the edge before, in units
   !! of v_0: zero when the edge is the lowest knot.
   !! The knots are independent of each other: the loop over them runs in parallel when built with OpenMP.
-  subroutine similarity_moments(s, phi, first, last, density, flux, stress, ok, ddensity, dstress, returned)
+  !! During a fit, previous and weight allow a trial that already costs more than the last accepted
+  !! residual to be discarded (ok = false) before all the knots have been traced.
+  subroutine similarity_moments(s, phi, first, last, density, flux, stress, ok, ddensity, dstress, returned, previous, weight)
     type(similarity), intent(in) :: s
     real(dp), intent(in) :: phi(0:)
     integer, intent(in) :: first, last
     real(dp), intent(out) :: density(0:), flux(0:), stress(0:)
     logical, intent(out) :: ok
     real(dp), intent(out), optional :: ddensity(0:, :), dstress(0:, :), returned
+    real(dp), intent(in), optional :: previous(:), weight
     real(dp) :: g(s%n), kink(0:s%n), jump(0:s%n), up(0:s%n), down(0:s%n), width(s%n)
     real(dp) :: dkink(0:s%n, s%n), djump(0:s%n, s%n), dup(0:s%n, s%n), ddown(0:s%n, s%n), slope
-    integer :: i, lo, hi
-    logical :: want, resolved(first:last)
+    integer :: i, lo, hi, j, priority(first:last), n
+    real(dp) :: score(first:last), partial, bound, cost, abscissae(order), weights(order)
+    logical :: want, resolved(first:last), limited
 
     want = present(ddensity) .and. present(dstress)
     width = s%xi(1:s%n) - s%xi(0:s%n - 1)
@@ -433,9 +436,40 @@ contains
     end if
     ! Derivative of the logarithm of the emitted distribution with respect to the energy at the wall.
     slope = -s%m%temp/s%m%source%temperature
-    !$omp parallel do schedule(dynamic)
-    do i = first, last
+    call gauss_legendre_unit(order, abscissae, weights)
+    limited = present(previous) .and. present(weight)
+    if (limited) limited = size(previous) == 2*(last - first + 1)
+    if (limited) then
+      ! Try the largest contributions first. Only use the partial sum to reject a trial far enough
+      ! above the bound that changing the order of addition cannot affect acceptance.
+      n = last - first + 1
+      score = previous(:n)**2 + previous(n + 1:)**2
+      bound = dot_product(previous, previous)*(1 + 8*n*epsilon(1.0_dp))
+      partial = 0
+      do j = first, last
+        i = first - 1 + maxloc(score, dim=1)
+        priority(j) = i
+        score(i) = -1
+      end do
+    end if
+    !$omp parallel do schedule(dynamic) private(i, cost)
+    do j = first, last
+      i = j
+      if (limited) then
+        i = priority(j)
+        !$omp atomic read
+        cost = partial
+        if (cost > bound) then
+          resolved(i) = .false.
+          cycle
+        end if
+      end if
       call at_knot(i, resolved(i))
+      if (limited .and. resolved(i)) then
+        cost = (density(i) - 1)**2 + (weight*(phi(i) - (stress(i) - s%m%far_stress)))**2
+        !$omp atomic update
+        partial = partial + cost
+      end if
     end do
     !$omp end parallel do
     ok = all(resolved)
@@ -466,9 +500,9 @@ contains
           dbreaks(:, nb) = -djump(i, :)
         end if
         call side(breaks(:nb), dbreaks(:, :nb), s%tail_out, edges, dedges)
-        call nodes(edges, dedges, yo, wo, dyo, dwo)
+        call nodes(edges, dedges, abscissae, weights, yo, wo, dyo, dwo)
         call side(breaks(:0), none, s%tail_in, edges, dedges)
-        call nodes(edges, dedges, yi, wi, dyi, dwi)
+        call nodes(edges, dedges, abscissae, weights, yi, wi, dyi, dwi)
       else
         if (-up(i) > 0 .and. i > lo) then
           nb = 1
@@ -476,7 +510,7 @@ contains
           dbreaks(:, 1) = -dup(i, :)
         end if
         call side(breaks(:nb), dbreaks(:, :nb), s%tail_out, edges, dedges)
-        call nodes(edges, dedges, yo, wo, dyo, dwo)
+        call nodes(edges, dedges, abscissae, weights, yo, wo, dyo, dwo)
         nb = 0
         if (down(i) > 0 .and. i < hi) then
           nb = 1
@@ -484,7 +518,7 @@ contains
           dbreaks(:, 1) = ddown(i, :)
         end if
         call side(breaks(:nb), dbreaks(:, :nb), s%tail_in, edges, dedges)
-        call nodes(edges, dedges, yi, wi, dyi, dwi)
+        call nodes(edges, dedges, abscissae, weights, yi, wi, dyi, dwi)
       end if
       ! The panels up to a boundary at rest in a flat cell have no width. They open with the slope of that cell,
       ! and hold electrons turned in it, which come from the other side: the nodes are taken there.
@@ -629,7 +663,12 @@ contains
           et = e
           et(free) = max(e(free) + step, 0.0_dp)
           call shorten(et)
-          call residual(et, rt, ok, trial)
+          ! Small unsuccessful trials can establish convergence. Check those orbits in full.
+          if (maxval(abs(et - e)) < small) then
+            call residual(et, rt, ok, trial)
+          else
+            call residual(et, rt, ok, trial, r)
+          end if
           if (ok) then
             new = dot_product(rt, rt)
             if (new < cost) exit
@@ -694,16 +733,17 @@ contains
 
     !> Residuals and their derivatives with respect to the steps. A larger step moves the potentials of the
     !! knots from its own on, except those held at phi(n) when it moves them past it.
-    subroutine residual(steps, res, fine_orbits, derivative)
+    subroutine residual(steps, res, fine_orbits, derivative, previous)
       real(dp), intent(in) :: steps(:)
       real(dp), intent(out) :: res(:), derivative(:, :)
+      real(dp), intent(in), optional :: previous(:)
       logical, intent(out) :: fine_orbits
       real(dp) :: p(0:s%n), density(0:s%n), flux(0:s%n), stress(0:s%n)
       real(dp) :: dd(0:s%n, nz), ds(0:s%n, nz), column(2*nz), sense
       logical :: held(nz), falls
       integer :: i, jj
       p = potentials(steps)
-      call similarity_moments(s, p, 1, nz, density, flux, stress, fine_orbits, dd, ds)
+      call similarity_moments(s, p, 1, nz, density, flux, stress, fine_orbits, dd, ds, previous=previous, weight=weight)
       if (.not. fine_orbits) return
       res(:nz) = density(1:nz) - 1
       res(nz + 1:) = weight*(p(1:nz) - (stress(1:nz) - s%m%far_stress))

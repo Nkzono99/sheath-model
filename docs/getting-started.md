@@ -140,6 +140,17 @@ Python パッケージは、4 つのモデルと補助計算に共通の Fortran
 > [!IMPORTANT]
 > 編集可能なインストールでも、`src/` や `bindings/` の Fortran コードを変更したときは、上のインストールコマンドを再実行してください。すでにライブラリを読み込んだ Python プロセスやノートブックのカーネルは、再起動すると新しい版を読み込みます。共有ライブラリを読み込めないときは、最初にそれを使う入力の作成時や求解時に `ImportError` が発生します。
 
+<a id="crossflow-openmp"></a>
+
+GNU Fortran で横流れの計算を並列化する場合は、インストール時に OpenMP を有効にします。既定のビルドは逐次実行です。次は 8 コアを使える環境での例です。
+
+```bash
+FFLAGS="-O3 -fopenmp" python -m pip install -e .
+export OMP_NUM_THREADS=8
+```
+
+`solve_crossflow_exterior` は 1 件の外側の軌道を高度ごとに、`solve_crossflow_exteriors` は複数件を条件ごとに並列に解きます。割り当てられたコア数に合わせてスレッド数を選んでください。
+
 図の描画スクリプト（`examples/plot_*.py`）を使う場合は、`plot` オプション付きで Matplotlib も導入します。
 
 ```bash

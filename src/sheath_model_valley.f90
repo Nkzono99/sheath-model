@@ -80,8 +80,8 @@ module sheath_model_valley
 
   type :: trial
     ! a = wall minus minimum, b^2/2 = edge minus minimum.
-    real(dp) :: a, b, edge
-    real(dp), allocatable :: u(:), w(:), initial(:), f(:), q(:), flux(:)
+    real(dp) :: a, b, edge, wind_stress
+    real(dp), allocatable :: u(:), w(:), initial(:), f(:), q(:), flux(:), wind(:)
   end type trial
 
   integer, parameter :: intervals = 128
@@ -109,7 +109,7 @@ module sheath_model_valley
   !! returned speeds x = u/c and outgoing emitted speeds q, with the principal-value matrices on s and x. gram is
   !! transpose(hw) times hw, from which the normal equations of the wind are assembled.
   type :: returned_model
-    real(dp), allocatable :: s_edges(:), s(:), ws(:), hw(:, :), gram(:, :), x_edges(:), x(:), wx(:), hx(:, :)
+    real(dp), allocatable :: s_edges(:), s(:), ws(:), hw(:, :), hwt(:, :), gram(:, :), x_edges(:), x(:), wx(:), hx(:, :)
     real(dp), allocatable :: q_edges(:), q(:), wq(:)
   end type returned_model
 
@@ -119,6 +119,7 @@ module sheath_model_valley
     logical :: finite = .false.
     real(dp) :: c, a, p(5), neutrality, current, edge
     real(dp), allocatable :: u(:), shift(:), fw(:), df(:), dr(:), t(:), wt(:), fb(:), g(:), wind(:)
+    real(dp), allocatable :: re(:), pv(:), left(:)
   end type returned_state
 
 contains
@@ -431,12 +432,13 @@ contains
     real(dp), intent(in) :: u(:), w(:), b
     integer, intent(in) :: order
     real(dp), intent(out) :: h(:, :)
-    real(dp) :: x(order), wt(order), bary(order), last
+    real(dp) :: x(order), wt(order), bary(order), last, rows(size(u))
     integer :: i, j, k, l, first
     call gauss_legendre_unit(order, x, wt)
     bary = sqrt(x*(1 - x)*wt)
     bary(2 :: 2) = -bary(2 :: 2)
     last = u(size(u)) + (1 - x(order))*w(size(w))/wt(order)
+    rows = 0
     do j = 1, size(u)
       l = 1 + mod(j - 1, order)
       ! Only the panel of the pole needs the interpolant correction.
@@ -450,9 +452,10 @@ contains
       h(j, j) = 0
       h(j + 1:, j) = h(j + 1:, j)/(u(j) - u(j + 1:))
       if (u(j) < b) h(:, j) = h(:, j) - w(j)/(u + u(j))
+      rows = rows + h(:, j)
     end do
     do i = 1, size(u)
-      h(i, i) = h(i, i) + log((last - u(i))/(u(i) + b)) - sum(h(i, :))
+      h(i, i) = h(i, i) + log((last - u(i))/(u(i) + b)) - rows(i)
     end do
   end subroutine principal_value
 
@@ -494,14 +497,14 @@ contains
     type(trial), intent(out) :: s
     real(dp), intent(out) :: r(:)
     real(dp), intent(out), optional :: jac(:, :)
-    real(dp), allocatable :: h(:, :), df(:), re(:), dr(:), v(:), density(:), current(:), stress(:), at_min(:)
+    real(dp), allocatable :: h(:, :), df(:), re(:), dr(:), density(:), current(:), stress(:), at_min(:)
     integer :: j, k, n
 
     n = size(x) - merge(1, 2, wall_minimum)
     s%a = 0
     if (.not. wall_minimum) s%a = exp(x(n + 1))
     s%b = exp(x(size(x)))
-    allocate (h(n, n), s%f(n), df(n), re(n), dr(n))
+    allocate (h(n, n), s%f(n), df(n), re(n), dr(n), s%wind(size(r)))
     call panels([s%b*m%inner, s%b + m%tail], m%order, s%u, s%w)
     s%initial = s%u + x(:n)
     if (m%linear_exterior) then
@@ -513,28 +516,25 @@ contains
     else
       call incident(m, s%initial, s%f, df, re, dr)
     end if
-    call emitted(m, s%a, s%q, s%flux)
     associate (u => s%u, w => s%w, b => s%b, f => s%f)
       call principal_value(u, w, b, m%order, h)
-      v = sqrt(s%q**2 + b*b)
       density = merge(2*w, w, u < b)
       current = merge(w*u, 0.0_dp, u > b)
       stress = density*u*u
-      ! Reflected particles never reach the minimum. Limit the square
-      ! root to the transmitted panels, even under vectorization.
-      k = count(u <= b) + 1
-      allocate (at_min(n))
-      at_min(:k - 1) = 0.0_dp
-      at_min(k:) = current(k:)*sqrt(u(k:)**2 - b*b)
-      s%edge = dot_product(stress, f) + dot_product(s%flux, v) - m%far_stress
-      r(:n) = matmul(h, f) + re
-      do j = 1, size(v)
-        r(:n) = r(:n) - (s%flux(j)/v(j))/(u + v(j))
-      end do
-      r(n + 1) = dot_product(density, f) + sum(s%flux/v) - 1
-      r(n + 2) = dot_product(current, f) - m%drift - sum(s%flux)
-      ! At a wall minimum a=0 replaces the zero-field stress constraint.
-      if (.not. wall_minimum) r(n + 3) = (dot_product(stress - at_min, f) + dot_product(s%flux, v - s%q))/(b*b) - 0.5_dp
+      s%wind_stress = dot_product(stress, f)
+      s%wind(:n) = matmul(h, f) + re
+      s%wind(n + 1) = dot_product(density, f)
+      s%wind(n + 2) = dot_product(current, f) - m%drift
+      if (.not. wall_minimum) then
+        ! Reflected particles never reach the minimum. Limit the square
+        ! root to the transmitted panels, even under vectorization.
+        k = count(u <= b) + 1
+        allocate (at_min(n))
+        at_min(:k - 1) = 0.0_dp
+        at_min(k:) = current(k:)*sqrt(u(k:)**2 - b*b)
+        s%wind(n + 3) = dot_product(stress - at_min, f)
+      end if
+      call add_emission(m, s, wall_minimum, r)
       if (present(jac)) then
         do j = 1, n
           jac(:n, j) = h(:, j)*df(j)
@@ -546,6 +546,28 @@ contains
       end if
     end associate
   end subroutine evaluate
+
+  ! Changing only the wall barrier a leaves the grid, wind and principal-value integral unchanged.
+  subroutine add_emission(m, s, wall_minimum, r)
+    type(valley_model), intent(in) :: m
+    type(trial), intent(inout) :: s
+    logical, intent(in) :: wall_minimum
+    real(dp), intent(out) :: r(:)
+    real(dp), allocatable :: v(:)
+    integer :: n, j
+    n = size(s%u)
+    call emitted(m, s%a, s%q, s%flux)
+    v = sqrt(s%q**2 + s%b*s%b)
+    s%edge = s%wind_stress + dot_product(s%flux, v) - m%far_stress
+    r(:n) = s%wind(:n)
+    do j = 1, size(v)
+      r(:n) = r(:n) - (s%flux(j)/v(j))/(s%u + v(j))
+    end do
+    r(n + 1) = s%wind(n + 1) + sum(s%flux/v) - 1
+    r(n + 2) = s%wind(n + 2) - sum(s%flux)
+    ! At a wall minimum a=0 replaces the zero-field stress constraint.
+    if (.not. wall_minimum) r(n + 3) = (s%wind(n + 3) + dot_product(s%flux, v - s%q))/(s%b*s%b) - 0.5_dp
+  end subroutine add_emission
 
   !> An inner valley (A), a layer rising from the wall (C), or a layer falling to the edge with emitted electrons
   !! returned by the exterior (B). With the nonlinear exterior the marginal layer decides which of A and B to try
@@ -747,8 +769,8 @@ contains
     real(dp), intent(in), optional :: seed_u(:), seed_shift(:)
     type(trial) :: test
     real(dp), allocatable :: x(:), r(:), rp(:), rm(:), jac(:, :), h(:), scale(:), step(:), u(:), w(:), start(:)
-    real(dp), allocatable :: normal(:, :)
-    integer :: i, j, n, iter, k
+    real(dp), allocatable :: normal(:, :), jt(:, :)
+    integer :: j, n, iter, k
     logical :: ok, wall_minimum
 
     wall_minimum = a <= 0
@@ -766,34 +788,42 @@ contains
     end if
     n = size(x)
     allocate (r(n + 1), rp(n + 1), rm(n + 1), jac(n + 1, n), h(n), scale(n), step(n))
-    allocate (normal(n, n))
+    allocate (normal(n, n), jt(n, n + 1))
+    call evaluate(m, x, wall_minimum, s, r, jac)
     do iter = 1, 24
-      call evaluate(m, x, wall_minimum, s, r, jac)
       if (.not. all(ieee_is_finite(r))) return
       if (maxval(abs(r)) < 1.e-8_dp) then
         converged = .true.
         return
       end if
       ! Only barrier columns require numerical derivatives.
-      do j = size(u) + 1, n
-        h = 0
-        h(j) = 1.e-5_dp
-        call evaluate(m, x + h, wall_minimum, test, rp)
-        call evaluate(m, x - h, wall_minimum, test, rm)
-        jac(:, j) = (rp - rm)/2.e-5_dp
-      end do
+      if (.not. wall_minimum) then
+        test = s
+        test%a = exp(x(n - 1) + 1.e-5_dp)
+        call add_emission(m, test, wall_minimum, rp)
+        test%a = exp(x(n - 1) - 1.e-5_dp)
+        call add_emission(m, test, wall_minimum, rm)
+        jac(:, n - 1) = (rp - rm)/2.e-5_dp
+      end if
+      h = 0
+      h(n) = 1.e-5_dp
+      call evaluate(m, x + h, wall_minimum, test, rp)
+      call evaluate(m, x - h, wall_minimum, test, rm)
+      jac(:, n) = (rp - rm)/2.e-5_dp
       do j = 1, n
         scale(j) = norm2(jac(:, j))
         if (.not. (scale(j) > 0)) return
         jac(:, j) = jac(:, j)/scale(j)
       end do
       ! One redundant continuum constraint. Minimize the discrete residual.
-      ! Form each dot product of the scaled columns only once.
+      ! Accumulate the upper triangle down contiguous columns, retaining the order of each dot product.
+      jt(:, :) = transpose(jac)
       do j = 1, n
-        do i = 1, j
-          normal(i, j) = dot_product(jac(:, i), jac(:, j))
-          normal(j, i) = normal(i, j)
+        normal(:j, j) = 0
+        do k = 1, n + 1
+          normal(:j, j) = normal(:j, j) + jt(:j, k)*jt(j, k)
         end do
+        normal(j, :j - 1) = normal(:j - 1, j)
       end do
       call solve_guarded_linear_system(n, normal, -matmul(transpose(jac), r), step, ok)
       if (.not. ok) return
@@ -801,13 +831,16 @@ contains
       do k = 1, 16
         h = x + step
         if ((wall_minimum .or. (h(n - 1) > -10 .and. h(n - 1) < 3)) .and. h(n) > -6 .and. h(n) < 2) then
-          call evaluate(m, h, wall_minimum, test, rp)
+          ! The accepted trial also supplies the next iterate's wind Jacobian.
+          call evaluate(m, h, wall_minimum, test, rp, jac)
           if (norm2(rp) < norm2(r)) exit
         end if
         step = 0.5_dp*step
       end do
       if (k > 16) return
       x = h
+      s = test
+      r = rp
     end do
   end subroutine iterate
 
@@ -1281,6 +1314,8 @@ contains
     allocate (r%hw(size(r%s), size(r%s)))
     call principal_value(r%s, r%ws, 0.0_dp, m%order, r%hw)
     r%gram = matmul(transpose(r%hw), r%hw)
+    ! Both orientations enter the normal equations. Store rows contiguously too.
+    r%hwt = transpose(r%hw)
     r%x_edges = [0.0_dp, 0.4_dp, 0.8_dp, 0.95_dp, 1 - [1.e-2_dp, 1.e-3_dp, 1.e-4_dp, 1.e-5_dp, 1.e-6_dp, 1.e-7_dp, &
         1.e-8_dp], 1.0_dp]
     call panels(r%x_edges, m%order, r%x, r%wx)
@@ -1312,43 +1347,51 @@ contains
     type(returned_model), intent(in) :: r
     real(dp), intent(in) :: z(6), y(:)
     type(returned_state), intent(out) :: e
-    real(dp), allocatable :: re(:), left(:)
-    real(dp) :: g0, gc, limit, q_end, total
-    integer :: n, nx, nq, i, j, k
+    integer :: n, nx, nq, i
 
     n = size(r%s)
     nx = size(r%x)
     nq = size(r%q)
     e%c = exp(z(1))
     e%p = z(2:6)
-    e%a = exp(y(n + 1))
     e%shift = y(:n)
     e%u = e%c + r%s
-    allocate (e%fw(n), e%df(n), e%dr(n), re(n), e%fb(nx), e%g(nq), e%wind(n))
-    call incident(m, e%u + e%shift, e%fw, e%df, re, e%dr)
+    allocate (e%fw(n), e%df(n), e%dr(n), e%re(n), e%pv(n), e%fb(nx), e%g(nq), e%wind(n))
+    call incident(m, e%u + e%shift, e%fw, e%df, e%re, e%dr)
+    do i = 1, n
+      e%pv(i) = dot_product(r%hwt(:, i), e%fw)
+    end do
     e%t = e%c*r%x
     e%wt = e%c*r%wx
-    left = e%t*return_ratio(e%p, r%x)
-    do k = 1, nx
-      e%fb(k) = emitted_vdf(m, e%a + 0.5_dp*left(k)**2)
+    e%left = e%t*return_ratio(e%p, r%x)
+    if (.not. (all(e%left > 0) .and. all(e%left < r%q_edges(size(r%q_edges))))) return
+    call returned_emission(m, r, exp(y(n + 1)), e)
+  end subroutine returned_evaluate
+
+  ! The finite differences in ln a leave the wind, its principal value and the return map unchanged.
+  subroutine returned_emission(m, r, a, e)
+    type(valley_model), intent(in) :: m
+    type(returned_model), intent(in) :: r
+    real(dp), intent(in) :: a
+    type(returned_state), intent(inout) :: e
+    real(dp) :: g0, gc, limit
+    integer :: j, k
+    e%a = a
+    do k = 1, size(r%x)
+      e%fb(k) = emitted_vdf(m, e%a + 0.5_dp*e%left(k)**2)
     end do
-    do j = 1, nq
+    do j = 1, size(r%q)
       e%g(j) = emitted_vdf(m, e%a + 0.5_dp*r%q(j)**2)
     end do
     g0 = emitted_vdf(m, e%a)
-    limit = e%c*exp(z(2) + z(3) + z(4))
+    limit = e%c*exp(e%p(1) + e%p(2) + e%p(3))
     gc = emitted_vdf(m, e%a + 0.5_dp*limit**2)
-    q_end = r%q_edges(size(r%q_edges))
-    e%finite = .false.
-    if (.not. (all(left > 0) .and. all(left < q_end))) return
 
     associate (u => e%u, w => r%ws, t => e%t, wt => e%wt, q => r%q, wq => r%wq, fw => e%fw, fb => e%fb, g => e%g)
-      do i = 1, n
-        total = dot_product(r%hw(i, :), fw) + gc*log(r%s(i)/u(i)) - outgoing(r, e, g0, u(i)) + re(i)
-        do k = 1, nx
-          total = total + wt(k)*(fb(k) - gc)/(t(k) - u(i))
-        end do
-        e%wind(i) = total
+      ! Accumulate one quadrature node across all incident speeds, in the original node order.
+      e%wind(:) = e%pv + gc*log(r%s/u) - outgoing(r, e, g0, u) + e%re
+      do k = 1, size(t)
+        e%wind(:) = e%wind + wt(k)*(fb(k) - gc)/(t(k) - u)
       end do
       e%neutrality = dot_product(w, fw) + dot_product(wt, fb) + dot_product(wq, g) - 1
       e%current = dot_product(w*u, fw) + dot_product(wt*t, fb) - m%drift - dot_product(wq*q, g)
@@ -1357,13 +1400,14 @@ contains
     e%finite = all(ieee_is_finite(e%wind)) .and. &
         all(ieee_is_finite([e%neutrality, e%current, e%edge]))
 
-  end subroutine returned_evaluate
+  end subroutine returned_emission
 
   !> int g(q)/(q + x) dq over the outgoing emitted electrons.
-  real(dp) function outgoing(r, e, g0, x) result(value)
+  function outgoing(r, e, g0, x) result(value)
     type(returned_model), intent(in) :: r
     type(returned_state), intent(in) :: e
-    real(dp), intent(in) :: g0, x
+    real(dp), intent(in) :: g0, x(:)
+    real(dp) :: value(size(x))
     integer :: l
     value = g0*log((r%q_edges(size(r%q_edges)) + x)/x)
     do l = 1, size(r%q)
@@ -1377,18 +1421,19 @@ contains
     type(returned_model), intent(in) :: r
     type(returned_state), intent(in) :: e
     real(dp), intent(out) :: band(:)
-    real(dp) :: left(size(r%x)), g0, q_end, u_end, at_t, incoming, value
+    real(dp) :: g0, q_end, u_end, at_t, incoming, value, leaving(size(r%x))
     integer :: i, j, k, n, nx, nq
     n = size(r%s)
     nx = size(r%x)
     nq = size(r%q)
-    left = e%t*return_ratio(e%p, r%x)
     g0 = emitted_vdf(m, e%a)
+    leaving = outgoing(r, e, g0, e%t)
     q_end = r%q_edges(size(r%q_edges))
     u_end = e%c + r%s_edges(size(r%s_edges))
-    associate (u => e%u, w => r%ws, t => e%t, wt => e%wt, q => r%q, wq => r%wq, fw => e%fw, fb => e%fb, g => e%g)
+    associate (u => e%u, w => r%ws, t => e%t, wt => e%wt, q => r%q, wq => r%wq, fw => e%fw, fb => e%fb, &
+        g => e%g, left => e%left)
       do k = 1, nx
-        at_t = dot_product(r%hx(k, :), fb) + fw(1)*log((u_end - t(k))/(e%c*(1 - r%x(k)))) - outgoing(r, e, g0, t(k))
+        at_t = dot_product(r%hx(k, :), fb) + fw(1)*log((u_end - t(k))/(e%c*(1 - r%x(k)))) - leaving(k)
         do i = 1, n
           at_t = at_t + w(i)*(fw(i) - fw(1))/(u(i) - t(k))
         end do
@@ -1419,14 +1464,14 @@ contains
     logical, intent(out) :: converged
     logical, intent(in), optional :: stalls
     type(returned_state) :: test
-    real(dp), allocatable :: res(:), new(:), column(:), normal(:, :), rhs(:), scale(:), step(:), h(:), trial(:)
+    real(dp), allocatable :: res(:), new(:), column(:), normal(:, :), rhs(:), scale(:), step(:), trial(:)
     real(dp), allocatable :: density(:), flux(:)
     integer :: n, iter, j, k
     logical :: ok, stalled
 
     n = size(r%s)
     converged = .false.
-    allocate (normal(n + 1, n + 1), rhs(n + 1), scale(n + 1), step(n + 1), h(n + 1))
+    allocate (normal(n + 1, n + 1), rhs(n + 1), scale(n + 1), step(n + 1))
     call returned_evaluate(m, r, z, y, e)
     if (.not. e%finite) return
     res = [e%wind, e%neutrality, e%current]
@@ -1437,19 +1482,18 @@ contains
       end if
       ! The rows of the Jacobian are hw*df + diag(dr) for the wind nodes, then neutrality and current; its last
       ! column, for ln a, is a difference. Assemble the normal equations from the Gram matrix of hw.
-      h = 0
-      h(n + 1) = 1.e-6_dp
-      call returned_evaluate(m, r, z, y + h, test)
+      test = e
+      call returned_emission(m, r, exp(y(n + 1) + 1.e-6_dp), test)
       if (.not. test%finite) return
       new = [test%wind, test%neutrality, test%current]
-      call returned_evaluate(m, r, z, y - h, test)
+      call returned_emission(m, r, exp(y(n + 1) - 1.e-6_dp), test)
       if (.not. test%finite) return
       column = (new - [test%wind, test%neutrality, test%current])/2.e-6_dp
       density = r%ws*e%df
       flux = density*e%u
       ! solve_positive_system reads only the upper triangle.
       do j = 1, n
-        normal(:j, j) = e%df(:j)*r%gram(:j, j)*e%df(j) + e%df(:j)*r%hw(j, :j)*e%dr(j) + e%dr(:j)*r%hw(:j, j)*e%df(j) &
+        normal(:j, j) = e%df(:j)*r%gram(:j, j)*e%df(j) + e%df(:j)*r%hwt(:j, j)*e%dr(j) + e%dr(:j)*r%hw(:j, j)*e%df(j) &
             + density(:j)*density(j) + flux(:j)*flux(j)
         normal(j, j) = normal(j, j) + e%dr(j)**2
         normal(j, n + 1) = e%df(j)*dot_product(r%hw(:, j), column(:n)) + e%dr(j)*column(j) &

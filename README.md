@@ -44,6 +44,8 @@ Python 3.10 以上を使います。ソースからのインストールには F
 python -m pip install -e .
 ```
 
+複数の風をまとめて解く `solve_crossflow_exteriors` と、入射・放出を固定して球や円板の幾何を変える `reproject` は、[横流れの Python API](docs/python-api.md#steady-connection) を参照してください。[OpenMP の使い方](docs/getting-started.md#crossflow-openmp) も掲載しています。
+
 既定の横流れモデルで、太陽風（12 eV、400 km/s）の下の月の昼側を解く例です。半径・横流れ・太陽天頂角は [既定の幾何](docs/model/steady/index.md#steady-defaults) です。
 
 ```python
