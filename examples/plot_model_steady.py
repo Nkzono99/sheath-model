@@ -1,9 +1,7 @@
 """Draw the figures of the steady connected model pages (docs/model/steady/).
 
-The schematic of index.md shows the geometry and the conditions. Every curve of the other
-figures is evaluated with the Python package: the structure of index.md, the edge
-distribution of inner-layer.md, and the projected recovery and the similarity profiles of
-exterior.md.
+The model overview, connection schematic and branch comparison are diagrams.
+The other figures use the Python package or the equations on those pages.
 
     python examples/plot_model_steady.py [--only NAME ...]
 """
@@ -16,12 +14,14 @@ from plot_model_fixed import GREEN, heading, panel_title, signed, style, use_jap
 from plot_schematics import BLUE, GRID, INK, MUTED, ORANGE, OUTER, save, smooth_curve
 
 import matplotlib.pyplot as plt
+from matplotlib.patches import Circle
 import numpy as np
 
 from sheath_model import (
     STEADY_DEFAULT_RADIUS_M, STEADY_DEFAULT_TRANSVERSE_SPEED_MPS,
-    FixedReservoir, MaxwellianElectrons, MaxwellianEmission, solve_steady_disk, solve_steady_exterior,
-    solve_steady_sphere,
+    FixedReservoir, MaxwellianElectrons, MaxwellianEmission, disk_projection_weights,
+    solve_steady_at_wall, solve_steady_disk, solve_steady_exterior, solve_steady_layer,
+    solve_steady_sphere, steady_density_lower_bound, trace_magnetic_connection,
 )
 
 QE = 1.602176634e-19
@@ -135,6 +135,118 @@ def schematic(output):
     fig.text(0.975, 0.03, "距離と電位差は模式的。内層は月面で約 10 m、外側は月半径の程度", ha="right", size=9.5,
              color=MUTED)
     save(fig, output, "steady_connection_schematic")
+
+
+def arrow(axis, start, end, color, *, double=False):
+    axis.annotate("", xy=end, xytext=start, arrowprops={
+        "arrowstyle": "<->" if double else "-|>", "color": color, "lw": 1.8,
+        "shrinkA": 0, "shrinkB": 0, "mutation_scale": 13,
+    })
+
+
+def overview(output):
+    """The overlap is an asymptotic state shared by both length scales, not a grid face."""
+    fig, ax = plt.subplots(figsize=(9, 4.55))
+    fig.subplots_adjust(left=0.04, right=0.96, bottom=0.03, top=0.97)
+    ax.set(xlim=(-0.07, 1.02), ylim=(-0.43, 1.05))
+    ax.axis("off")
+    ax.axvspan(0.48, 1, ymin=0.13, ymax=0.98, color=OUTER)
+    ax.text(0.23, 0.91, "内層", ha="center", size=17, weight="bold", color=INK)
+    ax.text(0.74, 0.91, "外側", ha="center", size=17, weight="bold", color=INK)
+    ax.vlines(0, -0.24, 0.86, lw=3, color=INK)
+    ax.vlines(0.48, -0.035, 0.84, ls="--", color=MUTED)
+    ax.hlines(0.55, 0, 1, ls=":", color=GRID)
+    wall, valley, edge = (0, 0.78), (0.22, 0.13), (0.48, 0.31)
+    smooth_curve(ax, wall, valley, BLUE, power=0.5)
+    smooth_curve(ax, valley, edge, BLUE)
+    smooth_curve(ax, edge, (1, 0.55), ORANGE)
+    for point in (wall, valley, edge):
+        ax.plot(*point, "o", color=INK, ms=7, mec="white")
+    ax.text(0.016, 0.76, r"壁 $W$（電流 0）", size=14, color=INK)
+    ax.text(0.22, 0.015, r"谷 $\phi_m$", size=14, ha="center", color=INK)
+    ax.text(0.47, 0.383, r"端 $\phi_d$", ha="right", size=14, color=INK)
+    ax.text(0.99, 0.62, "遠方の風  0 V", ha="right", size=14, color=INK)
+    ax.text(-0.035, 0.43, "電\n位", ha="center", size=14, color=MUTED)
+    arrow(ax, (0.88, 0.17), (0.33, 0.17), BLUE)
+    ax.text(0.71, 0.21, "端に入る風の電子", ha="center", size=13, color=BLUE)
+    arrow(ax, (0.02, -0.185), (0.88, -0.185), GREEN)
+    ax.text(0.52, -0.133, "谷を越えた放出電子", ha="center", size=13, color=INK)
+    ax.text(0, -0.365, "壁からの高さ", color=MUTED, size=12)
+    arrow(ax, (0.195, -0.34), (0.6, -0.34), MUTED)
+    ax.text(1, -0.365, "Type A の模式図", size=12, color=MUTED, ha="right")
+    save(fig, output, "steady_overview")
+
+
+def branches(output):
+    """Where is the inner minimum, and where can an emitted electron turn around?"""
+    fig, axes = plt.subplots(1, 3, figsize=(9.6, 4.05))
+    fig.subplots_adjust(left=0.035, right=0.98, top=0.84, bottom=0.06, wspace=0.16)
+    for ax, branch, label in zip(axes, "ABC", ("内層に谷", "端まで下がる", "壁が最低")):
+        ax.set(xlim=(-0.055, 1.04), ylim=(-0.61, 1))
+        ax.axis("off")
+        ax.set_title(f"Type {branch}   {label}", size=14, weight="bold", color=INK, pad=6)
+        ax.axvspan(0.63, 1.03, color=OUTER, zorder=0)
+        ax.vlines(0, -0.58, 0.97, color=INK, lw=2)
+        ax.vlines(0.63, -0.38, 0.97, color=MUTED, ls="--", lw=1)
+        ax.text(0.3, 0.85, "内層", ha="center", color=MUTED, size=12)
+        ax.text(0.83, 0.85, "外側", ha="center", color=MUTED, size=12)
+        if branch == "A":
+            low = (0.32, 0.06)
+            smooth_curve(ax, (0, 0.75), low, BLUE, power=0.5)
+            smooth_curve(ax, low, (0.63, 0.31), BLUE)
+            smooth_curve(ax, (0.63, 0.31), (1, 0.54), ORANGE)
+        elif branch == "B":
+            low = (0.63, 0.27)
+            smooth_curve(ax, (0, 0.75), low, BLUE, power=0.5)
+            smooth_curve(ax, low, (0.86, 0.06), ORANGE)
+            smooth_curve(ax, (0.86, 0.06), (1, 0.32), ORANGE)
+        else:
+            low = (0, 0.06)
+            smooth_curve(ax, low, (0.63, 0.41), BLUE, power=0.5)
+            smooth_curve(ax, (0.63, 0.41), (1, 0.73), ORANGE)
+        ax.plot(*low, "o", ms=8, color=INK, mec="white")
+        ax.hlines(-0.045, 0, 1.03, color=GRID, lw=1)
+        if branch == "C":
+            arrow(ax, (0.01, -0.24), (0.97, -0.24), GREEN)
+            text = "全て抜ける"
+        else:
+            turn = 0.26 if branch == "A" else 0.79
+            theta = np.linspace(np.pi/2, -np.pi/2)
+            ax.plot(np.r_[0, turn - 0.08 + 0.08*np.cos(theta), 0.015],
+                    np.r_[-0.14, -0.23 + 0.09*np.sin(theta), -0.32], color=GREEN, lw=1.8)
+            arrow(ax, (turn - 0.07, -0.32), (0.015, -0.32), GREEN)
+            text = "谷の手前で戻る" if branch == "A" else "端を出て戻る"
+        ax.text(0.5, -0.54, text, ha="center", size=12, color=INK)
+    save(fig, output, "steady_branches")
+
+
+def projection(output):
+    """A single front translated by one disk radius, seen edge-on and along the field."""
+    fraction = disk_projection_weights([C], R, radius_m=R, transverse_speed_mps=C).mean[0]
+    fig, (side, top) = plt.subplots(1, 2, figsize=(9, 3.8))
+    fig.subplots_adjust(left=0.05, right=0.96, top=0.83, bottom=0.06, wspace=0.13)
+    for ax in (side, top):
+        ax.set(xlim=(-1.4, 2.4), ylim=(-1.43, 1.23), aspect="equal")
+        ax.axis("off")
+    panel_title(side, "横から見ると、高さとともにずれる")
+    side.fill_between([-1, 1], -0.65, 1, color=OUTER)
+    side.plot([-1, 1], [-0.65]*2, lw=5, color=BLUE, solid_capstyle="butt")
+    side.plot([0, 2], [0.35]*2, lw=4, color=ORANGE, solid_capstyle="butt")
+    for x in (-1, 0, 1):
+        arrow(side, (x, -0.61), (x+0.94, 0.31), ORANGE)
+    arrow(side, (-1.18, -0.65), (-1.18, 0.35), MUTED, double=True)
+    side.text(-1.24, -0.17, r"$h$", ha="right", va="center", color=INK, size=14)
+    side.text(0, -1.05, r"日照面（直径 $2R$）", ha="center", size=12, color=BLUE)
+    side.text(1, 0.73, "移動後の擾乱", ha="center", size=12, color=ORANGE)
+    panel_title(top, "上から見ると、重なった分だけ残る")
+    disk = top.add_patch(Circle((0, 0), 1, fc=OUTER, ec=BLUE, lw=2))
+    lens = top.add_patch(Circle((1, 0), 1, fc=GREEN, alpha=0.68))
+    lens.set_clip_path(disk)
+    top.add_patch(Circle((1, 0), 1, fill=False, ec=ORANGE, lw=2))
+    arrow(top, (0, 0), (1, 0), INK)
+    top.text(0.5, 0.15, r"$R$", ha="center", size=14, color=INK)
+    top.text(0.5, -1.37, rf"重なり $P_s(h)$ = {fraction:.1%}", ha="center", size=13, color=INK)
+    save(fig, output, "steady_projection")
 
 
 def structure(output):
@@ -257,6 +369,40 @@ def exterior(output):
     save(fig, output, "steady_exterior")
 
 
+def spread(output):
+    """Local similarity profile above a disk, before averaging over the sunlit area."""
+    result = solve_steady_exterior(wind(), emission(36.0))
+    thermal = math.sqrt(12*QE/ME)/1e3  # km/s
+    flow = C/1e3
+    # Sample cell centres. The upstream rim itself has zero exposure time.
+    x = np.linspace(0., 1200., 901)
+    h = np.linspace(0., 5000., 501)
+    height = (h[1:] + h[:-1])/2
+    elapsed = (x[1:] + x[:-1])/(2*flow)
+    speed = height[:, None] / elapsed
+    phi = np.interp(speed*1e3, result.speed_mps, result.potential_v)
+    fig, ax = plt.subplots(figsize=(9, 4.9))
+    fig.subplots_adjust(left=0.125, right=0.93, top=0.85, bottom=0.17)
+    panel_title(ax, "同じ電位を示す高さは、風上の縁からの距離に比例する")
+    mesh = ax.pcolormesh(x, h, phi, cmap="Blues_r", vmax=0., rasterized=True)
+    bar = fig.colorbar(mesh, ax=ax, pad=0.035, aspect=18)
+    bar.set_label("電位 [V]", color=INK, size=12)
+    bar.outline.set_visible(False)
+    ax.set(xlim=(0, x[-1]), ylim=(0, h[-1]), xlabel=r"風上の縁からの距離 $x$ [km]",
+           ylabel=r"端からの高さ $h$ [km]")
+    t = np.array([1., 2.])
+    ax.plot([0, 3*flow], [0, 3*thermal], color=INK, lw=1.6, ls="--")
+    ax.vlines(t*flow, 0, t*thermal, colors="white", lw=1.5, ls=":")
+    ax.scatter(t*flow, t*thermal, color=ORANGE, ec="white", s=85, zorder=4)
+    for time in t:
+        ax.text(time*flow - 24, time*thermal + 235, rf"$t={time:g}$ s", ha="right", color=INK, size=13)
+    value = np.interp(thermal*1e3, result.speed_mps, result.potential_v)
+    ax.text(915, 4410, rf"$\xi = 1$（{signed(value)} V）", color=INK, size=12, ha="right")
+    ax.text(145, 4340, "横流れ", size=13, color=INK, ha="center")
+    arrow(ax, (58, 4080), (232, 4080), INK)
+    save(fig, output, "steady_spread")
+
+
 def similarity(output):
     """Similarity profiles of the exterior above layers without and with returned emitted electrons."""
     fig, (rising, falling) = plt.subplots(1, 2, figsize=(11.8, 4.8))
@@ -292,12 +438,150 @@ def similarity(output):
     save(fig, output, "steady_similarity")
 
 
+def orbits(output):
+    """Representative Type A trajectories; v^2/2 - phi/T is conserved in the inner layer."""
+    layer = solve_steady_layer(wind(), emission(36.0), exterior="linear")
+    fig, ax = plt.subplots(figsize=(9, 4.6))
+    fig.subplots_adjust(left=0.11, right=0.71, top=0.84, bottom=0.17)
+    panel_title(ax, "端で見た速度の違いを、内層の軌道で読む")
+    z, phi = layer.z_m, layer.potential_v
+    valley = layer.minimum_height_m
+    ax.axvline(valley, color=MUTED, ls="--", lw=1.2)
+    ax.text(valley + 1, 1.02, "電位の谷", size=12, color=MUTED)
+    ax.axhline(0, color=MUTED, lw=1)
+    b = math.sqrt(2*(layer.edge_potential_v - layer.minimum_potential_v)/12)
+
+    def path(height, v, color, x):
+        ax.plot(height, v, color=color, lw=2.3)
+        start, end = (x, x+3) if v[-1] > 0 else (x+3, x)
+        arrow(ax, (start, np.interp(start, height, v)), (end, np.interp(end, height, v)), color)
+
+    # Two passing trajectories with equal and opposite velocities at the minimum.
+    passing = np.sqrt(0.5**2 + 2*(phi - layer.minimum_potential_v)/12)
+    path(z, passing, GREEN, 26)
+    path(z, -passing, BLUE, 26)
+    # The reflected wind has just half the threshold kinetic energy at the edge.
+    turn = (layer.edge_potential_v + layer.minimum_potential_v)/2
+    outer = z >= valley
+    z_turn = np.interp(turn, phi[outer], z[outer])
+    keep = (phi > turn) & outer
+    h = np.r_[z_turn, z[keep]]
+    speed = np.sqrt(2*np.r_[0., phi[keep] - turn]/12)
+    path(h, -speed, BLUE, 37)
+    path(h, speed, ORANGE, 37)
+    ax.plot(z_turn, 0, "o", ms=6, color=INK)
+    ax.text(z_turn - 1, 0.065, "反射", ha="right", size=11, color=INK)
+    ax.hlines(b, 43, z[-1], color=MUTED, ls="--", lw=1)
+    ax.text(44, b + 0.03, r"$b$", color=MUTED, size=12)
+    for y, label, color in ((0.68, "谷を越えた放出電子", "#007858"),
+                            (0.16, "反射した風の電子", ORANGE),
+                            (-0.4, "入ってくる風の電子", BLUE)):
+        ax.text(1.035, y, label, transform=ax.get_yaxis_transform(), va="center", size=12, color=color)
+    ax.set(xlim=(0, z[-1]), ylim=(-1.4, 1.4), xlabel=r"壁からの高さ $z$ [m]",
+           ylabel=r"規格化した法線速度 $v$")
+    style(ax)
+    save(fig, output, "steady_orbits")
+
+
+def wall(output):
+    """The two top conditions and the current, for the voltage offsets in at-wall.md."""
+    plasma, source = wind(), emission(36.0)
+    layer = solve_steady_layer(plasma, source)
+    offset = np.array([-2., -1., 0., 0.25, 0.5, 1.])
+    states = []
+    for delta in offset:
+        state, = solve_steady_at_wall(plasma, source, layer.wall_potential_v + delta, layer=layer)
+        states.append(state)
+    fig, (top, current) = plt.subplots(1, 2, figsize=(9.6, 4.1))
+    fig.subplots_adjust(left=0.095, right=0.97, top=0.84, bottom=0.2, wspace=0.34)
+    for ax in (top, current):
+        style(ax)
+        ax.axvline(0, color=MUTED, lw=1.2, ls="--")
+        ax.set(xlim=(-2.18, 1.18), xticks=[-2, -1, 0, 1], xlabel=r"零電流の壁電位からの差 [V]")
+    panel_title(top, "内層の上端と谷")
+    top.axhline(layer.edge_potential_v, color=MUTED, lw=1.3, ls=":")
+    top.plot(offset, [s.top_potential_v for s in states], "o-", color=BLUE, lw=2)
+    top.plot(offset, [s.minimum_potential_v for s in states], "s-", color=ORANGE, lw=2)
+    top.text(-2.1, -3.46, r"外側の端 $\phi_{d0}$（固定）", color=MUTED, size=11)
+    top.text(-2, -4.33, r"上端 $\phi_p$", color=BLUE, size=12)
+    top.text(-0.97, -5.65, r"谷 $\phi_m$", color=ORANGE, size=12)
+    top.set(ylim=(-6.18, -3.05), ylabel="電位 [V]")
+    panel_title(current, "壁を流れる電流")
+    current.axhline(0, color=MUTED, lw=1.1)
+    current.plot(offset, [s.net_current_a_m2*1e6 for s in states], "o-", color=BLUE, lw=2)
+    current.text(-2.05, 0.125, "外向きを正とする", color=MUTED, size=11)
+    current.set(ylim=(-0.44, 0.28), ylabel="壁の電流 [µA/m²]")
+    save(fig, output, "steady_wall")
+
+
+def bound(output):
+    """A necessary test only, in the absence of transverse transport."""
+    temperatures = np.array([2.5, 2.75, 3., 3.5, 4., 5., 6., 7., 8., 9., 10., 11., 12.])
+    values = []
+    for t in temperatures:
+        plasma = wind(t)
+        values.append(steady_density_lower_bound(plasma, emission(36.0)) / plasma.ion_density_m3)
+    fig, ax = plt.subplots(figsize=(8.8, 4.15))
+    fig.subplots_adjust(left=0.125, right=0.96, top=0.84, bottom=0.19)
+    panel_title(ax, "横流れのない定常平面で、遠方を中性にできるか")
+    style(ax)
+    ax.set(xlim=(2, 12.5), ylim=(0.94, 1.09), xlabel="風の電子温度 [eV]",
+           ylabel=r"遠方の電子密度の下限 $/\,n_i$")
+    ax.axhspan(1, 1.09, color="#fff0e4", zorder=-1)
+    ax.axhline(1, color=INK, lw=1.4, ls="--")
+    for t, ratio in zip(temperatures, values):
+        marker, color = ("o", ORANGE) if ratio > 1 else ("s", BLUE)
+        ax.plot(t, ratio, marker, ms=7, color=color, mec="white")
+    ax.text(6, 1.018, "下限でも電子が過剰", color=ORANGE, size=13, weight="bold")
+    ax.text(6, 0.96, "この検査だけでは判定できない", color=BLUE, size=13, weight="bold")
+    ax.text(12, 1.006, "中性", color=INK, size=11, ha="right")
+    save(fig, output, "steady_bound")
+
+
+def geometry(output):
+    """The present field line and the earlier source, both in the x-z plane."""
+    observer = np.array([0.5, 0., 1.65])
+    line = trace_magnetic_connection(observer*R, [200e3, 0., -400e3], [0., 0., 5e-9], R)
+    foot = line.footpoint_m[[0, 2]]/R
+    source = line.ballistic_source(200e3).position_m[[0, 2]]/R
+    point = observer[[0, 2]]
+    fig, ax = plt.subplots(figsize=(8.6, 4.8))
+    fig.subplots_adjust(left=0.02, right=0.98, bottom=0.035, top=0.98)
+    ax.set(xlim=(-1.75, 1.95), ylim=(0, 2.06), aspect="equal")
+    ax.axis("off")
+    ax.add_patch(Circle((0, 0), 1, ec=MUTED, fc=OUTER, lw=1.8))
+    ax.plot(*zip(foot, point), color=BLUE, lw=2.4)
+    ax.plot(*zip(source, point), color=ORANGE, lw=2.4)
+    arrow(ax, foot, 1.53*foot, MUTED)
+    arrow(ax, source + 0.34*(point-source), source + 0.65*(point-source), ORANGE)
+    arrow(ax, (-1.54, 1.65), (-0.6, 1.65), INK)
+    ax.text(-1.07, 1.75, r"横流れ $C$", size=14, ha="center", color=INK)
+    for (x, z), color in ((foot, BLUE), (source, ORANGE), (point, INK)):
+        ax.plot(x, z, "o", color=color, ms=9, mec="white")
+    ax.text(0.5, 1.77, "観測点", size=15, ha="center", color=INK, weight="bold")
+    ax.text(0.57, 1.48, "現在の磁力線", color=BLUE, size=13)
+    ax.text(0.83, 1.21, "表面の法線", color=MUTED, size=12)
+    ax.text(0.52, 0.61, "現在の足元", color=BLUE, size=13, ha="center", weight="bold")
+    ax.text(-0.26, 0.76, "出発点", color=ORANGE, size=13, ha="center", weight="bold")
+    ax.text(-0.81, 1.29, "案内中心の経路", color=ORANGE, size=13)
+    ax.text(-0.05, 0.21, "天体の断面", color=MUTED, size=13, ha="center")
+    save(fig, output, "steady_geometry")
+
+
 FIGURES = {
     "schematic": schematic,
+    "overview": overview,
+    "branches": branches,
+    "projection": projection,
+    "orbits": orbits,
+    "wall": wall,
+    "bound": bound,
+    "geometry": geometry,
     "structure": structure,
     "edge": edge,
     "exterior": exterior,
     "similarity": similarity,
+    "spread": spread,
 }
 
 
