@@ -1,5 +1,8 @@
+import copy
+import gc
 import math
 import unittest
+import weakref
 
 import numpy as np
 from scipy.integrate import solve_ivp
@@ -51,6 +54,23 @@ class TestExterior(unittest.TestCase):
         self.assertAlmostEqual(r.maximum_height_m, 5.)
         self.assertAlmostEqual(r.velocity_mps[0], -.25)
         self.assertAlmostEqual(r.displacement_m[0], 1.-.25**2/2)
+
+    def test_exterior_owns_strided_history(self):
+        z = np.arange(5, dtype=np.float32)[::2]
+        t = np.array([0., 1., 6.])
+        phi = np.array([[0., 0., 0.], [0., -2., -4.]], order="F")
+        p = field(z, t, phi)
+        owner = weakref.ref(p._history)
+        clone = copy.deepcopy(p)
+        z[:] = t[:] = phi[:] = np.nan
+        del p
+        r = clone.trace_electron(np.array([1., 7., 0., 8., 0.])[::2], 0.)
+        self.assertTrue(r.returned)
+        self.assertAlmostEqual(r.flight_time_s, 2. + math.sqrt(3.))
+        del clone
+        gc.collect()
+        self.assertIsNone(owner())
+        np.testing.assert_allclose(r.velocity_mps, [-math.sqrt(3.), 0., 0.])
 
     def test_first_crossing_between_snapshots(self):
         # Same normal kinetic energy. Tangential velocity changes the

@@ -1,7 +1,10 @@
 """Independent velocity integrals, exact sheet fields and magnetized first returns."""
 
+import copy
+import gc
 import math
 import unittest
+import weakref
 
 import numpy as np
 
@@ -9,8 +12,8 @@ from sheath_model import (
     BinnedEmission, GyrotropicElectrons, GyrotropicWind, LambertianSpectrum,
     MagnetizedOptions, MaxwellianEmission, solve_magnetized_connection,
 )
-from sheath_model._characteristics import advance, emitted_samples, volume_field, wind_samples
 from sheath_model._constants import EPS0, QE
+from tests._characteristics_reference import advance, emitted_samples, volume_field, wind_samples
 
 
 class CharacteristicTest(unittest.TestCase):
@@ -96,8 +99,8 @@ class MagnetizedTest(unittest.TestCase):
         np.testing.assert_allclose(correction[:-1]+cell[:-1], correction[0]+cell[0], atol=1.e-13)
 
     def test_coupled_results(self):
-        # Same finite quadrature in the two languages. The reference
-        # numbers test implementation agreement, not continuum accuracy.
+        # Reference values from the original independent Python solver
+        # check agreement at a fixed quadrature order.
         for emission, potential, phase in ((self.thermal, -3.30457682912, .72267648264+.02605536059j),
                                            (self.shells, -3.31904414529, .75062076595+.02560934381j)):
             with self.subTest(source=emission):
@@ -121,6 +124,48 @@ class MagnetizedTest(unittest.TestCase):
                     r.return_response(0., half, r.end_time_s)
                 with self.assertRaises(ValueError):
                     r.return_response(0., half, half, wavevector_rad_m=(.01, 0., 0.))
+
+    def test_single_step_matches_independent_quadrature(self):
+        # At B=0 the first wind and emission samples free-stream. Deposit
+        # their positions independently to check the field and total density.
+        dt = .0625
+        r = solve_magnetized_connection(self.wind, self.thermal, self.normal, 0., end_omega_pe_t=dt,
+                                         monitor_height_m=.9, options=self.opt)
+        grid, per_cell = self.opt.cells_per_debye, self.opt.samples_per_cell
+        cells = len(r.height_m) - 1
+        v0 = r.plasma_frequency_rad_s*r.reference_length_m
+        u = self.wind.velocity_mps[0]/v0
+        guard = abs(u) + self.opt.guard_sigma*math.sqrt(.6**2 + .8**2*11/12)
+        count = (cells + math.ceil(guard*dt*grid))*per_cell
+        ambient = wind_samples(count, self.opt.sequence, np.array([[1., 1., 11/12, 0.]]), .6, .8)
+        x = (np.arange(count)+.5)/per_cell + dt*grid*(u+ambient[0])
+        rate = grid*per_cell*self.thermal.flux_m2_s/(9.e6*v0)
+        total = round(rate*dt)
+        launch = emitted_samples(total, self.opt.sequence, self.thermal.temperature_ev/12, None)
+        y = (dt - (np.arange(total)+.5)/rate)*grid*launch[0]
+        surface = (total - np.count_nonzero(x <= 0))/(grid*per_cell) - dt*u
+        positions = np.r_[x[(x > 0) & (x < cells)], y]
+        nodes, _, counts = volume_field(positions, cells, per_cell, 1./grid, surface)
+        nodes[0] = surface
+        counts[[0, -1]] *= 2
+        np.testing.assert_allclose(r.field_v_m*r.reference_length_m/12, nodes, atol=1.e-12)
+        np.testing.assert_allclose((r.wind_density_m3 + r.emitted_density_m3)/9.e6, counts/per_cell,
+                                   atol=1.e-12)
+
+    def test_return_history_lifetime(self):
+        r = self.solve(self.shells)
+        owner = weakref.ref(r._passages)
+        half = .5*r.end_time_s
+        k = np.array([0., 10., .1, 20., .2])[::2]
+        expected = r.return_response(0., half, half, wavevector_rad_m=k.tolist())
+        profile = r.potential_v
+        clone = copy.deepcopy(r)
+        del r
+        self.assertEqual(clone.return_response(0., half, half, wavevector_rad_m=k), expected)
+        del clone
+        gc.collect()
+        self.assertIsNone(owner())
+        self.assertAlmostEqual(profile[0], -3.31904414529, delta=1.e-8)
 
     def test_no_emitter_and_parallel_limit(self):
         src = MaxwellianEmission(0., 1.)

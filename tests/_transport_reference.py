@@ -1,4 +1,4 @@
-"""Conservative one-dimensional phase-space transport for a newly connected plasma.
+"""Reference remaps for the one-dimensional phase-space transport tests.
 
 The value in a cell is the number density in its velocity bin, averaged
 over the spatial cell. Speeds are signed and positive away from the wall.
@@ -214,4 +214,3 @@ def ion_stream(n, momentum, dx, dt, inlet, sound2):
     if not (np.all(n1 > 0.) and np.all(momentum1 < -np.sqrt(sound2) * n1)):
         raise ArithmeticError("Ion flow lost the inward supersonic branch")
     return n1, momentum1, flux
-
