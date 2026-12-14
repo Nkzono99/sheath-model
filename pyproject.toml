@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sheath_model"
-version = "0.6.0"
-description = "Cross-flow, fixed-reservoir and Zhao models of plasma sheaths"
+version = "0.7.0"
+description = "Cross-flow, rarefaction, fixed-reservoir and Zhao models of plasma sheaths"
 license = "MIT AND Apache-2.0"
 license-files = ["LICENSE", "NOTICE", "LICENSES/*.txt"]
 readme = "README.md"

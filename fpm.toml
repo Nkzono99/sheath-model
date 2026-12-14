@@ -1,9 +1,9 @@
 name = "sheath-model"
-version = "0.6.0"
+version = "0.7.0"
 license = "MIT AND Apache-2.0"
 author = "Jin Nakazono"
 maintainer = "Jin Nakazono"
-description = "Standalone Zhao sheath models with zero-current or prescribed-field closure"
+description = "Cross-flow, rarefaction, fixed-reservoir and Zhao models of plasma sheaths"
 
 [build]
 auto-executables = false
