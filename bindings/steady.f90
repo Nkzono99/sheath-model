@@ -139,24 +139,55 @@ contains
       else
         call solve_crossflow_sphere(input, s, status, message, radius, flow, mu, condition)
       end if
-      if (status == SHEATH_OK) then
-        owner = c_loc(s)
-        call send_layer(s%layer, send)
-        if (.not. linear) call send_exterior(s%similarity, send)
-        call send('projection'//c_null_char, 4, [s%potential_integral_vm, s%field_bounds_v_m, s%distribution_fraction_lower_bound])
-        call send('outward_speed_mps'//c_null_char, size(s%outward_speed_mps), s%outward_speed_mps)
-        call send('outward_weights_mps'//c_null_char, size(s%outward_weights_mps), s%outward_weights_mps)
-        call send('outward_vdf_s_m4'//c_null_char, size(s%outward_vdf_s_m4), s%outward_vdf_s_m4)
-        call send('mode_voltage_v'//c_null_char, size(s%mode_voltage_v), s%mode_voltage_v)
-        call send('mode_reach_m'//c_null_char, size(s%mode_reach_m), s%mode_reach_m)
-      else
-        deallocate (s)
-      end if
+      call send_projection(s, status, send, owner)
     case default
       status = SHEATH_INVALID_ARGUMENT
       message = 'Unknown steady solve.'
     end select
     call finish(error, status, message)
+  end subroutine
+
+  subroutine sm_reproject(error, base, radius, flow, mu, send, owner) bind(c)
+    type(error_info), intent(out) :: error
+    type(c_ptr), value :: base
+    real(c_double), value :: radius, flow, mu
+    procedure(sink) :: send
+    type(c_ptr), intent(out) :: owner
+    type(crossflow_sheath), pointer :: original, s
+    integer(i32) :: status
+    character(256) :: message
+
+    call c_f_pointer(base, original)
+    allocate (s)
+    if (mu == 0) then
+      call original%reproject(s, status, message, radius, flow)
+    else
+      call original%reproject(s, status, message, radius, flow, mu)
+    end if
+    call send_projection(s, status, send, owner)
+    call finish(error, status, message)
+  end subroutine
+
+  subroutine send_projection(s, status, send, owner)
+    type(crossflow_sheath), pointer, intent(inout) :: s
+    integer(i32), intent(in) :: status
+    procedure(sink) :: send
+    type(c_ptr), intent(out) :: owner
+
+    owner = c_null_ptr
+    if (status == SHEATH_OK) then
+      owner = c_loc(s)
+      call send_layer(s%layer, send)
+      if (allocated(s%similarity%speed_mps)) call send_exterior(s%similarity, send)
+      call send('projection'//c_null_char, 4, [s%potential_integral_vm, s%field_bounds_v_m, s%distribution_fraction_lower_bound])
+      call send('outward_speed_mps'//c_null_char, size(s%outward_speed_mps), s%outward_speed_mps)
+      call send('outward_weights_mps'//c_null_char, size(s%outward_weights_mps), s%outward_weights_mps)
+      call send('outward_vdf_s_m4'//c_null_char, size(s%outward_vdf_s_m4), s%outward_vdf_s_m4)
+      call send('mode_voltage_v'//c_null_char, size(s%mode_voltage_v), s%mode_voltage_v)
+      call send('mode_reach_m'//c_null_char, size(s%mode_reach_m), s%mode_reach_m)
+    else
+      deallocate (s)
+    end if
   end subroutine
 
   subroutine sm_release(owner) bind(c)

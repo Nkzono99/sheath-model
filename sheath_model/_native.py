@@ -37,6 +37,7 @@ def _library():
     edge = [i, vec, vec, vec, d]
     signatures = {
         "sm_solve": [error, *wind, ct.c_char, ct.c_bool, d, d, d, _Sink, ct.POINTER(ptr)],
+        "sm_reproject": [error, ptr, d, d, d, _Sink, ct.POINTER(ptr)],
         "sm_release": [ptr],
         "sm_profile": [error, ptr, i, vec, vec, vec, vec, vec],
         "sm_voltage": [error, ptr, d, ct.POINTER(d)],
@@ -139,6 +140,12 @@ class Projected:
 
     def __deepcopy__(self, memo):
         return self  # all operations on a solved sheath are read-only
+
+    def reproject(self, radius, flow, mu):
+        result = Projected()
+        data = _collect(_library().sm_reproject, self._ptr, radius, flow, 0. if mu is None else mu,
+                        owner=result._ptr)
+        return data, result
 
     def profile(self, z):
         potential, field = np.empty_like(z), np.empty_like(z)
