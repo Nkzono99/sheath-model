@@ -345,7 +345,7 @@ python examples/branch_explorer_data.py --workers 8
 
 <a id="steady-figures"></a>
 
-希薄波モデルの図は、月の太陽風（8.7 cm⁻³、12 eV、468 km/s、冷たいイオン）と 2.2 eV の光電子で計算したものです。
+希薄波モデルの構造と太陽高度の図は、月の太陽風（8.7 cm⁻³、12 eV、468 km/s、冷たいイオン）と 2.2 eV の光電子で計算したものです。
 
 横流れモデルの図のうち、電位・軌道・端の分布・壁電流・密度の下限の計算では、太陽風 20 cm⁻³・400 km/s（イオン 10 eV）と 2.2 eV の放出を使います。内層と外側をつなぐ図と 3 つの形を比べる図は模式図です。内層の 3 つの形の図は、内層だけを `solve_crossflow_layer` で解いたものです（Type A・C は線形の端の条件、Type B は非線形の端の条件）。円板の重なりと磁力線の図では幾何だけを計算します。
 
@@ -365,7 +365,8 @@ python examples/branch_explorer_data.py --workers 8
 | [遠方の電子密度の下限](figures/steady_bound.png) | 横流れのない定常平面での中性の検査 | [存在の検査と時間発展](model/steady/checks.md#steady-checks-family) | `plot_model_steady.py --only bound` |
 | [磁力線と案内中心](figures/steady_geometry.png) | 同じ観測点から現在の磁力線と案内中心の軌道をたどった交点 | [斜め磁場と三次元の幾何](model/steady/geometry.md#磁力線と軌道) | `plot_model_steady.py --only geometry` |
 | <a id="rarefaction-figures"></a>[希薄波モデルのシースと波](figures/rarefaction_structure.png) | 月の太陽風で、太陽高度 2°（光電子あり）と夜側 30°（放出なし）のシースの電位と、波の電位・密度・イオンの速さ | [希薄波モデル](model/rarefaction/index.md#rarefaction-picture) | `plot_model_rarefaction.py --only structure` |
-| [太陽高度と壁電位](figures/rarefaction_elevation.png) | 夜側 60° から太陽高度 30° までの、希薄波モデルと横流れモデルの内層の壁電位。データは [rarefaction_elevation.csv](figures/data/rarefaction_elevation.csv) | [横流れモデルとの使い分け](model/rarefaction/index.md#rarefaction-day-night) | `plot_model_rarefaction.py --only elevation`（約 30 秒） |
+| [夜側のシースと二次電子](figures/rarefaction_night.png) | Maxwell・κ 分布の壁と端の電位差、二次電子の放出数と脱出数 | [夜側の電子と空間電荷制限](model/rarefaction/night.md) |
+| [太陽高度と壁電位](figures/rarefaction_elevation.png) | 夜側 60° から太陽高度 30° までの、希薄波モデルの単調解と横流れモデルの内層の壁電位。データは [rarefaction_elevation.csv](figures/data/rarefaction_elevation.csv) | [横流れモデルとの使い分け](model/rarefaction/index.md#rarefaction-day-night) | `plot_model_rarefaction.py --only elevation`（約 30 秒） |
 | [粒子集団の密度](figures/model_zhao_populations.png) | 60°・無ドリフトの Type A の電位と、5 つの粒子集団の密度 | [Zhao モデル](model/zhao/index.md#zhao-モデル) | `plot_model_zhao.py --only populations` |
 | [背景電子の法線速度分布](figures/model_zhao_electron_vdf.png) | ドリフトのある Type A の境界・極小・上流での分布（自由・反射、分離形） | [背景電子](model/zhao/background-electrons.md#背景電子) | `plot_model_zhao.py --only electron_vdf` |
 | [背景電子の密度](figures/model_zhao_electron_density.png) | 電位に沿った自由・反射の密度（無ドリフトとドリフトあり、分離形） | [背景電子](model/zhao/background-electrons.md#背景電子) | `plot_model_zhao.py --only electron_density` |
@@ -393,7 +394,7 @@ python examples/branch_explorer_data.py --workers 8
 ```bash
 python examples/plot_model_steady.py           # 横流れモデルの 13 枚（構成の模式図を含む。非線形の外側の 1 枚に約 1 分）
 python examples/steady_populations_data.py     # 内層の 3 つの形の図と、ホームの対話図のデータ（--reuse で図だけ）
-python examples/plot_model_rarefaction.py      # 希薄波モデルの 2 枚（約 30 秒。--reuse で太陽高度の図を保存済みの CSV から描く）
+python examples/plot_model_rarefaction.py      # 希薄波モデルの 3 枚（約 30 秒。--reuse で太陽高度の図を保存済みの CSV から描く）
 python examples/plot_model_zhao.py             # Zhao モデルの 10 枚（約 30 秒）
 python examples/plot_model_fixed.py            # 遠方固定モデルの 8 枚（約 7 分）
 python examples/plot_model_fixed.py --only column_profiles column_height
@@ -426,7 +427,7 @@ python examples/plot_model_outer.py --only wall_scan --wall-scan build/wall_scan
 | [wind_connection](../example/wind_connection.f90) | Wind 衛星の 1996-07-08 の電子分布・陽子・磁場（[examples/data](../examples/data)）を遠方の風にして、架空の昼側の地点を解く。引数 `uv` / `uv-tail` で放出スペクトル、`--sphere` / `--disk` で横流れモデル、`--oblique` で斜め磁場の時間依存の平面、`19960523` で別の日。release ビルド向け（`--profile release`）。前提は Python 版の docstring | [横流れモデル](fortran-api.md#steady-connection) · [時間発展](fortran-api.md#steady-tools) · [斜め磁場](fortran-api.md#steady-geometry) |
 | [steady_cold_wind](../example/steady_cold_wind.f90) | 冷たい風（3.5 eV）の Type B：内層、端から風までの非線形の外側（`solve_crossflow_exterior`）とその誤差の指標、`exterior = 'nonlinear'` の球の上の電位を出力 | [非線形の外側](model/steady/exterior.md#steady-nonlinear-exterior) · [横流れモデル](fortran-api.md#steady-connection) |
 | [steady_wall_scan](../example/steady_wall_scan.f90) | 横流れモデルの内層の零電流解（`solve_crossflow_layer`）を解き、その外側を固定して壁電位を零電流の壁の −2 V から +1.25 V まで指定した内層（最低電位、上端、上端の過剰、壁の電場、壁の電流）を出力。最後に同じ状態を結合の候補として集め、電場と電流で選ぶ | [壁電位を指定した解](model/steady/at-wall.md#steady-at-wall) · [Fortran API](fortran-api.md#steady-at-wall) · [方式 B](coupling.md#steady-combined) |
-| [rarefaction_wall](../example/rarefaction_wall.f90) | 希薄波モデルで、月の太陽高度 2°（光電子あり）・明暗境界・夜側 10° と 30° の壁電位、シースの端、イオンの流束、波の頭の速さを出力。続けて夜側の壁の上のシースと、壁電位を 20 V 上げて指定した解 | [希薄波モデル](model/rarefaction/index.md#rarefaction-example) · [Fortran API](fortran-api.md#rarefaction-model) |
+| [rarefaction_wall](../example/rarefaction_wall.f90) | 希薄波モデルで、月の太陽高度 2°（光電子あり）・明暗境界・夜側 10° と 30° の壁電位、シースの端、イオンの流束、波の頭の速さを出力。続けて夜側の壁の上のシースと、壁電位を 20 V 上げて指定した解、真夜中の κ 電子と二次電子の制限解 | [希薄波モデル](model/rarefaction/index.md#rarefaction-example) · [Fortran API](fortran-api.md#rarefaction-model) |
 | [apollo_side](../example/apollo_side.f90) | Apollo 14 SIDE のイオンのエネルギー帯を、谷の電子密度の上限と、横流れモデルの内層の零電流解（`solve_crossflow_layer`）の 2 通りに読む | [定常平面の必要条件](fortran-api.md#steady-tools) · [端の条件](model/steady/inner-layer.md#steady-edge-condition) |
 | [exterior_charge](../example/exterior_charge.f90) | 中性の二重層の電荷を実球面調和ごとに置き、遠方までと層の両側の電圧を比べる（電荷を与えた Poisson の検査） | [電荷からの電位](model/steady/geometry.md#電荷からの電位) |
 | [exterior_flight](../example/exterior_flight.f90) | 同じ法線エネルギーの電子を、測った風と、1 ms に与えた試しの電位の変化の中で飛ばす | [斜め磁場と三次元の幾何](fortran-api.md#steady-geometry) |
@@ -452,7 +453,7 @@ python examples/plot_model_outer.py --only wall_scan --wall-scan build/wall_scan
 | --- | --- | --- |
 | [wind_connection.py](../examples/wind_connection.py) | Fortran の `wind_connection` と同じ。`--emission uv` / `uv-tail`、`--sphere` / `--disk`（日付を付けられる）、`--oblique` | [横流れモデル](python-api.md#steady-connection) · [時間発展](python-api.md#steady-tools) · [斜め磁場](python-api.md#steady-geometry) |
 | [rarefaction_wall.py](../examples/rarefaction_wall.py) | Fortran の `rarefaction_wall` と同じ | [希薄波モデル](model/rarefaction/index.md#rarefaction-example) · [Python API](python-api.md#rarefaction-model) |
-| [plot_model_rarefaction.py](../examples/plot_model_rarefaction.py) | 希薄波モデルの頁の図（シースと波の構造、太陽高度と壁電位）と、太陽高度ごとの壁電位のデータ（CSV）を生成 | [物理モデルの頁の図](#rarefaction-figures) |
+| [plot_model_rarefaction.py](../examples/plot_model_rarefaction.py) | 希薄波モデルの頁の図（シースと波の構造、太陽高度と壁電位、夜側の二次電子）と、太陽高度ごとの壁電位のデータ（CSV）を生成 | [物理モデルの頁の図](#rarefaction-figures) |
 | [apollo_side.py](../examples/apollo_side.py) | Fortran の `apollo_side` と同じ。データの出典と前提は docstring | [定常平面の必要条件](python-api.md#steady-tools) · [端の条件](model/steady/inner-layer.md#steady-edge-condition) |
 | [exterior_charge.py](../examples/exterior_charge.py) | Fortran の `exterior_charge` と同じ | [電荷からの電位](model/steady/geometry.md#電荷からの電位) |
 | [exterior_flight.py](../examples/exterior_flight.py) | Fortran の `exterior_flight` と同じ | [斜め磁場と三次元の幾何](python-api.md#steady-geometry) |

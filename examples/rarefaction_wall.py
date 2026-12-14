@@ -10,7 +10,8 @@ import math
 from scipy.constants import electron_mass, elementary_charge
 
 from sheath_model import (
-    MaxwellianElectrons, MaxwellianEmission, RarefactionWind, solve_rarefaction_at_wall, solve_rarefaction_sheath,
+    KappaElectrons, MaxwellianElectrons, MaxwellianEmission, RarefactionSecondaries, RarefactionWind,
+    solve_rarefaction_at_wall, solve_rarefaction_sheath,
 )
 
 DENSITY, SPEED = 8.7e6, 468e3
@@ -43,6 +44,14 @@ def main():
     held = solve_rarefaction_at_wall(wind, sheath.wall_potential_v + 20)
     print(f" held at {held.wall_potential_v:9.3f} V: edge {held.edge_potential_v:9.3f} V, "
           f"current {held.net_current_a_m2:11.3e} A/m^2")
+
+    # At kappa = 4.5 the 12 eV kinetic temperature corresponds to an 8 eV core.
+    wind = RarefactionWind((KappaElectrons(8.7e6, 8.0, 4.5),), ion_speed_mps=-468e3)
+    sheath = solve_rarefaction_sheath(wind, secondaries=RarefactionSecondaries(peak_yield=1.2))
+    print(f" midnight wall, minimum, edge [V]{sheath.wall_potential_v:10.3f}"
+          f"{sheath.minimum_potential_v:10.3f}{sheath.edge_potential_v:10.3f}")
+    print(f" emitted and escaping per absorbed electron{sheath.secondary_yield:10.5f}"
+          f"{sheath.escaping_flux_m2_s / sheath.electron_flux_m2_s:10.5f}")
 
 
 if __name__ == "__main__":

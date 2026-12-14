@@ -48,4 +48,14 @@ program rarefaction_wall
   if (status /= SHEATH_OK) error stop trim(message)
   print '(a,f9.3,a,f9.3,a,es11.3,a)', ' held at ', held%wall_potential_v, ' V: edge ', held%edge_potential_v, &
       ' V, current ', held%net_current_a_m2, ' A/m^2'
+
+  ! Midnight with 12 eV kinetic temperature, kappa = 4.5 and a 3 eV secondary source.
+  wind = rarefaction_input(electrons=[kappa_electrons(8.7e6_dp, 8.0_dp, 4.5_dp)], ion_speed_mps=-468.e3_dp)
+  wind%secondaries = rarefaction_secondaries(peak_yield=1.2_dp)
+  call solve_rarefaction_sheath(wind, sheath, status, message)
+  if (status /= SHEATH_OK) error stop trim(message)
+  print '(a,3f10.3)', ' midnight wall, minimum, edge [V]', sheath%wall_potential_v, sheath%minimum_potential_v, &
+      sheath%edge_potential_v
+  print '(a,2f10.5)', ' emitted and escaping per absorbed electron', sheath%secondary_yield, &
+      sheath%escaping_flux_m2_s/sheath%electron_flux_m2_s
 end program rarefaction_wall

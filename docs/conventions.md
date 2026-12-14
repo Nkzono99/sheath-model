@@ -74,7 +74,7 @@ Zhao モデルの解は、電位プロファイルの形によって **Type A / 
   - Fortran は大文字・小文字を区別しません。
   - Python の `SheathSolver` は `"A"`、`"B"`、`"C"`、`"auto"` を受け付けます。
 - `'auto'` の試行順序は閉じ方・入力型によって異なります（[Fortran API](fortran-api.md#求解メソッド)・[Python API](python-api.md#sheathsolver)）。
-- 各 Type に存在する粒子集団の詳細は [物理モデル](model/zhao/potential-types.md#電位の形type-abc) を、遠方固定モデルの枝（`A`, `B_out`, `B_nw`, `C`）は [遠方の電子分布を固定するモデル](model/fixed/index.md#fixed-reservoir)、横流れモデルの `A` と `C` は [内層](model/steady/inner-layer.md#steady-inner-layer) を参照してください。希薄波モデルの解は、壁が最低電位の `C` だけです（[希薄波モデル](model/rarefaction/index.md#rarefaction-model)）。
+- 各 Type に存在する粒子集団の詳細は [物理モデル](model/zhao/potential-types.md#電位の形type-abc) を、遠方固定モデルの枝（`A`, `B_out`, `B_nw`, `C`）は [遠方の電子分布を固定するモデル](model/fixed/index.md#fixed-reservoir)、横流れモデルの `A` と `C` は [内層](model/steady/inner-layer.md#steady-inner-layer) を参照してください。希薄波モデルでは `minimum_potential_v` が `wall_potential_v` に等しければ単調解、それより低ければ[空間電荷制限解](model/rarefaction/night.md)です。
 
 ---
 

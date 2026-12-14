@@ -83,6 +83,7 @@ nav:
           - model/rarefaction/index.md
           - 希薄波: model/rarefaction/wave.md
           - シースと壁電位: model/rarefaction/sheath.md
+          - 夜側の電子と空間電荷制限: model/rarefaction/night.md
       - Zhao モデル:
           - model/zhao/index.md
           - 背景電子: model/zhao/background-electrons.md

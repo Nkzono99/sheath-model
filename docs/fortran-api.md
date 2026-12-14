@@ -781,7 +781,7 @@ end program steady_sphere
 
 ## 12. 希薄波モデル（`solve_rarefaction_sheath` / `solve_rarefaction_at_wall`）
 
-イオンの法線速さが音速より遅い面と、面から遠ざかる面（低い太陽、夜側）で、負に帯電した壁の電位と、その上のシース・イオンの希薄波を求めます（物理と仮定は [物理モデル：希薄波モデル](model/rarefaction/index.md#rarefaction-model)）。Python の同名の関数と同じ計算で、結果の成分名と意味は Python の `RarefactionSheath`（[Python API Part 6](python-api.md#rarefaction-model)）と同じです。結合の閉じ方 `'rarefaction'` は [粒子シミュレータとの結合](coupling.md#rarefaction-coupling) にあります。
+イオンの法線速さが音速より遅い面と、面から遠ざかる面（低い太陽、夜側）で、壁の電位と、その上のシース・イオンの希薄波を求めます（物理と仮定は [物理モデル：希薄波モデル](model/rarefaction/index.md#rarefaction-model)）。Python の同名の関数と同じ計算で、結果の成分名と意味は Python の `RarefactionSheath`（[Python API Part 6](python-api.md#rarefaction-model)）と同じです。結合の閉じ方 `'rarefaction'` は [粒子シミュレータとの結合](coupling.md#rarefaction-coupling) にあります。
 
 明暗境界の面（法線速さ 0、放出なし）を解く例です。太陽高度を変えた表、シースのプロファイル、壁電位を指定した解は、実行例 [rarefaction_wall](../example/rarefaction_wall.f90) にあります（`fpm run --example rarefaction_wall`）。
 
@@ -807,8 +807,9 @@ end program rarefaction_terminator
 
 | 成分 | 既定値 | 制約・意味 |
 | --- | --- | --- |
-| `electrons(:)` | 未確保 | 未擾乱のプラズマの電子成分（`reservoir_electrons`）。`maxwellian_electrons(density_m3, temperature_ev)` で作り、1 成分以上が必要。法線ドリフトは 0 に限り、$`\kappa`$ 成分は不可。イオンの密度は電子の密度の和 |
-| `emission` | 放出なし | 壁の放出源（[放出源](#放出源)）。`maxwellian_emission` か `binned_emission`。bin 源は bin の中で法線エネルギーあたりの流束が一様として扱う。外向きの流束で与えるときは `with_outward_flux` を使う |
+| `electrons(:)` | 未確保 | 未擾乱のプラズマの電子成分（`reservoir_electrons`）。`maxwellian_electrons(density_m3, temperature_ev)` と `kappa_electrons(density_m3, core_temperature_ev, kappa)` を混合可。1 成分以上、法線ドリフトは 0、κ は 1.5 より大きく、コア温度は運動温度の (κ−1.5)/κ 倍。イオンの密度は電子の密度の和 |
+| `secondaries` | `rarefaction_secondaries()` | `peak_yield`（非負、既定 0 で無効）、`peak_energy_ev`（正、既定 350 eV）、`temperature_ev`（正、既定 3 eV）で[入射電子による二次電子放出](model/rarefaction/night.md)を指定 |
+| `emission` | 放出なし | 二次電子とは別に指定する壁の放出源（[放出源](#放出源)）。`maxwellian_emission` か `binned_emission`。bin 源は bin の中で法線エネルギーあたりの流束が一様として扱う。外向きの流束で与えるときは `with_outward_flux` を使う |
 | `ion_speed_mps` | `0.0` | 未擾乱のイオンの法線速さ [m/s]。壁向きが正で、0 でも負でもよい（有限） |
 | `ion_temperature_ev`, `ion_pressure_factor` | `0.0`, `1.0` | イオンの温度 [eV]（非負）と圧力の係数 $`\gamma`$（正）。圧力の係数 $`\gamma T_i`$ は一定 |
 | `ion_mass_kg`, `electron_mass_kg` | 陽子、電子 | 質量 [kg]（正） |
@@ -817,16 +818,18 @@ end program rarefaction_terminator
 
 | 呼び出し | 動作 |
 | --- | --- |
-| `call solve_rarefaction_sheath(input, result, status, message)` | 浮いた壁（零電流）の電位と、シースの端・波・流束 → `rarefaction_sheath` |
-| `call solve_rarefaction_at_wall(input, wall_potential_v, result, status, message)` | 壁電位 `wall_potential_v` [V]（有限・負）を指定した解。壁に流れる電流が `result%net_current_a_m2` に入る（[壁電位を指定した解](model/rarefaction/sheath.md#rarefaction-at-wall)） |
-| `call rarefaction_sheath_profile(input, sheath, profile, status, message [, points, closest])` | 解 `sheath` の壁から端へ向かうシース → `rarefaction_profile`。`input` は `sheath` を解いたときと同じものを渡す。`points`（既定 200、2 以上）は点数、`closest`（既定 `1e-3`、0 と 1 の間）は、壁と端の電位差に対して端へどこまで近づくか |
+| `call solve_rarefaction_sheath(input, result, status, message [, monotone])` | 浮いた壁の `rarefaction_sheath`。論理値 `monotone` は既定で `.false.`。`.true.` または正の流束の bin 源では単調解だけを探す |
+| `call solve_rarefaction_at_wall(input, wall_potential_v, result, status, message)` | 壁電位 `wall_potential_v` [V]（有限・負）を指定した単調解。壁に流れる電流が `result%net_current_a_m2` に入る（[壁電位を指定した解](model/rarefaction/sheath.md#rarefaction-at-wall)） |
+| `call rarefaction_sheath_profile(input, sheath, profile, status, message [, points, closest])` | 解 `sheath` の最低電位から端へ向かうシース → `rarefaction_profile`。`input` は `sheath` を解いたときと同じものを渡す。`points`（既定 200、2 以上）は点数、`closest`（既定 `1e-3`、0 と 1 の間）は、最低電位と端の電位差に対して端へどこまで近づくか |
 
-- `status`：入力の不正（ドリフトのある電子成分、$`\kappa`$ 成分、正でない密度・温度・質量、有限でない壁電位、プロファイルの範囲外の引数や未求解の `sheath`）は `SHEATH_INVALID_ARGUMENT`。解がないとき（[解がない条件](model/rarefaction/sheath.md#rarefaction-no-solution)。0 V 以上を指定した壁を含む）は `SHEATH_NO_PHYSICAL_SOLUTION`。壁電位の反復が収束しない、音速点や浮遊電位を挟めないときは `SHEATH_NUMERICAL_FAILURE`。
+- `status`：入力の不正（ドリフトのある電子成分、κ が 1.5 以下の κ 成分、不正な二次電子源、正でない密度・温度・質量、有限でない壁電位、プロファイルの範囲外の引数や未求解の `sheath`）は `SHEATH_INVALID_ARGUMENT`。解がないとき（[解がない条件](model/rarefaction/sheath.md#rarefaction-no-solution)。0 V 以上を指定した壁を含む）は `SHEATH_NO_PHYSICAL_SOLUTION`。壁電位の反復が収束しない、音速点や浮遊電位を挟めないときは `SHEATH_NUMERICAL_FAILURE`。
 - 失敗したときは、`result` の実数成分が NaN、配列が未確保です。
 
 ### 結果型
 
-**`rarefaction_sheath`**：`normal_mach`、`wall_potential_v`、`edge_potential_v`、`edge_density_m3`、`edge_speed_mps`、`ion_flux_m2_s`、`electron_flux_m2_s`、`emitted_flux_m2_s`、`net_current_a_m2`、`electron_normalization`、`wall_field_v_m`、`ion_wall_energy_ev`、`edge_debye_length_m` と、波の標本の配列 `wave_speed_mps(:)`、`wave_potential_v(:)`、`wave_density_m3(:)`、`wave_ion_speed_mps(:)`（257 点。先頭がシースの端、最後が波の頭。法線マッハ数が 1 以上では長さ 0）。
+**`rarefaction_sheath`**：`normal_mach`、`wall_potential_v`、`edge_potential_v`、`edge_density_m3`、`edge_speed_mps`、`ion_flux_m2_s`、`electron_flux_m2_s`、`emitted_flux_m2_s`、`escaping_flux_m2_s`、`secondary_yield`、`minimum_potential_v`、`net_current_a_m2`、`electron_normalization`、`wall_field_v_m`、`ion_wall_energy_ev`、`edge_debye_length_m` と、波の標本の配列 `wave_speed_mps(:)`、`wave_potential_v(:)`、`wave_density_m3(:)`、`wave_ion_speed_mps(:)`（257 点。先頭がシースの端、最後が波の頭。法線マッハ数が 1 以上では長さ 0）。
+
+`emitted_flux_m2_s` は二次電子を含めた全放出流束、`escaping_flux_m2_s` はそのうち脱出する分です。`secondary_yield` は吸収電子あたりの二次電子放出数です。`minimum_potential_v` が壁電位より低いとき、プロファイルの高さ 0 は谷で、壁と谷の間は含みません。
 
 **`rarefaction_profile`**：`height_m(:)`、`potential_v(:)`、`electric_field_v_m(:)`（外向きが正）、`electron_density_m3(:)`、`ion_density_m3(:)`。
 
