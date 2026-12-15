@@ -3,7 +3,8 @@
 import numpy as np
 
 from sheath_model import (
-    FieldLineWind, solve_arrival_wake, solve_wake_response, trace_wake_electrons, wake_continuity_flux, wake_ion_fans,
+    FieldLineWind, evolve_arrival_wake, solve_arrival_wake, solve_wake_response,
+    trace_wake_electrons, wake_continuity_flux, wake_ion_fans,
 )
 
 wind = FieldLineWind(radius_m=1737.4e3, density_m3=8.7e6, electron_temperature_ev=12., speed_mps=468.e3)
@@ -50,3 +51,15 @@ print(f"X=2 flux at Y=0.1, moment {moment:.4g}, continuity {balance[:, j].mean()
 fans = wake_ion_fans(wind, 2., [.1])
 print(f"X=2 ion supply at Y=0.1, +B side {fans.plus_flux_m2_s[0]:.4g}, "
       f"-B side {fans.minus_flux_m2_s[0]:.4g} m^-2 s^-1")
+
+# In the overlap region, advance the two streams with a common Poisson field.
+# This small grid illustrates the diagnostic, not a convergence setting.
+grid = np.linspace(0., 2., 201)
+evolved = evolve_arrival_wake(wind, [1., 1.5, 2.], grid, max_step_r=.01, potential_weighted=True)
+width = np.diff(np.minimum(grid, .1))
+n = (evolved.plus_density_m3+evolved.minus_density_m3)@width
+opposite = evolved.minus_density_m3@width/n
+speed = (evolved.minus_flux_m2_s-evolved.plus_flux_m2_s)@width/n
+assert opposite[0] == 0 < opposite[-1]
+print(f"X=2 within Y=0..0.1, opposite supply {opposite[-1]:.1%}, beam speed {speed[-1]/1.e3:.2f} km/s")
+print(f"Column error {evolved.max_mass_error:.3g}, minimum stretch {evolved.min_stretch:.3g}")

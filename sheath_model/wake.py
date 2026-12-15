@@ -150,6 +150,66 @@ def solve_arrival_wake(wind: FieldLineWind, x_r: float, faces_r, *, ion_density_
 
 
 @dataclass(frozen=True)
+class ArrivalEvolution:
+    """One field for the two cold streams and the instantaneous electron response.
+
+    Arrays have shape (X, cell) except field_v_m (X, face) and the column
+    lost beyond the opposite outer edge (X,). The field is odd and zero at
+    both the symmetry plane and the undisturbed outer marker. Reservoir tags
+    and signed particle fluxes use the WakeIonFans convention. max_mass_error
+    is relative to the initial half-column, including escaped ions in the
+    balance. min_stretch is the smallest ratio of current to initial marker
+    separation. The electron flux is the velocity moment of the closure.
+    """
+
+    potential_v: np.ndarray
+    field_v_m: np.ndarray
+    plus_density_m3: np.ndarray
+    minus_density_m3: np.ndarray
+    plus_flux_m2_s: np.ndarray
+    minus_flux_m2_s: np.ndarray
+    electron_density_m3: np.ndarray
+    inward_electron_m3: np.ndarray
+    electron_flux_m2_s: np.ndarray
+    escaped_column_m2: np.ndarray
+    steps: int
+    min_stretch: float
+    max_gauss_error: float
+    max_mass_error: float
+
+
+def evolve_arrival_wake(wind: FieldLineWind, x_r, faces_r, *, max_step_r=.005, subdivisions=4,
+                        quadrature_order=40, potential_weighted=False) -> ArrivalEvolution:
+    """Start with a cold simple wave at X=1 and advance both sides in one field.
+
+    Provide increasing output X from 1 and a fixed positive half-grid from
+    zero to the unperturbed reservoir beyond the final fan head. Assume
+    perpendicular flow. Split each initial cell into subdivisions strips.
+    The step in X is capped at half an acoustic cell crossing and aligned
+    to each output. Ordering loss within one stream stops the integration.
+
+    solve_arrival_wake supplies the potential at every step. Its electron
+    moment still need not obey particle continuity. This experimental
+    approximation omits temperature of each ion beam, pre-opening history,
+    electron trapping and shock physics. Check space and step sensitivity.
+    """
+    x, faces = vector(x_r), vector(faces_r)
+    nx, n, sub = _count(x.size), _count(faces.size - 1), _count(subdivisions)
+    _count(nx * (n + 1))
+    _count(sub * n + 1)
+    fn = bind("sm_evolve_arrival", error_ptr, vec, ct.c_int, vec, ct.c_int, vec, ct.c_double,
+              ct.c_int, ct.c_int, ct.c_bool, _Sink)
+    data = _collect(fn, _params(wind), nx, x, n, faces, max_step_r, sub, _count(quadrature_order),
+                    potential_weighted)
+    steps, stretch, gauss, mass = data.pop("diagnostics")
+    for name in data:
+        if name != "escaped_column_m2":
+            data[name] = data[name].reshape(nx, n + int(name == "field_v_m"))
+    return ArrivalEvolution(**data, steps=int(steps), min_stretch=stretch, max_gauss_error=gauss,
+                            max_mass_error=mass)
+
+
+@dataclass(frozen=True)
 class WakeTrace:
     """Wind characteristics at the last snapshot, indexed by position then velocity.
 

@@ -8,7 +8,7 @@ module sheath_model_wake_trace
   use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT, SHEATH_NUMERICAL_FAILURE
   implicit none
   private
-  public :: trace_wake_electrons, wake_trace_result
+  public :: trace_wake_electrons, wake_trace_result, interpolate_wake_field
 
   type :: wake_trace_result
     ! (velocity sample, Y sample) at the last X in the field history
@@ -20,7 +20,7 @@ contains
 
   !> Linear in Y within a snapshot. Extend the parallel field oddly.
   !! The region outside the tabulated range contributes zero acceleration.
-  pure real(dp) function interp(y, grid, values) result(a)
+  pure real(dp) function interpolate_wake_field(y, grid, values) result(a)
     real(dp), intent(in) :: y, grid(:), values(:)
     real(dp) :: z, t
     integer :: lo, hi, mid
@@ -54,7 +54,7 @@ contains
     y = start_y
     u = start_u
     j = size(x)
-    a = interp(y, grid(:, j), force(:, j))
+    a = interpolate_wake_field(y, grid(:, j), force(:, j))
     origin = 0
     upstream = 0
     ok = .true.
@@ -80,7 +80,8 @@ contains
         y = y - dt*q
         t = t - dt
         weight = t/span
-        a = weight*interp(y, grid(:, j), force(:, j)) + (1 - weight)*interp(y, grid(:, j - 1), force(:, j - 1))
+        a = weight*interpolate_wake_field(y, grid(:, j), force(:, j)) &
+            + (1 - weight)*interpolate_wake_field(y, grid(:, j - 1), force(:, j - 1))
         u = q - .5_dp*dt*a
         if (.not. ieee_is_finite(u) .or. .not. ieee_is_finite(y)) then
           ok = .false.

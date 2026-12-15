@@ -1,0 +1,106 @@
+"""Independent projection and source checks for a moving pair of cold ion streams."""
+
+import unittest
+
+import numpy as np
+
+from sheath_model import FieldLineWind, evolve_arrival_wake, solve_arrival_wake
+from sheath_model._constants import QE
+
+
+WIND = FieldLineWind(1737.4e3, 8.7e6, 12., 468.e3)
+
+
+def project(z, y, density, velocity, f):
+    """Integrate in the initial coordinate, cutting at preimages of all faces."""
+    sf = np.r_[-f[:0:-1], f]
+    edges = np.union1d(z, np.interp(sf, y, z))
+    dz = np.diff(edges)
+    centres = .5*(edges[:-1]+edges[1:])
+    j = np.searchsorted(sf, np.interp(centres, z, y))
+    q = centres + np.array([[-1.], [1.]])*dz/np.sqrt(12.)
+    w = np.interp(q, z, density)*dz/2
+    mass = np.bincount(j, weights=w.sum(axis=0), minlength=len(sf)+1)
+    flux = np.bincount(j, weights=(w*np.interp(q, z, velocity)).sum(axis=0), minlength=len(sf)+1)
+    mid = len(f)
+    h = np.diff(f)
+    return (mass[mid:-1]/h, mass[mid-1:0:-1]/h, flux[mid:-1]/h, -flux[mid-1:0:-1]/h,
+            mass[0]*WIND.radius_m)
+
+
+class TestWakeEvolution(unittest.TestCase):
+    def test_single_step(self):
+        # Unequal cell widths. Some trajectories leave the opposite edge.
+        f = np.linspace(0., 2., 101)
+        f[1::2] -= .004
+        dx = .032
+        sub = 3
+        x = [1., 1.+dx]
+        r = evolve_arrival_wake(WIND, x, f, max_step_r=dx, subdivisions=sub)
+        self.assertEqual(r.steps, 1)
+        cs = np.sqrt(QE*WIND.electron_temperature_ev/WIND.ion_mass_kg)
+        u = WIND.speed_mps
+        z = np.interp(np.arange(301)/sub, np.arange(101), f)
+        z[0] = z[1]/2
+        v0 = np.minimum(u*(z-1./z)/2-cs, 0.)
+        n = WIND.density_m3*np.exp(v0/cs)
+
+        def kick(j, y):
+            # Force reconstructed independently from the potential in volts.
+            c = .5*(f[1:]+f[:-1])
+            e = np.r_[0., -np.diff(r.potential_v[j])/np.diff(c), 0.]
+            np.testing.assert_allclose(e/WIND.radius_m, r.field_v_m[j], atol=1.e-15)
+            return np.sign(y)*np.interp(abs(y), f, e)*QE/WIND.ion_mass_kg*dx/(2*u)
+
+        half = v0 + kick(0, z)
+        final = z + half*dx/u
+        v = half + kick(1, final)
+        self.assertLess(final[0], -f[-1])
+        for i, (y, vel) in enumerate([(z, v0), (final, v)]):
+            values = project(z, y, n, vel, f)
+            for name, expected in zip(("plus_density_m3", "minus_density_m3", "plus_flux_m2_s",
+                                       "minus_flux_m2_s", "escaped_column_m2"), values):
+                np.testing.assert_allclose(getattr(r, name)[i], expected, rtol=1.e-10, atol=1.e-17)
+
+    def test_shared_potential_and_inventory(self):
+        f = np.linspace(0., 2., 121)
+        x = np.array([1., 1.25, 1.5, 2.])
+        opts = dict(max_step_r=.0125, potential_weighted=True, quadrature_order=24)
+        a = evolve_arrival_wake(WIND, x, f, **opts)
+        b = evolve_arrival_wake(WIND, x[[0, -1]], f, **opts)
+        self.assertEqual(a.steps, b.steps)
+        self.assertEqual(a.steps, 80)
+        self.assertGreater(a.min_stretch, 0.)
+        self.assertLess(a.max_gauss_error, 1.e-9)
+        self.assertLess(a.max_mass_error, 1.e-12)
+        self.assertTrue((a.minus_density_m3[0] == 0.).all())
+        self.assertLess(a.plus_flux_m2_s[-1, 0], 0.)
+        self.assertGreater(a.minus_flux_m2_s[-1, 0], 0.)
+        self.assertTrue((a.inward_electron_m3 <= a.electron_density_m3*(1.+1.e-12)).all())
+        total = a.plus_density_m3+a.minus_density_m3
+        count = total@np.diff(f)*WIND.radius_m + a.escaped_column_m2
+        np.testing.assert_allclose(count/count[0], 1., atol=1.e-12, rtol=0.)
+        np.testing.assert_allclose(a.potential_v[-1], b.potential_v[-1], atol=1.e-7)
+        for j, xi in enumerate(x):
+            cold = solve_arrival_wake(WIND, xi, f, ion_density_m3=total[j], potential_weighted=True,
+                                      quadrature_order=24)
+            for field in ("potential_v", "electron_density_m3", "electron_flux_m2_s", "inward_electron_m3"):
+                np.testing.assert_allclose(getattr(a, field)[j], getattr(cold, field), atol=1.e-7,
+                                           rtol=1.e-8, err_msg=field)
+
+    def test_invalid(self):
+        f = np.linspace(0., 2., 61)
+        for x in ([1.], [1., 1.], [1., .9], [1., np.nan], [1.1, 1.2]):
+            with self.assertRaises(ValueError):
+                evolve_arrival_wake(WIND, x, f)
+        for grid in (f[:30], f[1:], f[::-1], [0., 1., 1., 2.], [0., np.inf, 2.]):
+            with self.assertRaises(ValueError):
+                evolve_arrival_wake(WIND, [1., 2.], grid)
+        for kw in (dict(subdivisions=0), dict(subdivisions=1<<30), dict(max_step_r=0.),
+                   dict(max_step_r=1.e-30), dict(max_step_r=np.nan), dict(quadrature_order=5)):
+            with self.assertRaises(ValueError):
+                evolve_arrival_wake(WIND, [1., 2.], f, **kw)
+
+
+if __name__ == "__main__":
+    unittest.main()
