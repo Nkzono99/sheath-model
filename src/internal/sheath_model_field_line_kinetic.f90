@@ -469,6 +469,7 @@ contains
     real(dp) :: move(size(face)), new_face(size(face)), h1(size(h)), dt, ds, w, drop, fraction, charge
     integer :: m, n
     logical :: open
+    character(200) :: detail
     n = size(h)
     m = size(ions%v)
     open = x >= 1
@@ -513,8 +514,17 @@ contains
     result%max_outer_field = max(result%max_outer_field, abs(disp(n))/eps2)
     result%ion_overflow = ions%overflow
     result%electron_overflow = max(wind%overflow, photo%overflow)
-    message = 'Nonfinite field or significant loss at the velocity grid boundary.'
-    if (.not. all(ieee_is_finite(disp)) .or. max(result%ion_overflow, result%electron_overflow) > 1.e-5_dp) return
+    if (.not. all(ieee_is_finite(disp))) then
+      write (detail, '(a,f13.8)') 'Nonfinite displacement field at X=', next
+      message = detail
+      return
+    end if
+    if (max(result%ion_overflow, result%electron_overflow) > 1.e-5_dp) then
+      write (detail, '(a,f13.8,3(a,es12.4e3))') 'Velocity grid overflow at X=', next, &
+          ' wind=', wind%overflow, ' photo=', photo%overflow, ' ions=', ions%overflow
+      message = detail
+      return
+    end if
     status = SHEATH_OK
     message = ''
   end subroutine advance

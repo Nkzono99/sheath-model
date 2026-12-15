@@ -79,6 +79,13 @@ class WakeTests(unittest.TestCase):
         bound = .5*W.electron_mass_kg*v**2/QE < delta[:, None]
         np.testing.assert_allclose(s.trapped_electron_m3[-1], (e[-1]*bound).sum(axis=-1))
 
+    def test_overflow_reports_species_and_position(self):
+        # The initial temperature is resolved, but the accelerated tail is not.
+        pattern = r"Velocity grid overflow at X=\s*-0\.\d+ wind=.+ photo=.+ ions=.+"
+        with self.assertRaisesRegex(ArithmeticError, pattern):
+            solve_kinetic_line(W, [.5], first_height_r=.025, growth=1.12, extent_r=26.,
+                               half_bins=32, electron_limit_thermal=3.25)
+
     def test_rejected_inputs(self):
         for x in ([], [-2.], [1., 1.], [np.nan], [[0.]]):
             with self.assertRaises(ValueError):
