@@ -45,12 +45,28 @@ class TestWakeEvolution(unittest.TestCase):
         v0 = np.minimum(u*(z-1./z)/2-cs, 0.)
         n = WIND.density_m3*np.exp(v0/cs)
 
+        def transfer(q):
+            # Equivalent conservative exchanges, assembled interface by interface.
+            h = np.diff(f)
+            flux = np.diff(q)/(2*(1/h[:-1]+1/h[1:]))
+            return q + np.diff(np.r_[0., flux, 0.])/h
+
         def kick(j, y):
             # Force reconstructed independently from the potential in volts.
             c = .5*(f[1:]+f[:-1])
-            e = np.r_[0., -np.diff(r.potential_v[j])/np.diff(c), 0.]
-            np.testing.assert_allclose(e/WIND.radius_m, r.field_v_m[j], atol=1.e-15)
-            return np.sign(y)*np.interp(abs(y), f, e)*QE/WIND.ion_mass_kg*dx/(2*u)
+            phi = r.potential_v[j]
+            raw = np.r_[0., -np.diff(phi)/np.diff(c), phi[-1]/(f[-1]-c[-1])]
+            np.testing.assert_allclose(raw/WIND.radius_m, r.field_v_m[j], atol=1.e-15)
+            ions = r.plus_density_m3[j] + r.minus_density_m3[j]
+            np.testing.assert_allclose(transfer(ions), r.ion_source_m3[j], atol=1.e-18)
+            np.testing.assert_allclose((ions*transfer(phi))@np.diff(f),
+                                       (r.ion_source_m3[j]*phi)@np.diff(f), rtol=1.e-13)
+            e = np.r_[0., -np.diff(transfer(phi))/np.diff(c), 0.]
+            np.testing.assert_allclose(e/WIND.radius_m, r.ion_field_v_m[j], atol=1.e-15)
+            # Test the projection with exactly the verified force. Forming
+            # the transfer as flux differences changes roundoff at zero.
+            sampled = np.interp(abs(y), f, r.ion_field_v_m[j])
+            return np.sign(y)*sampled*WIND.radius_m*QE/WIND.ion_mass_kg*dx/(2*u)
 
         half = v0 + kick(0, z)
         final = z + half*dx/u
@@ -70,6 +86,7 @@ class TestWakeEvolution(unittest.TestCase):
         b = evolve_arrival_wake(WIND, x[[0, -1]], f, **opts)
         self.assertEqual(a.steps, b.steps)
         self.assertEqual(a.steps, 80)
+        self.assertGreater(a.escaped_column_m2[-1], 0.)
         self.assertGreater(a.min_stretch, 0.)
         self.assertLess(a.max_gauss_error, 1.e-9)
         self.assertLess(a.max_mass_error, 1.e-12)
@@ -82,7 +99,9 @@ class TestWakeEvolution(unittest.TestCase):
         np.testing.assert_allclose(count/count[0], 1., atol=1.e-12, rtol=0.)
         np.testing.assert_allclose(a.potential_v[-1], b.potential_v[-1], atol=1.e-7)
         for j, xi in enumerate(x):
-            cold = solve_arrival_wake(WIND, xi, f, ion_density_m3=total[j], potential_weighted=True,
+            n = np.pad(total[j], 1, mode="edge")
+            np.testing.assert_allclose(a.ion_source_m3[j], .25*(n[:-2]+2*n[1:-1]+n[2:]), atol=1.e-19)
+            cold = solve_arrival_wake(WIND, xi, f, ion_density_m3=a.ion_source_m3[j], potential_weighted=True,
                                       quadrature_order=24)
             for field in ("potential_v", "electron_density_m3", "electron_flux_m2_s", "inward_electron_m3"):
                 np.testing.assert_allclose(getattr(a, field)[j], getattr(cold, field), atol=1.e-7,

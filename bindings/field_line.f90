@@ -253,6 +253,8 @@ contains
     if (status /= SHEATH_OK) return
     call send('potential_v'//c_null_char, n*nx, r%potential_v)
     call send('field_v_m'//c_null_char, (n + 1)*nx, r%field_v_m)
+    call send('ion_source_m3'//c_null_char, n*nx, r%ion_source_m3)
+    call send('ion_field_v_m'//c_null_char, (n + 1)*nx, r%ion_field_v_m)
     call send('plus_density_m3'//c_null_char, n*nx, r%plus_density_m3)
     call send('minus_density_m3'//c_null_char, n*nx, r%minus_density_m3)
     call send('plus_flux_m2_s'//c_null_char, n*nx, r%plus_flux_m2_s)

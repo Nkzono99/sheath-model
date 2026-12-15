@@ -26,7 +26,8 @@ program test_wake_evolution
   do j = 1, 3
     n = r%plus_density_m3(:, j) + r%minus_density_m3(:, j)
     total(j) = dot_product(f(2:) - f(:160), n)*w%radius_m + r%escaped_column_m2(j)
-    call solve_arrival_wake(w, x(j), f, a, status, message, ion_density_m3=n, potential_weighted=.true.)
+    if (abs(sum(n) - sum(r%ion_source_m3(:, j))) > 1.e-12_dp*sum(n)) error stop 'charge transfer'
+    call solve_arrival_wake(w, x(j), f, a, status, message, ion_density_m3=r%ion_source_m3(:, j), potential_weighted=.true.)
     if (status /= SHEATH_OK) error stop 'prescribed-ion check'
     if (maxval(abs(a%potential_v - r%potential_v(:, j))) > 1.e-7_dp) error stop 'common field'
   end do

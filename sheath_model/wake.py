@@ -153,9 +153,12 @@ def solve_arrival_wake(wind: FieldLineWind, x_r: float, faces_r, *, ion_density_
 class ArrivalEvolution:
     """One field for the two cold streams and the instantaneous electron response.
 
-    Arrays have shape (X, cell) except field_v_m (X, face) and the column
-    lost beyond the opposite outer edge (X,). The field is odd and zero at
-    both the symmetry plane and the undisturbed outer marker. Reservoir tags
+    Arrays have shape (X, cell) except the fields (X, face) and the column
+    lost beyond the opposite outer edge (X,). The source for Poisson,
+    ion_source_m3, averages the sum of the two cell densities to faces by
+    volume and back. field_v_m is the Poisson field. ion_field_v_m uses
+    the same averaging on the potential before differentiation and vanishes
+    at both the symmetry plane and the fixed outer marker. Reservoir tags
     and signed particle fluxes use the WakeIonFans convention. max_mass_error
     is relative to the initial half-column, including escaped ions in the
     balance. min_stretch is the smallest ratio of current to initial marker
@@ -164,6 +167,8 @@ class ArrivalEvolution:
 
     potential_v: np.ndarray
     field_v_m: np.ndarray
+    ion_source_m3: np.ndarray
+    ion_field_v_m: np.ndarray
     plus_density_m3: np.ndarray
     minus_density_m3: np.ndarray
     plus_flux_m2_s: np.ndarray
@@ -204,7 +209,7 @@ def evolve_arrival_wake(wind: FieldLineWind, x_r, faces_r, *, max_step_r=.005, s
     steps, stretch, gauss, mass = data.pop("diagnostics")
     for name in data:
         if name != "escaped_column_m2":
-            data[name] = data[name].reshape(nx, n + int(name == "field_v_m"))
+            data[name] = data[name].reshape(nx, n + int(name in ("field_v_m", "ion_field_v_m")))
     return ArrivalEvolution(**data, steps=int(steps), min_stretch=stretch, max_gauss_error=gauss,
                             max_mass_error=mass)
 

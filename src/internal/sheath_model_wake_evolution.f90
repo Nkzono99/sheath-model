@@ -15,6 +15,7 @@ module sheath_model_wake_evolution
   type :: arrival_evolution
     ! (cell, X), except for the field at faces and the column per X.
     real(dp), allocatable :: potential_v(:, :), field_v_m(:, :)
+    real(dp), allocatable :: ion_source_m3(:, :), ion_field_v_m(:, :)
     real(dp), allocatable :: plus_density_m3(:, :), minus_density_m3(:, :)
     real(dp), allocatable :: plus_flux_m2_s(:, :), minus_flux_m2_s(:, :)
     real(dp), allocatable :: electron_density_m3(:, :), inward_electron_m3(:, :), electron_flux_m2_s(:, :)
@@ -113,6 +114,26 @@ contains
     end do
   end subroutine
 
+  !> Average cell values to faces with volume weights, then back to cells.
+  !! The operator S preserves the column and is self-adjoint in the cell
+  !! volumes: sum(h*n*S(phi)) = sum(h*S(n)*phi). On a uniform grid its
+  !! stencil [1,2,1]/4 cancels the alternating grid mode. Use S for both
+  !! the charge passed to Poisson and the potential acting on the ions.
+  pure subroutine transfer_cells(h, value, averaged)
+    real(dp), intent(in) :: h(:), value(:)
+    real(dp), intent(out) :: averaged(:)
+    real(dp) :: left, right
+    integer :: j, n
+    n = size(h)
+    left = value(1)
+    do j = 1, n - 1
+      right = (h(j)*value(j) + h(j + 1)*value(j + 1))/(h(j) + h(j + 1))
+      averaged(j) = (left + right)/2
+      left = right
+    end do
+    averaged(n) = (left + value(n))/2
+  end subroutine
+
   !> Advance from X=1. The exterior must include the undisturbed reservoir.
   !! A step cannot pass a requested output or exceed a half-cell acoustic
   !! transit. Markers of one origin must stay ordered. The two different
@@ -129,7 +150,7 @@ contains
     logical, intent(in), optional :: potential_weighted
     type(cold_sheet) :: s
     type(arrival_wake_result) :: a
-    real(dp), allocatable :: h(:), plus(:), minus(:), fp(:), fm(:), field(:), acc(:)
+    real(dp), allocatable :: h(:), plus(:), minus(:), fp(:), fm(:), source(:), phi(:), field(:), acc(:)
     real(dp) :: mach, u, n0, radius, limit, dx, x, factor, escaped, stretch, intervals
     integer :: nx, n, sub, m, j, k, step, count
     character(256) :: why, detail
@@ -164,8 +185,9 @@ contains
     if (minval(h) <= epsilon(1._dp)*faces_r(n + 1)*sub) return
     call initialize(s, faces_r, mach, sub)
     m = size(s%y)
-    allocate (plus(n), minus(n), fp(n), fm(n), field(n + 1), acc(m))
+    allocate (plus(n), minus(n), fp(n), fm(n), source(n), phi(n), field(n + 1), acc(m))
     allocate (result%potential_v(n, nx), result%field_v_m(n + 1, nx), result%escaped_column_m2(nx))
+    allocate (result%ion_source_m3(n, nx), result%ion_field_v_m(n + 1, nx))
     allocate (result%plus_density_m3(n, nx), result%minus_density_m3(n, nx))
     allocate (result%plus_flux_m2_s(n, nx), result%minus_flux_m2_s(n, nx))
     allocate (result%electron_density_m3(n, nx), result%inward_electron_m3(n, nx), result%electron_flux_m2_s(n, nx))
@@ -186,7 +208,9 @@ contains
           stretch = minval((s%y(2:) - s%y(:m - 1))/(s%z(2:) - s%z(:m - 1)))
           if (stretch <= 0 .or. .not. all(ieee_is_finite(s%y))) then
             status = SHEATH_NUMERICAL_FAILURE
-            write (detail, '(a,es16.8)') 'Cold ion trajectories of one origin lost ordering at X = ', x
+            k = minloc(s%y(2:) - s%y(:m - 1), dim=1)
+            write (detail, '(3(a,es16.8))') 'Cold ion trajectories of one origin lost ordering at X = ', x, &
+                ', Y = ', s%y(k), ', initial Y = ', s%z(k)
             message = trim(detail)
             return
           end if
@@ -195,7 +219,9 @@ contains
         end if
         call project(s, faces_r, plus, minus, fp, fm, escaped)
         result%max_mass_error = max(result%max_mass_error, abs(dot_product(h, plus + minus) + escaped - s%column)/s%column)
-        call solve_arrival_wake(wind, x, faces_r, a, status, why, n0*(plus + minus), &
+        call transfer_cells(h, plus + minus, source)
+        result%max_mass_error = max(result%max_mass_error, abs(dot_product(h, source) + escaped - s%column)/s%column)
+        call solve_arrival_wake(wind, x, faces_r, a, status, why, n0*source, &
             quadrature_order=quadrature_order, potential_weighted=potential_weighted)
         if (status /= SHEATH_OK) then
           write (detail, '(a,es16.8,a)') 'Electron response at X = ', x, ': '
@@ -203,9 +229,10 @@ contains
           return
         end if
         result%max_gauss_error = max(result%max_gauss_error, a%gauss_error)
-        ! Interior Poisson fluxes. The fixed outer marker is in the reservoir.
+        ! The fixed outer marker is in the undisturbed reservoir.
+        call transfer_cells(h, a%potential_v, phi)
         field(1) = 0
-        field(2:n) = 2*(a%potential_v(:n - 1) - a%potential_v(2:))/(radius*(h(:n - 1) + h(2:)))
+        field(2:n) = 2*(phi(:n - 1) - phi(2:))/(radius*(h(:n - 1) + h(2:)))
         field(n + 1) = 0
         do k = 1, m
           acc(k) = factor*interpolate_wake_field(s%y(k), faces_r, field)
@@ -215,7 +242,11 @@ contains
       ! Sample fluxes at a full step, after the second kick.
       if (j > 1) call project(s, faces_r, plus, minus, fp, fm, escaped)
       result%potential_v(:, j) = a%potential_v
-      result%field_v_m(:, j) = field
+      result%field_v_m(1, j) = 0
+      result%field_v_m(2:n, j) = 2*(a%potential_v(:n - 1) - a%potential_v(2:))/(radius*(h(:n - 1) + h(2:)))
+      result%field_v_m(n + 1, j) = 2*a%potential_v(n)/(radius*h(n))
+      result%ion_source_m3(:, j) = n0*source
+      result%ion_field_v_m(:, j) = field
       result%electron_density_m3(:, j) = a%electron_density_m3
       result%inward_electron_m3(:, j) = a%inward_electron_m3
       result%electron_flux_m2_s(:, j) = a%electron_flux_m2_s
