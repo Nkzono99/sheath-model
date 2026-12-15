@@ -14,7 +14,7 @@ WIND = FieldLineWind(1737.4e3, 8.7e6, 12., 468.e3)
 VTE = np.sqrt(QE * WIND.electron_temperature_ev / WIND.electron_mass_kg)
 
 
-def integrate_branches(x, y, psi, axis, moment=0, left=-np.inf, right=np.inf):
+def integrate_branches(x, y, psi, axis, moment=0, left=-np.inf, right=np.inf, *, speeds=None):
     """Integrate in laboratory velocity, using the energy at the reservoir."""
     c = WIND.speed_mps / VTE
     # Tangency means y - x*a = sqrt(1+a*a). Use the direct quadratic root.
@@ -36,10 +36,65 @@ def integrate_branches(x, y, psi, axis, moment=0, left=-np.inf, right=np.inf):
             return v**moment * np.exp(max(psi, 0.) - .5*upstream**2) / np.sqrt(2*np.pi)
         return quad(integrand, lo, hi, epsabs=1.e-30, epsrel=1.e-10)[0]
 
-    return np.array([branch(-np.inf, -d, -d), branch(-d, turn, -d), branch(max(b, turn), np.inf, b)])
+    if speeds is None:
+        return np.array([branch(-np.inf, -d, -d), branch(-d, turn, -d), branch(max(b, turn), np.inf, b)])
+    near, far = speeds
+    p = np.sqrt(2*max(0., psi-axis))
+    return np.array([branch(-np.inf, -d, -near), branch(d-2*near, p-near, -near),
+                     branch(max(b, far+p, far+d-near), np.inf, far)])
 
 
 class ArrivalTests(unittest.TestCase):
+    def test_potential_weighted_speeds_and_flux(self):
+        faces = 2.*np.linspace(0., 1., 401)**1.15
+        edges = np.array([-6., -2., -.3, 0., .16, 1.5, 6.])
+        for x in (1., 1.05, 1.25, 2., 3., 4.):
+            r = solve_arrival_wake(WIND, x, faces, velocity_edges_mps=edges*VTE, potential_weighted=True)
+            psi = r.potential_v/12
+            y = faces[1:]
+            a = (1-y*y)/(np.sqrt(x*x-1+y*y)+x*y)
+            speed = np.clip(WIND.speed_mps*a/VTE, 0., 40.)
+            drop = np.maximum(0., np.diff(np.r_[np.minimum(0., psi), 0.]))
+
+            def mean(i):
+                if drop[i:].sum() == 0.:
+                    return 0.
+                return np.average(speed[i:], weights=drop[i:])
+
+            for i in (28, 56, 110, 191, 310):
+                args = x, (faces[i]+faces[i+1])/2, psi[i], psi[0]
+                speeds = mean(i), mean(0)
+
+                def integrate(*args2, **kw):
+                    return integrate_branches(*args, *args2, speeds=speeds, **kw)*WIND.density_m3
+
+                direct, reflected, opposite = integrate()
+                n = direct+reflected+opposite
+                v = integrate(1).sum()/n
+                self.assertGreater(n, 0.)
+                np.testing.assert_allclose(
+                    [r.electron_density_m3[i]/n, r.reflected_electron_m3[i]/n, r.opposite_electron_m3[i]/n,
+                     r.inward_electron_m3[i]/n, r.electron_flux_m2_s[i]/(VTE*n), r.electron_temperature_ev[i]],
+                    [1., reflected/n, opposite/n, integrate(right=0.).sum()/n, v,
+                     12*(integrate(2).sum()/n-v*v)], atol=3.e-8, rtol=2.e-8)
+                bins = [integrate(left=l, right=h).sum() for l, h in zip(edges, edges[1:])]
+                np.testing.assert_allclose(r.electron_bins_m3[i]/n, np.array(bins)/n, atol=1.e-8)
+
+    def test_weighted_poisson_and_grid_refinement(self):
+        for x in (1., 1.01, 1.05, 1.5, 3., 4.):
+            faces = np.linspace(0., 2., 801)
+            r = solve_arrival_wake(WIND, x, faces, potential_weighted=True)
+            a = solve_arrival_wake(WIND, x, faces, ion_density_m3=r.ion_density_m3,
+                                   potential_weighted=True, quadrature_order=80)
+            b = solve_arrival_wake(WIND, x, np.linspace(0., 2., 1601), potential_weighted=True)
+            self.assertAlmostEqual(r.potential_v[:40].mean(), b.potential_v[:80].mean(), delta=.08)
+            np.testing.assert_allclose(r.potential_v, a.potential_v, atol=2.e-6)
+            h = np.diff(faces)*WIND.radius_m
+            field = np.r_[0., -2*np.diff(r.potential_v)/(h[:-1]+h[1:]), 2*r.potential_v[-1]/h[-1]]
+            charge = r.ion_density_m3-r.electron_density_m3
+            self.assertLess(max(abs(8.8541878128e-12*np.diff(field)/h/QE-charge))/WIND.density_m3, 1.e-9)
+            self.assertEqual(r.opposite_electron_m3.any(), x > 1)
+
     def test_velocity_support_moments_and_spectral_windows(self):
         faces = np.linspace(0., 2., 401)
         edges = np.array([-4., -2., -.3, 0., .16, 1.5, 4.])

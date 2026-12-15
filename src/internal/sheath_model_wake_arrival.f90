@@ -1,8 +1,8 @@
 ! SPDX-License-Identifier: MIT
 !> Approximate directional electron access on a newly open perpendicular line.
-!! The speed of a tangent to the absorbing circle is used twice: for the
-!! straight-line flight constraint and as a local estimate of the speed of
-!! a translating potential ramp. This is a closure, not a Vlasov evolution.
+!! Straight tangents limit flight speeds. The translating ramp speed can
+!! be estimated locally or averaged across the potential drop on one line.
+!! Both closures omit the actual history of the electric field.
 module sheath_model_wake_arrival
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   use, intrinsic :: iso_fortran_env, only: int64
@@ -26,6 +26,12 @@ module sheath_model_wake_arrival
     real(dp), allocatable :: inward_electron_m3(:), reflected_electron_m3(:), opposite_electron_m3(:)
     real(dp), allocatable :: electron_flux_m2_s(:), electron_temperature_ev(:)
     real(dp), allocatable :: electron_bins_m3(:, :)  ! (velocity interval, spatial cell)
+  end type
+
+  ! Speeds of the upper and lower ramps (positive magnitudes), approach
+  ! cutoffs in their frames, and offset for the lower transmission limit.
+  type :: ramps
+    real(dp) :: upper, lower, approach, opposite, offset
   end type
 
   type :: branch_integral
@@ -66,37 +72,76 @@ contains
     m%slope = m%slope + m%density
   end function
 
-  !> On the positive-Y half, the direct upper beam ends at -d. Electrons
-  !! turning before the axis occupy [-d,-d+p]. Start the lower beam at
-  !! max(b,-d+p), leaving the unfilled interval empty. The three velocity
-  !! intervals do not overlap. Reflected electrons may still have v<0.
-  pure subroutine moments(psi, axis, d, b, nodes, weights, ne, local, k, result, i, edges)
-    real(dp), intent(in) :: psi, axis, d, b, nodes(:), weights(:)
+  !> Approximate the ramp speed by a potential-drop weighted mean of
+  !! the inward tangent speeds. Integrate from outside to the observation
+  !! point for the upper stream and to the axis for the lower stream.
+  !! The nonlocal weights are lagged during each Newton step. Only the
+  !! retarding part of the potential contributes. In a flat region with
+  !! no external drop the speed is zero.
+  pure subroutine weighted_ramps(u, face_speed, d, b, ramp)
+    real(dp), intent(in) :: u(:), face_speed(:), d(:), b(:)
+    type(ramps), intent(out) :: ramp(:)
+    real(dp) :: drop, total, work, outer, inner
+    integer :: i
+    work = 0
+    total = 0
+    outer = 0
+    do i = size(u), 1, -1
+      inner = min(0._dp, u(i))
+      drop = max(0._dp, outer - inner)
+      work = work + face_speed(i)*drop
+      total = total + drop
+      ramp(i)%upper = min(d(i), work/max(tiny(1._dp), total))
+      ramp(i)%approach = d(i) - ramp(i)%upper
+      outer = inner
+    end do
+    do i = 1, size(u)
+      ! The opposite ray has to reach at least the axis. Impose the
+      ! stricter of the two geometric cuts in relative speed as well.
+      ramp(i)%lower = ramp(1)%upper
+      ramp(i)%opposite = max(ramp(i)%approach, b(i) - ramp(i)%lower)
+      if (b(i) >= absent) ramp(i)%opposite = absent
+      ramp(i)%offset = 0
+    end do
+  end subroutine
+
+  !> q is the speed relative to the relevant ramp. Upper arrivals have
+  !! u=-d-q; their returns have u=-d+q, up to the turning threshold p.
+  !! The lower component has u=b+q. Compare the two turning thresholds in
+  !! the laboratory frame (offset=d+b), or each in its own frame (offset=0).
+  !! Neither prescription counts the same velocity twice.
+  pure subroutine moments(psi, axis, ramp, nodes, weights, ne, local, k, result, i, edges)
+    real(dp), intent(in) :: psi, axis, nodes(:), weights(:)
+    type(ramps), intent(in) :: ramp
     real(dp), intent(out) :: ne, local, k
     type(arrival_wake_result), intent(inout), optional :: result
     integer, intent(in), optional :: i
     real(dp), intent(in), optional :: edges(:)
     type(branch_integral) :: direct, reflected, other, m
-    real(dp) :: p, start, end_q, turn, left, right, flux, second
+    real(dp) :: p, d, b, lo, hi, start, end_q, turn, left, right, flux, second
     integer :: j
+    d = ramp%upper
+    b = ramp%lower
+    lo = ramp%approach
+    hi = sqrt(lo**2 + qmax**2)
     p = sqrt(2*max(0._dp, psi - axis))
-    turn = min(qmax, p)
-    start = max(0._dp, p - d - b)
+    turn = min(hi, p)
+    start = max(ramp%opposite, p - ramp%offset)
     end_q = sqrt(start**2 + qmax**2)
-    direct = integrate(psi, d, -d, -1._dp, 0._dp, qmax, nodes, weights)
-    reflected = integrate(psi, d, -d, 1._dp, 0._dp, turn, nodes, weights)
+    direct = integrate(psi, d, -d, -1._dp, lo, hi, nodes, weights)
+    reflected = integrate(psi, d, -d, 1._dp, lo, turn, nodes, weights)
     other = integrate(psi, b, b, 1._dp, start, end_q, nodes, weights)
     ne = direct%density + reflected%density + other%density
     local = direct%slope + reflected%slope + other%slope
     ! Leibniz endpoint terms: d(ne) = local*d(psi) + k*d(psi-axis).
     k = 0
     if (p > 0) then
-      if (p < qmax .and. d < absent) k = phase(psi, d, p)
-      if (start > 0 .and. b < absent) k = k - phase(psi, b, start)
+      if (p > lo .and. p < hi .and. d < absent) k = phase(psi, d, p)
+      if (start > ramp%opposite .and. b < absent) k = k - phase(psi, b, start)
       k = k/p
     end if
     if (.not. present(result)) return
-    m = integrate(psi, d, -d, 1._dp, 0._dp, min(turn, d), nodes, weights)
+    m = integrate(psi, d, -d, 1._dp, lo, min(turn, d), nodes, weights)
     result%inward_electron_m3(i) = direct%density + m%density
     result%reflected_electron_m3(i) = reflected%density
     result%opposite_electron_m3(i) = other%density
@@ -111,9 +156,9 @@ contains
     do j = 1, size(edges) - 1
       left = edges(j)
       right = edges(j + 1)
-      m = integrate(psi, d, -d, -1._dp, max(0._dp, -d - right), min(qmax, -d - left), nodes, weights)
+      m = integrate(psi, d, -d, -1._dp, max(lo, -d - right), min(hi, -d - left), nodes, weights)
       result%electron_bins_m3(j, i) = m%density
-      m = integrate(psi, d, -d, 1._dp, max(0._dp, left + d), min(turn, right + d), nodes, weights)
+      m = integrate(psi, d, -d, 1._dp, max(lo, left + d), min(turn, right + d), nodes, weights)
       result%electron_bins_m3(j, i) = result%electron_bins_m3(j, i) + m%density
       m = integrate(psi, b, b, 1._dp, max(start, left - b), min(end_q, right - b), nodes, weights)
       result%electron_bins_m3(j, i) = result%electron_bins_m3(j, i) + m%density
@@ -144,12 +189,50 @@ contains
     u(1) = u(1) + alpha*step(1)
   end subroutine
 
+  !> In the weighted closure the endpoint terms are proportional to
+  !! (p-lo)_+ and -(p-hi)_+. Invert the piecewise monotone approximation
+  !! z = delta + a*(p-lo)_+ - b*(p-hi)_+ rather than jumping across
+  !! either kink. Here hi >= lo, a >= b >= 0 and p=sqrt(2*delta_+).
+  pure subroutine advance_weighted(u, ramp, k, regular, step)
+    real(dp), intent(inout) :: u(:)
+    type(ramps), intent(in) :: ramp(:)
+    real(dp), intent(in) :: k(:), regular(:), step(:)
+    real(dp) :: alpha, delta, p, lo, hi, a, b, z, rhs, t
+    integer :: i
+    alpha = min(.8_dp, 1/max(1._dp, maxval(step)))
+    do i = 2, size(u)
+      delta = u(i) - u(1)
+      p = sqrt(2*max(0._dp, delta))
+      lo = ramp(i)%approach
+      hi = ramp(i)%opposite
+      a = phase(u(i), ramp(i)%upper, max(p, lo))/regular(i)
+      b = phase(u(i), ramp(i)%lower, max(p, hi))/regular(i)
+      z = delta + a*max(0._dp, p - lo) - b*max(0._dp, p - hi) + &
+          alpha*(1 + k(i)/regular(i))*(step(i) - step(1))
+      if (z > .5_dp*lo**2) then
+        t = a
+        rhs = z + a*lo
+        if (z > .5_dp*hi**2 + a*(hi - lo)) then
+          t = max(0._dp, a - b)
+          rhs = rhs - b*hi
+        end if
+        if (t > 0) then
+          z = 2*(rhs/(t + sqrt(t*t + 2*max(0._dp, rhs))))**2
+        else
+          z = rhs
+        end if
+      end if
+      u(i) = u(1) + alpha*step(1) + z
+    end do
+    u(1) = u(1) + alpha*step(1)
+  end subroutine
+
   !> X>=1, perpendicular wind, Y>=0. Ions are supplied by the caller or
   !! independent cold fans. Maxwellian wind electrons only, no emission.
-  !! Zero field on the axis, zero potential at the last face. This local
+  !! Zero field on the axis, zero potential at the last face. This
   !! construction neither conserves flux in X nor updates the ion orbits.
   subroutine solve_arrival_wake(wind, x_r, faces_r, result, status, message, ion_density_m3, velocity_edges_mps, &
-      quadrature_order)
+      quadrature_order, potential_weighted)
     type(field_line_input), intent(in) :: wind
     real(dp), intent(in) :: x_r, faces_r(:)
     type(arrival_wake_result), intent(out) :: result
@@ -157,11 +240,16 @@ contains
     character(*), intent(out) :: message
     real(dp), intent(in), optional :: ion_density_m3(:), velocity_edges_mps(:)
     integer, intent(in), optional :: quadrature_order
+    logical, intent(in), optional :: potential_weighted
+    type(ramps), allocatable :: ramp(:)
+    real(dp), allocatable :: face_speed(:)
     real(dp), allocatable :: nodes(:), weights(:), edges(:), d(:), b(:), h(:), stencil(:), u(:)
     real(dp), allocatable :: ions(:), ne(:), slope(:), k(:), step(:), regular(:)
     real(dp) :: mach, c, vte, te, n0, y
     integer :: n, i, order, iteration, nv
-    logical :: ok
+    logical :: ok, weighted
+    weighted = .false.
+    if (present(potential_weighted)) weighted = potential_weighted
     call validate_field_wind(wind, status, message)
     if (status /= SHEATH_OK) return
     status = SHEATH_INVALID_ARGUMENT
@@ -199,6 +287,7 @@ contains
       allocate (edges(0))
     end if
     allocate (nodes(order), weights(order), stencil(0:n), ions(n), d(n), b(n), u(n), ne(n), slope(n), k(n), step(n), regular(n))
+    allocate (ramp(n), face_speed(n))
     call gauss_legendre_unit(order, nodes, weights)
     call wake_stencil(wind, h, .true., stencil)
     do i = 1, n
@@ -206,6 +295,8 @@ contains
       d(i) = min(absent, max(0._dp, -c*tangent_slope(x_r, y)))
       b(i) = absent
       if (x_r > 1) b(i) = min(absent, -c*tangent_slope(x_r, -y))
+      ramp(i) = ramps(d(i), b(i), 0._dp, 0._dp, d(i) + b(i))
+      if (weighted) face_speed(i) = min(absent, max(0._dp, -c*tangent_slope(x_r, faces_r(i + 1))))
       if (present(ion_density_m3)) then
         ions(i) = ion_density_m3(i)
       else
@@ -221,15 +312,20 @@ contains
     ions = ions/n0
     do iteration = 1, 80
       if (maxval(u) > log(huge(te)) - 10) return
+      if (weighted) call weighted_ramps(u, face_speed, d, b, ramp)
       do i = 1, n
-        call moments(u(i), u(1), d(i), b(i), nodes, weights, ne(i), slope(i), k(i))
+        call moments(u(i), u(1), ramp(i), nodes, weights, ne(i), slope(i), k(i))
       end do
       regular = slope + (stencil(:n - 1) + stencil(1:))/h
       if (any(regular <= 0)) return
       call wake_newton_step(h, stencil, u, ions, ne, slope, step, result%gauss_error, ok, k)
       if (.not. ok) return
       if (maxval(abs(step)) < 1.e-10_dp .and. result%gauss_error < 1.e-9_dp) exit
-      call advance(u, d, k, regular, step)
+      if (weighted) then
+        call advance_weighted(u, ramp, k, regular, step)
+      else
+        call advance(u, d, k, regular, step)
+      end if
     end do
     if (iteration > 80) return
     result%iterations = iteration
@@ -239,7 +335,7 @@ contains
     allocate (result%inward_electron_m3(n), result%reflected_electron_m3(n), result%opposite_electron_m3(n), &
         result%electron_flux_m2_s(n), result%electron_temperature_ev(n), result%electron_bins_m3(nv, n))
     do i = 1, n
-      call moments(u(i), u(1), d(i), b(i), nodes, weights, ne(i), slope(i), k(i), result, i, edges)
+      call moments(u(i), u(1), ramp(i), nodes, weights, ne(i), slope(i), k(i), result, i, edges)
     end do
     result%inward_electron_m3 = n0*result%inward_electron_m3
     result%reflected_electron_m3 = n0*result%reflected_electron_m3

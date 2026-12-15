@@ -98,17 +98,20 @@ class ArrivalWake:
 
 
 def solve_arrival_wake(wind: FieldLineWind, x_r: float, faces_r, *, ion_density_m3=None,
-                       velocity_edges_mps=None, quadrature_order=40) -> ArrivalWake:
+                       velocity_edges_mps=None, quadrature_order=40, potential_weighted=False) -> ArrivalWake:
     """Estimate a perpendicular, Maxwellian wake for X >= 1 on Y >= 0.
 
     The default ion supply superposes two independent cold fans. Provide
     one ion density per cell to compare electron closures at fixed ions.
     The first face is the symmetry plane. The last face is held at 0 V.
 
-    Straight tangents constrain the arrival speeds. The potential is
-    approximated locally by a ramp travelling at the tangent speed towards
-    the axis (stationary outside Y=1). The first cell sets the reflection
-    barrier. A positive potential uses a Boltzmann continuation from zero.
+    Straight tangents constrain the arrival speeds. By default each ramp
+    moves at the local tangent speed towards the axis. With potential_weighted,
+    average the front speed over the retarding potential drop up to the
+    sample (near side) or axis (far side). Apply the turning threshold in
+    each ramp frame. This uses the instantaneous profile, not particle paths.
+    The first cell sets the reflection barrier. A positive potential uses
+    a Boltzmann continuation from zero.
     No photoelectron history, ion feedback, trapping or flux conservation
     in X is imposed. Use this experimental estimate for comparison only.
     """
@@ -123,8 +126,9 @@ def solve_arrival_wake(wind: FieldLineWind, x_r: float, faces_r, *, ion_density_
     if nv:
         _count(n * nv)
     fn = bind("sm_arrival_wake", error_ptr, vec, ct.c_double, ct.c_int, vec, ct.c_bool, vec,
-              ct.c_int, vec, ct.c_int, _Sink)
-    data = _collect(fn, _params(wind), x_r, n, faces, supplied, ions, nv, edges, _count(quadrature_order))
+              ct.c_int, vec, ct.c_int, ct.c_bool, _Sink)
+    data = _collect(fn, _params(wind), x_r, n, faces, supplied, ions, nv, edges,
+                    _count(quadrature_order), potential_weighted)
     iterations, error = data.pop("diagnostics")
     data["electron_bins_m3"] = data.get("electron_bins_m3", np.empty(0)).reshape(n, nv)
     return ArrivalWake(**data, iterations=int(iterations), gauss_error=float(error))

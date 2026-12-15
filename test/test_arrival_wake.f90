@@ -32,6 +32,13 @@ program test_arrival_wake
   call solve_arrival_wake(w, 2._dp, faces, paired, status, message, plus + minus, quadrature_order=80)
   if (status /= SHEATH_OK) error stop 'paired solve'
   if (maxval(abs(r%potential_v - paired%potential_v)) > 1.e-6_dp) error stop 'quadrature'
+  call solve_arrival_wake(w, 3._dp, faces, r, status, message, velocity_edges_mps=edges, potential_weighted=.true.)
+  if (status /= SHEATH_OK .or. r%gauss_error > 1.e-9_dp) error stop 'weighted Poisson'
+  if (maxval(abs(r%electron_bins_m3(1, :) - r%inward_electron_m3)) > 1.e-8_dp*w%density_m3) error stop 'weighted inward'
+  if (maxval(abs(sum(r%electron_bins_m3, 1) - r%electron_density_m3)) > 1.e-8_dp*w%density_m3) error stop 'weighted bins'
+  call solve_arrival_wake(w, 1._dp, faces, paired, status, message, potential_weighted=.true.)
+  if (status /= SHEATH_OK) error stop 'weighted rear'
+  if (any(paired%opposite_electron_m3 /= 0)) error stop 'weighted flight constraint'
   call solve_arrival_wake(w, 1._dp, faces, r, status, message, plus(2:))
   if (status /= SHEATH_INVALID_ARGUMENT) error stop 'short density'
   call solve_arrival_wake(w, 1._dp, faces, r, status, message, velocity_edges_mps=edges(2:1:-1))

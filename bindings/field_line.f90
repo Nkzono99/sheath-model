@@ -209,10 +209,10 @@ contains
     call send('flux'//c_null_char, size(flux), flux)
   end subroutine
 
-  subroutine sm_arrival_wake(error, p, x, n, faces, supplied, ions, nv, edges, order, send) bind(c)
+  subroutine sm_arrival_wake(error, p, x, n, faces, supplied, ions, nv, edges, order, weighted, send) bind(c)
     type(error_info), intent(out) :: error
     integer(c_int), value :: n, nv, order
-    logical(c_bool), value :: supplied
+    logical(c_bool), value :: supplied, weighted
     real(c_double), value :: x
     real(c_double), intent(in) :: p(8), faces(n + 1), ions(*), edges(*)
     procedure(sink) :: send
@@ -222,7 +222,7 @@ contains
     character(256) :: message
     if (supplied) ion_density = ions(1:n)
     if (nv > 0) velocity_edges = edges(1:nv + 1)
-    call solve_arrival_wake(wind(p), x, faces, r, status, message, ion_density, velocity_edges, order)
+    call solve_arrival_wake(wind(p), x, faces, r, status, message, ion_density, velocity_edges, order, logical(weighted))
     call finish(error, status, message)
     if (status /= SHEATH_OK) return
     call send('potential_v'//c_null_char, n, r%potential_v)
