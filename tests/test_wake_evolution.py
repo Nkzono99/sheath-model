@@ -149,6 +149,41 @@ class TestWakeEvolution(unittest.TestCase):
         self.assertTrue(a.plus_density_m3[2, :10].any())
         self.assertLess(a.max_mass_error, 1.e-12)
 
+    def test_opening_state(self):
+        f = np.linspace(0., 2., 101)
+        f[1::2] += .003
+        v = -4.e5*np.maximum(1.-f, 0.)
+        n = WIND.density_m3*np.clip((f-.12)/.88, 0., 1.)**5
+        x = [1., 1.35]
+        # Exact cell integrals of linear density and the quadratic product n*v.
+        expected = .5*(n[:-1]+n[1:])
+        flux = expected*.5*(v[:-1]+v[1:]) + np.diff(n)*np.diff(v)/12.
+        for sub in (1, 5):
+            a = evolve_arrival_wake(WIND, x, f, max_step_r=.01, subdivisions=sub,
+                                    opening_density_m3=n, opening_velocity_mps=v, potential_weighted=True)
+            self.assertIsNone(a.front_y_r)
+            self.assertIsNone(a.front_velocity_mps)
+            np.testing.assert_allclose(a.plus_density_m3[0], expected, rtol=1.e-12)
+            np.testing.assert_allclose(a.plus_flux_m2_s[0], flux, rtol=1.e-12, atol=1.e-8)
+            self.assertFalse(a.minus_density_m3[0].any())
+            self.assertGreater(a.minus_density_m3[1, 0], 0.)
+            self.assertGreater(a.minus_flux_m2_s[1, 0], 0.)
+            self.assertLess(a.max_mass_error, 1.e-12)
+            self.assertLess(a.max_gauss_error, 1.e-9)
+
+    def test_opening_invalid(self):
+        f = np.linspace(0., 2., 61)
+        n = np.full_like(f, WIND.density_m3)
+        v = np.zeros_like(f)
+        for d, u in ((n, None), (None, v), (n[1:], v), (n, v[:-1]), (n, v[:, None]),
+                     (-n, v), (n, v+1.), (n*0., v), (np.r_[np.nan, n[1:]], v),
+                     (n, np.r_[np.inf, v[1:]])):
+            with self.assertRaises(ValueError):
+                evolve_arrival_wake(WIND, [1., 1.25], f, opening_density_m3=d, opening_velocity_mps=u)
+        with self.assertRaises(ValueError):
+            evolve_arrival_wake(WIND, [1., 1.25], f, opening_density_m3=n, opening_velocity_mps=v,
+                                front_debye_ratio=1.)
+
     def test_invalid(self):
         f = np.linspace(0., 2., 61)
         for x in ([1.], [1., 1.], [1., .9], [1., np.nan], [1.1, 1.2]):

@@ -9,6 +9,7 @@ program test_wake_evolution
   integer :: j
   character(256) :: message
   real(dp) :: f(161), x(3), n(160), total(3)
+  real(dp) :: initial(161), speed(161)
   w = field_line_input(1737.4e3_dp, 8.7e6_dp, 12._dp, 468.e3_dp)
   f = [(.0125_dp*j, j=0, 160)]
   x = [1._dp, 1.25_dp, 2._dp]
@@ -38,6 +39,17 @@ program test_wake_evolution
   if (abs(r%front_y_r(1) - .38222962032_dp) > 1.e-9_dp) error stop 'debye estimate'
   if (r%front_y_r(3) >= 0 .or. r%front_velocity_mps(1) >= 0) error stop 'front not moving across axis'
   if (any(r%plus_density_m3(:30, 1) /= 0)) error stop 'positive ions ahead of front'
+  initial = w%density_m3*min(1._dp, f)**4
+  speed = -1.e5_dp*max(0._dp, 1 - f)
+  call evolve_arrival_wake(w, x(:2), f, r, status, message, opening_density_m3=initial, opening_velocity_mps=speed)
+  if (status /= SHEATH_OK) error stop 'prescribed opening'
+  if (allocated(r%front_y_r)) error stop 'unexpected prescribed front'
+  if (maxval(abs((initial(2:) + initial(:160))/2 - r%plus_density_m3(:, 1))) > 1.e-7_dp) error stop 'opening mass'
+  if (r%minus_density_m3(1, 2) <= 0 .or. r%max_mass_error > 1.e-12_dp) error stop 'opening transfer'
+  call evolve_arrival_wake(w, x, f, r, status, message, opening_density_m3=initial)
+  if (status /= SHEATH_INVALID_ARGUMENT) error stop 'missing velocity'
+  call evolve_arrival_wake(w, x, f, r, status, message, opening_density_m3=initial(:160), opening_velocity_mps=speed)
+  if (status /= SHEATH_INVALID_ARGUMENT) error stop 'missing face'
   call evolve_arrival_wake(w, x, f, r, status, message, front_debye_ratio=-1._dp)
   if (status /= SHEATH_INVALID_ARGUMENT) error stop 'invalid front'
   call evolve_arrival_wake(w, x, f(:80), r, status, message)

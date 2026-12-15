@@ -238,19 +238,25 @@ contains
     call send('diagnostics'//c_null_char, 2, [real(r%iterations, dp), r%gauss_error])
   end subroutine
 
-  subroutine sm_evolve_arrival(error, p, nx, x, n, faces, step, sub, order, weighted, finite_front, ratio, send) bind(c)
+  subroutine sm_evolve_arrival(error, p, nx, x, n, faces, step, sub, order, weighted, finite_front, ratio, &
+      supplied, density, velocity, send) bind(c)
     type(error_info), intent(out) :: error
     integer(c_int), value :: nx, n, sub, order
-    logical(c_bool), value :: weighted, finite_front
+    logical(c_bool), value :: weighted, finite_front, supplied
     real(c_double), value :: step, ratio
-    real(c_double), intent(in) :: p(8), x(nx), faces(n + 1)
+    real(c_double), intent(in) :: p(8), x(nx), faces(n + 1), density(*), velocity(*)
     procedure(sink) :: send
     type(arrival_evolution) :: r
-    real(dp), allocatable :: front
+    real(dp), allocatable :: front, initial_density(:), initial_velocity(:)
     integer(i32) :: status
     character(256) :: message
     if (finite_front) front = ratio
-    call evolve_arrival_wake(wind(p), x, faces, r, status, message, step, sub, order, logical(weighted), front)
+    if (supplied) then
+      initial_density = density(1:n + 1)
+      initial_velocity = velocity(1:n + 1)
+    end if
+    call evolve_arrival_wake(wind(p), x, faces, r, status, message, step, sub, order, logical(weighted), front, &
+        initial_density, initial_velocity)
     call finish(error, status, message)
     if (status /= SHEATH_OK) return
     call send('potential_v'//c_null_char, n*nx, r%potential_v)

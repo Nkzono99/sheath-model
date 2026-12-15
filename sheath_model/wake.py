@@ -187,8 +187,9 @@ class ArrivalEvolution:
 
 
 def evolve_arrival_wake(wind: FieldLineWind, x_r, faces_r, *, max_step_r=.005, subdivisions=4,
-                        quadrature_order=40, potential_weighted=False, front_debye_ratio=None) -> ArrivalEvolution:
-    """Start with a cold simple wave at X=1 and advance both sides in one field.
+                        quadrature_order=40, potential_weighted=False, front_debye_ratio=None,
+                        opening_density_m3=None, opening_velocity_mps=None) -> ArrivalEvolution:
+    """Advance cold ions from both sides in one field, starting at X=1.
 
     Provide increasing output X from 1 and a fixed positive half-grid from
     zero to the unperturbed reservoir beyond the final fan head. Assume
@@ -203,20 +204,37 @@ def evolve_arrival_wake(wind: FieldLineWind, x_r, faces_r, *, max_step_r=.005, s
     arrays follow the +Y leading marker at each X, even after crossing zero.
     This is an estimate of the initial support, not a moving cutoff.
 
+    To transfer an opening state instead, provide opening_density_m3 and
+    opening_velocity_mps together, without front_debye_ratio. Give the
+    upper stream's nonnegative density and signed speed at every face
+    (including the axis), with positive density and zero speed at the far
+    edge. Both are interpolated linearly, then mirrored to the other side.
+    Use an ordered velocity profile even in empty regions. Projecting a
+    velocity distribution onto one cold stream discards its spread.
+
     solve_arrival_wake supplies the potential at every step. Its electron
     moment still need not obey particle continuity. This experimental
-    approximation omits temperature of each ion beam, pre-opening history,
+    approximation omits temperature of each ion beam, electron history,
     electron trapping and shock physics. Check space and step sensitivity.
     """
     x, faces = vector(x_r), vector(faces_r)
     nx, n, sub = _count(x.size), _count(faces.size - 1), _count(subdivisions)
     _count(nx * (n + 1))
     _count(sub * n + 1)
+    supplied = opening_density_m3 is not None
+    if supplied != (opening_velocity_mps is not None):
+        raise ValueError("Supply both density and velocity at opening")
+    if supplied:
+        density, velocity = vector(opening_density_m3), vector(opening_velocity_mps)
+        if density.size != faces.size or velocity.size != faces.size:
+            raise ValueError("Opening ion arrays must match the grid faces")
+    else:
+        density = velocity = np.empty(0)
     fn = bind("sm_evolve_arrival", error_ptr, vec, ct.c_int, vec, ct.c_int, vec, ct.c_double,
-              ct.c_int, ct.c_int, ct.c_bool, ct.c_bool, ct.c_double, _Sink)
+              ct.c_int, ct.c_int, ct.c_bool, ct.c_bool, ct.c_double, ct.c_bool, vec, vec, _Sink)
     data = _collect(fn, _params(wind), nx, x, n, faces, max_step_r, sub, _count(quadrature_order),
                     potential_weighted, front_debye_ratio is not None,
-                    0. if front_debye_ratio is None else front_debye_ratio)
+                    0. if front_debye_ratio is None else front_debye_ratio, supplied, density, velocity)
     steps, stretch, gauss, mass = data.pop("diagnostics")
     for name in data:
         if name not in ("escaped_column_m2", "front_y_r", "front_velocity_mps"):

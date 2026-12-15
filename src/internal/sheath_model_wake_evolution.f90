@@ -63,10 +63,12 @@ contains
     front = (lo + hi)/2
   end function
 
-  subroutine initialize(sheet, faces, mach, sub, front)
+  subroutine initialize(sheet, faces, mach, sub, front, wind, density, velocity)
     type(cold_sheet), intent(out) :: sheet
     real(dp), intent(in) :: faces(:), mach, front
     integer, intent(in) :: sub
+    type(field_line_input), intent(in) :: wind
+    real(dp), intent(in), optional :: density(:), velocity(:)
     integer :: i, k, m, skip
     real(dp) :: ell, d
     m = (size(faces) - 1)*sub + 1
@@ -85,17 +87,30 @@ contains
     end do
     sheet%z(m) = faces(size(faces))
     sheet%z(1) = front
-    if (front == 0) then
+    if (present(density)) then
+      ! A prescribed state is specified at the grid faces. Subdividing
+      ! its linear segments preserves both mass and integrated flux.
+      do k = 1, m - 1
+        i = (k - 1)/sub + 1
+        d = real(mod(k - 1, sub), dp)/sub
+        sheet%rho(k) = ((1 - d)*density(i) + d*density(i + 1))/wind%density_m3
+        sheet%v(k) = ((1 - d)*velocity(i) + d*velocity(i + 1))/wind%speed_mps
+      end do
+      sheet%rho(m) = density(size(faces))/wind%density_m3
+      sheet%v(m) = 0
+    else
       ! No finite velocity at z=0. Start where exp(ell) underflows.
-      d = 749/mach
-      sheet%z(1) = min(.5_dp*sheet%z(2), 1/(sqrt(1 + d*d) + d))
+      if (front == 0) then
+        d = 749/mach
+        sheet%z(1) = min(.5_dp*sheet%z(2), 1/(sqrt(1 + d*d) + d))
+      end if
+      do k = 1, m
+        ell = log_density(mach, 1._dp, sheet%z(k))
+        sheet%rho(k) = exp(ell)
+        sheet%v(k) = ell/mach
+      end do
     end if
     sheet%y = sheet%z
-    do k = 1, m
-      ell = log_density(mach, 1._dp, sheet%z(k))
-      sheet%rho(k) = exp(ell)
-      sheet%v(k) = ell/mach
-    end do
     sheet%column = sum((sheet%z(2:) - sheet%z(:m - 1))*(sheet%rho(2:) + sheet%rho(:m - 1)))/2
   end subroutine
 
@@ -180,14 +195,18 @@ contains
   !! A step cannot pass a requested output or exceed a half-cell acoustic
   !! transit. Markers of one origin must stay ordered. The two different
   !! origins are allowed to pass through each other without collisions.
+  !! To transfer a known opening state, supply the upper density and signed
+  !! parallel speed at all faces. Both are piecewise linear. The opposite
+  !! side follows by reflection. The outer marker must remain stationary.
   subroutine evolve_arrival_wake(wind, x_r, faces_r, result, status, message, max_step_r, subdivisions, &
-      quadrature_order, potential_weighted, front_debye_ratio)
+      quadrature_order, potential_weighted, front_debye_ratio, opening_density_m3, opening_velocity_mps)
     type(field_line_input), intent(in) :: wind
     real(dp), intent(in) :: x_r(:), faces_r(:)
     type(arrival_evolution), intent(out) :: result
     integer(i32), intent(out) :: status
     character(*), intent(out) :: message
     real(dp), intent(in), optional :: max_step_r, front_debye_ratio
+    real(dp), intent(in), optional :: opening_density_m3(:), opening_velocity_mps(:)
     integer, intent(in), optional :: subdivisions, quadrature_order
     logical, intent(in), optional :: potential_weighted
     type(cold_sheet) :: s
@@ -226,7 +245,15 @@ contains
     if (limit < (x_r(nx) - 1)/real(huge(n) - nx, dp)) return
     if (minval(h) <= epsilon(1._dp)*faces_r(n + 1)*sub) return
     front = 0
-    if (present(front_debye_ratio)) then
+    message = 'Provide both opening ion density and velocity, without a simple-wave front.'
+    if (present(opening_density_m3) .neqv. present(opening_velocity_mps)) return
+    if (present(opening_density_m3)) then
+      if (present(front_debye_ratio)) return
+      message = 'Provide finite ion data on all faces, nonnegative density, and a populated, stationary outer edge.'
+      if (size(opening_density_m3) /= n + 1 .or. size(opening_velocity_mps) /= n + 1) return
+      if (.not. all(ieee_is_finite(opening_density_m3)) .or. .not. all(ieee_is_finite(opening_velocity_mps))) return
+      if (any(opening_density_m3 < 0) .or. opening_density_m3(n + 1) <= 0 .or. opening_velocity_mps(n + 1) /= 0) return
+    else if (present(front_debye_ratio)) then
       message = 'Specify a positive Debye-to-gradient ratio with a crossing inside the initial fan.'
       if (.not. ieee_is_finite(front_debye_ratio)) return
       if (front_debye_ratio <= 0) return
@@ -234,7 +261,10 @@ contains
       if (front <= 0) return
       allocate (result%front_y_r(nx), result%front_velocity_mps(nx))
     end if
-    call initialize(s, faces_r, mach, sub, front)
+    call initialize(s, faces_r, mach, sub, front, wind, opening_density_m3, opening_velocity_mps)
+    message = 'The initial ion column must be finite and positive.'
+    if (.not. ieee_is_finite(s%column)) return
+    if (s%column <= 0) return
     m = size(s%y)
     allocate (plus(n), minus(n), fp(n), fm(n), source(n), phi(n), field(n + 1), acc(m))
     allocate (result%potential_v(n, nx), result%field_v_m(n + 1, nx), result%escaped_column_m2(nx))
