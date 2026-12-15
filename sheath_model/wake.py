@@ -155,9 +155,9 @@ class ArrivalEvolution:
 
     Arrays have shape (X, cell) except the fields (X, face), the optional
     front trajectory and the column outside the mesh, both (X,).
-    The source for Poisson,
-    ion_source_m3, averages the sum of the two cell densities to faces by
-    volume and back. field_v_m is the Poisson field. ion_field_v_m uses
+    The source for Poisson, ion_source_m3, averages the sum of the two
+    cell densities to faces by volume and back for the requested number
+    of passes. field_v_m is the Poisson field. ion_field_v_m uses
     the same averaging on the potential before differentiation and vanishes
     at both the symmetry plane and the fixed outer marker. Reservoir tags
     and signed particle fluxes use the WakeIonFans convention. max_mass_error
@@ -195,7 +195,7 @@ class ArrivalEvolution:
 def evolve_arrival_wake(wind: FieldLineWind, x_r, faces_r, *, max_step_r=.005, subdivisions=4,
                         quadrature_order=40, potential_weighted=False, front_debye_ratio=None,
                         opening_density_m3=None, opening_velocity_mps=None,
-                        allow_folds=False) -> ArrivalEvolution:
+                        allow_folds=False, transfer_passes=1) -> ArrivalEvolution:
     """Advance cold ions from both sides in one field, starting at X=1.
 
     Provide increasing output X from 1 and a fixed positive half-grid from
@@ -206,6 +206,13 @@ def evolve_arrival_wake(wind: FieldLineWind, x_r, faces_r, *, max_step_r=.005, s
     by default. With allow_folds=True each folded segment keeps its mass,
     orientation and velocities. Segments cross without collisions. Check
     the sensitivity to marker count and field resolution near any fold.
+
+    transfer_passes is the positive number of volume-weighted averages
+    applied to the ion density before solving for the potential, and to
+    that potential before computing the ion force. On a uniform grid of
+    spacing h, each has interior RMS width h*sqrt(transfer_passes/2).
+    Quadruple this count when halving h to compare at fixed smoothing
+    length. This is a numerical diagnostic, not a plasma length scale.
 
     The default extrapolates the simple wave to the axis. With a positive
     front_debye_ratio, remove the initial tail where lambda_D / L_n exceeds
@@ -241,10 +248,11 @@ def evolve_arrival_wake(wind: FieldLineWind, x_r, faces_r, *, max_step_r=.005, s
     else:
         density = velocity = np.empty(0)
     fn = bind("sm_evolve_arrival", error_ptr, vec, ct.c_int, vec, ct.c_int, vec, ct.c_double,
-              ct.c_int, ct.c_int, ct.c_bool, ct.c_bool, ct.c_double, ct.c_bool, vec, vec, ct.c_bool, _Sink)
+              ct.c_int, ct.c_int, ct.c_bool, ct.c_bool, ct.c_double, ct.c_bool, vec, vec, ct.c_bool, ct.c_int, _Sink)
     data = _collect(fn, _params(wind), nx, x, n, faces, max_step_r, sub, _count(quadrature_order),
                     potential_weighted, front_debye_ratio is not None,
-                    0. if front_debye_ratio is None else front_debye_ratio, supplied, density, velocity, allow_folds)
+                    0. if front_debye_ratio is None else front_debye_ratio, supplied, density, velocity, allow_folds,
+                    _count(transfer_passes))
     steps, stretch, gauss, mass, fold, inverted = data.pop("diagnostics")
     for name in data:
         if name not in ("escaped_column_m2", "front_y_r", "front_velocity_mps"):

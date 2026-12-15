@@ -239,9 +239,9 @@ contains
   end subroutine
 
   subroutine sm_evolve_arrival(error, p, nx, x, n, faces, step, sub, order, weighted, finite_front, ratio, &
-      supplied, density, velocity, allow_folds, send) bind(c)
+      supplied, density, velocity, allow_folds, passes, send) bind(c)
     type(error_info), intent(out) :: error
-    integer(c_int), value :: nx, n, sub, order
+    integer(c_int), value :: nx, n, sub, order, passes
     logical(c_bool), value :: weighted, finite_front, supplied, allow_folds
     real(c_double), value :: step, ratio
     real(c_double), intent(in) :: p(8), x(nx), faces(n + 1), density(*), velocity(*)
@@ -256,7 +256,7 @@ contains
       initial_velocity = velocity(1:n + 1)
     end if
     call evolve_arrival_wake(wind(p), x, faces, r, status, message, step, sub, order, logical(weighted), front, &
-        initial_density, initial_velocity, logical(allow_folds))
+        initial_density, initial_velocity, logical(allow_folds), passes)
     call finish(error, status, message)
     if (status /= SHEATH_OK) return
     call send('potential_v'//c_null_char, n*nx, r%potential_v)

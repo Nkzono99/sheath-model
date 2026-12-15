@@ -263,19 +263,25 @@ contains
   !! volumes: sum(h*n*S(phi)) = sum(h*S(n)*phi). On a uniform grid its
   !! stencil [1,2,1]/4 cancels the alternating grid mode. Use S for both
   !! the charge passed to Poisson and the potential acting on the ions.
-  pure subroutine transfer_cells(h, value, averaged)
+  !! Each pass adds h**2/2 to the variance of the interior averaging
+  !! kernel on a uniform grid. Apply equal powers for charge and force.
+  pure subroutine transfer_cells(h, value, passes, averaged)
     real(dp), intent(in) :: h(:), value(:)
+    integer, intent(in) :: passes
     real(dp), intent(out) :: averaged(:)
     real(dp) :: left, right
-    integer :: j, n
+    integer :: j, n, k
     n = size(h)
-    left = value(1)
-    do j = 1, n - 1
-      right = (h(j)*value(j) + h(j + 1)*value(j + 1))/(h(j) + h(j + 1))
-      averaged(j) = (left + right)/2
-      left = right
+    averaged = value
+    do k = 0, passes - 1
+      left = averaged(1)
+      do j = 1, n - 1
+        right = (h(j)*averaged(j) + h(j + 1)*averaged(j + 1))/(h(j) + h(j + 1))
+        averaged(j) = (left + right)/2
+        left = right
+      end do
+      averaged(n) = (left + averaged(n))/2
     end do
-    averaged(n) = (left + value(n))/2
   end subroutine
 
   !> Advance from X=1. The exterior must include the undisturbed reservoir.
@@ -285,8 +291,11 @@ contains
   !! To transfer a known opening state, supply the upper density and signed
   !! parallel speed at all faces. Both are piecewise linear. The opposite
   !! side follows by reflection. The outer marker must remain stationary.
+  !! transfer_passes defaults to one. To compare at fixed RMS averaging
+  !! length away from the ends, quadruple it when halving a uniform mesh.
   subroutine evolve_arrival_wake(wind, x_r, faces_r, result, status, message, max_step_r, subdivisions, &
-      quadrature_order, potential_weighted, front_debye_ratio, opening_density_m3, opening_velocity_mps, allow_folds)
+      quadrature_order, potential_weighted, front_debye_ratio, opening_density_m3, opening_velocity_mps, &
+      allow_folds, transfer_passes)
     type(field_line_input), intent(in) :: wind
     real(dp), intent(in) :: x_r(:), faces_r(:)
     type(arrival_evolution), intent(out) :: result
@@ -294,14 +303,14 @@ contains
     character(*), intent(out) :: message
     real(dp), intent(in), optional :: max_step_r, front_debye_ratio
     real(dp), intent(in), optional :: opening_density_m3(:), opening_velocity_mps(:)
-    integer, intent(in), optional :: subdivisions, quadrature_order
+    integer, intent(in), optional :: subdivisions, quadrature_order, transfer_passes
     logical, intent(in), optional :: potential_weighted, allow_folds
     logical :: multistream
     type(cold_sheet) :: s
     type(arrival_wake_result) :: a
     real(dp), allocatable :: h(:), plus(:), minus(:), fp(:), fm(:), source(:), phi(:), field(:), acc(:)
     real(dp) :: mach, u, n0, radius, limit, dx, x, factor, escaped, stretch, intervals, front, inverted
-    integer :: nx, n, sub, m, j, k, step, count
+    integer :: nx, n, sub, m, j, k, step, count, passes
     character(256) :: why, detail
     call validate_field_wind(wind, status, message)
     if (status /= SHEATH_OK) return
@@ -313,6 +322,10 @@ contains
     factor = qe*radius/(wind%ion_mass_kg*u**2)
     multistream = .false.
     if (present(allow_folds)) multistream = allow_folds
+    passes = 1
+    if (present(transfer_passes)) passes = transfer_passes
+    message = 'Use a positive number of paired transfer passes.'
+    if (passes < 1) return
     nx = size(x_r)
     n = size(faces_r) - 1
     message = 'Use increasing X starting at 1, and supersonic perpendicular wind.'
@@ -402,7 +415,7 @@ contains
         end if
         call project(s, faces_r, plus, minus, fp, fm, escaped, stretch <= 0)
         result%max_mass_error = max(result%max_mass_error, abs(dot_product(h, plus + minus) + escaped - s%column)/s%column)
-        call transfer_cells(h, plus + minus, source)
+        call transfer_cells(h, plus + minus, passes, source)
         result%max_mass_error = max(result%max_mass_error, abs(dot_product(h, source) + escaped - s%column)/s%column)
         call solve_arrival_wake(wind, x, faces_r, a, status, why, n0*source, &
             quadrature_order=quadrature_order, potential_weighted=potential_weighted)
@@ -413,7 +426,7 @@ contains
         end if
         result%max_gauss_error = max(result%max_gauss_error, a%gauss_error)
         ! The fixed outer marker is in the undisturbed reservoir.
-        call transfer_cells(h, a%potential_v, phi)
+        call transfer_cells(h, a%potential_v, passes, phi)
         field(1) = 0
         field(2:n) = 2*(phi(:n - 1) - phi(2:))/(radius*(h(:n - 1) + h(2:)))
         field(n + 1) = 0

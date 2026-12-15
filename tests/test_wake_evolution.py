@@ -235,6 +235,33 @@ class TestWakeEvolution(unittest.TestCase):
         for key, value in vars(a).items():
             np.testing.assert_equal(getattr(b, key), value)
 
+    def test_equal_charge_and_force_width(self):
+        # Construct cell-to-face weights independently for an unequal mesh.
+        f = np.linspace(0., 2., 81)
+        f[1::2] += .003
+        h = np.diff(f)
+        c = .5*(f[1:] + f[:-1])
+        faces = np.zeros((f.size, h.size))
+        faces[0, 0] = faces[-1, -1] = 1.
+        for i in range(1, h.size):
+            faces[i, i-1:i+1] = h[i-1:i+1]/(h[i-1] + h[i])
+        one = .5*(faces[:-1] + faces[1:])
+        x = [1., 1.04]
+        for count in (1, 2, 4):
+            r = evolve_arrival_wake(WIND, x, f, transfer_passes=count)
+            kernel = np.linalg.matrix_power(one, count)
+            density = r.plus_density_m3 + r.minus_density_m3
+            source = density @ kernel.T
+            phi = r.potential_v @ kernel.T
+            field = -np.diff(phi, axis=1)/(np.diff(c)*WIND.radius_m)
+            np.testing.assert_allclose(r.ion_source_m3, source, rtol=1.e-12)
+            np.testing.assert_allclose(r.ion_field_v_m[:, 1:-1], field, atol=1.e-15)
+            np.testing.assert_allclose(source @ h, density @ h, rtol=1.e-13)
+            np.testing.assert_allclose((density*phi) @ h, (source*r.potential_v) @ h, rtol=1.e-13)
+            if count == 1:
+                default = evolve_arrival_wake(WIND, x, f)
+                np.testing.assert_array_equal(default.potential_v, r.potential_v)
+
     def test_invalid(self):
         f = np.linspace(0., 2., 61)
         for x in ([1.], [1., 1.], [1., .9], [1., np.nan], [1.1, 1.2]):
@@ -244,6 +271,7 @@ class TestWakeEvolution(unittest.TestCase):
             with self.assertRaises(ValueError):
                 evolve_arrival_wake(WIND, [1., 2.], grid)
         for kw in (dict(subdivisions=0), dict(subdivisions=1<<30), dict(max_step_r=0.),
+                   dict(transfer_passes=0), dict(transfer_passes=-1), dict(transfer_passes=1<<32),
                    dict(front_debye_ratio=0.), dict(front_debye_ratio=-1.), dict(front_debye_ratio=1.e-10),
                    dict(front_debye_ratio=np.nan), dict(front_debye_ratio=np.inf),
                    dict(max_step_r=1.e-30), dict(max_step_r=np.nan), dict(quadrature_order=5)):
