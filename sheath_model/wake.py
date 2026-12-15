@@ -154,6 +154,40 @@ def trace_wake_electrons(wind: FieldLineWind, x_r, y_r, field_v_m, sample_y_r, v
 
 
 @dataclass(frozen=True)
+class WakeBeamModes:
+    """Positive-frequency slow beam branch for each requested k lambda_D.
+
+    With exp(i k y - i omega t), a positive growth rate denotes temporal
+    growth. residual is abs((k lambda_D)**2 * epsilon_L) / (1+(k lambda_D)**2).
+    """
+
+    wavelength_m: np.ndarray
+    frequency_rad_s: np.ndarray
+    growth_rate_per_s: np.ndarray
+    residual: np.ndarray
+
+
+def solve_wake_beam_modes(wind: FieldLineWind, local_density_m3: float, beam_speed_mps: float,
+                          ion_temperature_ev: float, k_lambda) -> WakeBeamModes:
+    """Continue the slow electrostatic mode of two equal supersonic beams.
+
+    The electrons are locally Maxwellian at wind.electron_temperature_ev.
+    Each ion beam has half the local density, parallel drift +/-beam_speed_mps
+    and the given parallel temperature. Zero selects cold ions. k_lambda is
+    a vector of positive parallel wavenumbers times the local electron Debye
+    length. The model is homogeneous and collisionless. It follows just one
+    branch, starting from the cold-ion Boltzmann-electron root. Its growth
+    does not establish shock formation, and its damping does not establish
+    stability against other modes.
+    """
+    k = vector(k_lambda)
+    fn = bind("sm_wake_beam_modes", error_ptr, vec, ct.c_double, ct.c_double, ct.c_double,
+              ct.c_int, vec, _Sink)
+    return WakeBeamModes(**_collect(fn, _params(wind), local_density_m3, beam_speed_mps,
+                                    ion_temperature_ev, _count(k.size), k))
+
+
+@dataclass(frozen=True)
 class KineticLine:
     """Profiles indexed by X, then Y, then velocity. Bins contain densities.
 

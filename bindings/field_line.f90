@@ -240,6 +240,24 @@ contains
     call send('phase_density_s_m4'//c_null_char, ns*nv, r%phase_density_s_m4)
   end subroutine
 
+  subroutine sm_wake_beam_modes(error, p, density, speed, temp, n, k, send) bind(c)
+    type(error_info), intent(out) :: error
+    integer(c_int), value :: n
+    real(c_double), value :: density, speed, temp
+    real(c_double), intent(in) :: p(8), k(n)
+    procedure(sink) :: send
+    type(wake_beam_modes) :: r
+    integer(i32) :: status
+    character(256) :: message
+    call solve_wake_beam_modes(wind(p), density, speed, temp, k, r, status, message)
+    call finish(error, status, message)
+    if (status /= SHEATH_OK) return
+    call send('wavelength_m'//c_null_char, n, r%wavelength_m)
+    call send('frequency_rad_s'//c_null_char, n, r%frequency_rad_s)
+    call send('growth_rate_per_s'//c_null_char, n, r%growth_rate_per_s)
+    call send('residual'//c_null_char, n, r%residual)
+  end subroutine
+
   subroutine sm_kinetic_line(error, p, n, x, bins, opts, sonic, moving, send) bind(c)
     type(error_info), intent(out) :: error
     integer(c_int), value :: n, bins
