@@ -36,18 +36,33 @@ def solve_wake_response(wind: FieldLineWind, faces_r, ion_density_m3, *, symmetr
                                    electron_kappa, cutoff_ev))
 
 
-def wake_ion_fans(wind: FieldLineWind, x_r: float, y_r, *, tilt_rad=0.):
-    """Independent cold ion densities (m^-3) from +B and -B, for X > 1.
+@dataclass(frozen=True)
+class WakeIonFans:
+    """Cold ion supply by reservoir. Both fluxes are signed along +B.
+
+    The plus side is the reservoir at positive Y, even for ions moving
+    towards negative Y. Flux divided by nonzero density is the corresponding
+    mean parallel velocity in the body frame.
+    """
+
+    plus_density_m3: np.ndarray
+    minus_density_m3: np.ndarray
+    plus_flux_m2_s: np.ndarray
+    minus_flux_m2_s: np.ndarray
+
+
+def wake_ion_fans(wind: FieldLineWind, x_r: float, y_r, *, tilt_rad=0.) -> WakeIonFans:
+    """Independent cold ion densities and particle fluxes from +B and -B, for X > 1.
 
     X is along the perpendicular flow. Tilt is signed from perpendicular
-    towards +B. These are supplies before beam interaction.
+    towards +B. Each fan satisfies continuity with the upstream perpendicular
+    speed. The streams are superposed without a common momentum update.
     """
     y = np.asarray(y_r, float, order="C")
     if y.ndim != 1:
         raise ValueError("Expected one-dimensional field-aligned positions")
     fn = bind("sm_wake_ion_fans", error_ptr, vec, ct.c_double, ct.c_int, vec, ct.c_double, _Sink)
-    data = _collect(fn, _params(wind), x_r, _count(y.size), y, tilt_rad)
-    return data["plus"], data["minus"]
+    return WakeIonFans(**_collect(fn, _params(wind), x_r, _count(y.size), y, tilt_rad))
 
 
 def wake_continuity_flux(speed_mps: float, x_r, faces_r, density_m3) -> np.ndarray:

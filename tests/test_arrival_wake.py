@@ -139,7 +139,8 @@ class ArrivalTests(unittest.TestCase):
         h = np.diff(faces) * WIND.radius_m
         y = (faces[1:]+faces[:-1])/2
         for x in (1.005, 1.25, 1.5, 2., 4.):
-            a, b = wake_ion_fans(WIND, x, y)
+            fans = wake_ion_fans(WIND, x, y)
+            a, b = fans.plus_density_m3, fans.minus_density_m3
             r = solve_arrival_wake(WIND, x, faces)
             p = solve_arrival_wake(WIND, x, faces, ion_density_m3=a+b, quadrature_order=80)
             self.assertEqual(r.electron_bins_m3.shape, (len(y), 0))

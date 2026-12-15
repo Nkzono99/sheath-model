@@ -10,34 +10,48 @@ module sheath_model_wake
   private
   public :: solve_wake_response, wake_ion_fans, wake_continuity_flux, wake_newton_step, wake_stencil
 
+  !> Sources are labelled by reservoir, not by the sign of the velocity.
+  !! Both number fluxes are signed along +B, in the body frame.
+  type, public :: wake_ion_fan_result
+    real(dp), allocatable :: plus_density_m3(:), minus_density_m3(:)
+    real(dp), allocatable :: plus_flux_m2_s(:), minus_flux_m2_s(:)
+  end type
+
 contains
   !> Two independent cold simple waves in the B, U_perp plane.
   !! X measured along U_perp, Y along B. Positive tilt towards +B.
-  !! Only the ion supply is modelled. The time origin is the front tangent.
-  subroutine wake_ion_fans(wind, x_r, y_r, tilt_rad, plus_m3, minus_m3, status, message)
+  !! Fluxes obey continuity for each unperturbed simple wave. The two
+  !! streams do not respond to each other's field in this approximation.
+  subroutine wake_ion_fans(wind, x_r, y_r, tilt_rad, fans, status, message)
     type(field_line_input), intent(in) :: wind
     real(dp), intent(in) :: x_r, y_r(:), tilt_rad
-    real(dp), intent(out) :: plus_m3(size(y_r)), minus_m3(size(y_r))
+    type(wake_ion_fan_result), intent(out) :: fans
     integer(i32), intent(out) :: status
     character(*), intent(out) :: message
-    real(dp) :: mach, cross, along, a, b, z
-    integer :: j
+    real(dp) :: cs, mach, cross, along, a, b
+    integer :: j, n
     call validate_field_wind(wind, status, message)
     if (status /= SHEATH_OK) return
     status = SHEATH_INVALID_ARGUMENT
     message = 'Open fans require X > 1 and supersonic perpendicular wind.'
     if (.not. all(ieee_is_finite([x_r, tilt_rad])) .or. size(y_r) == 0 .or. .not. all(ieee_is_finite(y_r))) return
     if (x_r <= 1 .or. abs(tilt_rad) >= pi/2) return
-    mach = wind%speed_mps/sqrt(qe*wind%electron_temperature_ev/wind%ion_mass_kg)
+    cs = sqrt(qe*wind%electron_temperature_ev/wind%ion_mass_kg)
+    mach = wind%speed_mps/cs
     cross = mach*cos(tilt_rad)
     along = mach*sin(tilt_rad)
     if (cross <= 1) return
-    do j = 1, size(y_r)
-      z = y_r(j)
-      a = tangent_slope(x_r, z)
-      b = tangent_slope(x_r, -z)
-      plus_m3(j) = wind%density_m3*exp(min(0._dp, cross*a - along - 1))
-      minus_m3(j) = wind%density_m3*exp(min(0._dp, cross*b + along - 1))
+    n = size(y_r)
+    allocate (fans%plus_density_m3(n), fans%minus_density_m3(n), fans%plus_flux_m2_s(n), fans%minus_flux_m2_s(n))
+    do j = 1, n
+      ! Keep the logarithms: u/cs = M_parallel +/- log(n/n0)
+      ! remains finite even if exp(log(n/n0)) underflows at the limb.
+      a = min(0._dp, cross*tangent_slope(x_r, y_r(j)) - along - 1)
+      b = min(0._dp, cross*tangent_slope(x_r, -y_r(j)) + along - 1)
+      fans%plus_density_m3(j) = wind%density_m3*exp(a)
+      fans%minus_density_m3(j) = wind%density_m3*exp(b)
+      fans%plus_flux_m2_s(j) = fans%plus_density_m3(j)*(cs*(along + a))
+      fans%minus_flux_m2_s(j) = fans%minus_density_m3(j)*(cs*(along - b))
     end do
     status = SHEATH_OK
     message = ''

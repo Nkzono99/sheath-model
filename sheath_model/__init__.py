@@ -44,7 +44,7 @@ from .rarefaction import (
 )
 
 from .wake import (
-    ArrivalWake, KineticLine, WakeBeamModes, WakeResponse, WakeTrace, solve_arrival_wake, solve_kinetic_line,
+    ArrivalWake, KineticLine, WakeBeamModes, WakeIonFans, WakeResponse, WakeTrace, solve_arrival_wake, solve_kinetic_line,
     solve_wake_beam_modes, solve_wake_response, trace_wake_electrons, wake_continuity_flux, wake_ion_fans,
 )
 from .field_line import (
@@ -111,7 +111,7 @@ __all__ = [
     "RarefactionProfile",
     "WakeBeamModes", "solve_wake_beam_modes", "wake_continuity_flux",
     "ArrivalWake", "solve_arrival_wake", "WakeTrace", "trace_wake_electrons",
-    "KineticLine", "WakeResponse", "solve_kinetic_line", "solve_wake_response", "wake_ion_fans",
+    "KineticLine", "WakeResponse", "WakeIonFans", "solve_kinetic_line", "solve_wake_response", "wake_ion_fans",
     "FieldLineContact", "FieldLineFan", "FieldLineHistory", "FieldLineProfile", "FieldLineSlice", "FieldLineWind",
     "prepare_field_line", "solve_field_line_contact", "solve_field_line_contacts",
     "DiurnalBoundary", "DiurnalExterior", "DiurnalSheath", "DiurnalWind", "solve_diurnal_cycle", "solve_diurnal_sheath",

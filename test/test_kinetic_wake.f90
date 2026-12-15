@@ -6,14 +6,18 @@ program test_kinetic_wake
   type(field_line_input) :: w
   type(kinetic_line_options) :: o
   type(kinetic_line_result) :: r
+  type(wake_ion_fan_result) :: fans
   integer(i32) :: status
   integer :: i
   character(256) :: message
   real(dp) :: f(101), a(100), b(100), phi(100), ne(100), ratio, residual(98)
   w = field_line_input(1.e3_dp, 8.7e6_dp, 12._dp, 468.e3_dp)
   f = [(0.02_dp*i, i=0, 100)]
-  call wake_ion_fans(w, 3._dp, f(2:) - .01_dp, 0._dp, a, b, status, message)
-  if (status /= SHEATH_OK .or. any(b > a)) error stop 'fan orientation'
+  call wake_ion_fans(w, 3._dp, f(2:) - .01_dp, 0._dp, fans, status, message)
+  if (status /= SHEATH_OK) error stop 'cold fans'
+  a = fans%plus_density_m3
+  b = fans%minus_density_m3
+  if (any(b > a)) error stop 'fan orientation'
   call solve_wake_response(w, f, a + b, .true., 0._dp, 0._dp, phi, ne, status, message)
   if (status /= SHEATH_OK .or. phi(1) >= 0) error stop 'wake potential'
   ratio = eps0/(qe*(w%radius_m*.02_dp)**2)

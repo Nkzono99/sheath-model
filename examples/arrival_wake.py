@@ -2,7 +2,9 @@
 
 import numpy as np
 
-from sheath_model import FieldLineWind, solve_arrival_wake, solve_wake_response, trace_wake_electrons, wake_continuity_flux
+from sheath_model import (
+    FieldLineWind, solve_arrival_wake, solve_wake_response, trace_wake_electrons, wake_continuity_flux, wake_ion_fans,
+)
 
 wind = FieldLineWind(radius_m=1737.4e3, density_m3=8.7e6, electron_temperature_ev=12., speed_mps=468.e3)
 faces = np.linspace(0., 2., 401)
@@ -43,3 +45,8 @@ balance = wake_continuity_flux(wind.speed_mps, x, faces, n)
 j = np.searchsorted(faces, .1)
 moment = states[1].electron_flux_m2_s[j-1:j+1].mean()
 print(f"X=2 flux at Y=0.1, moment {moment:.4g}, continuity {balance[:, j].mean():.4g} m^-2 s^-1")
+
+# Independent simple waves. Positive Y supplies a negative particle flux.
+fans = wake_ion_fans(wind, 2., [.1])
+print(f"X=2 ion supply at Y=0.1, +B side {fans.plus_flux_m2_s[0]:.4g}, "
+      f"-B side {fans.minus_flux_m2_s[0]:.4g} m^-2 s^-1")

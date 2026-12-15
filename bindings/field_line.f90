@@ -182,15 +182,16 @@ contains
     real(c_double), intent(in) :: p(8), y(n)
     real(c_double), value :: x, tilt
     procedure(sink) :: send
-    real(dp), allocatable :: a(:), b(:)
+    type(wake_ion_fan_result) :: fans
     integer(i32) :: status
     character(256) :: message
-    allocate (a(n), b(n))
-    call wake_ion_fans(wind(p), x, y, tilt, a, b, status, message)
+    call wake_ion_fans(wind(p), x, y, tilt, fans, status, message)
     call finish(error, status, message)
     if (status /= SHEATH_OK) return
-    call send('plus'//c_null_char, n, a)
-    call send('minus'//c_null_char, n, b)
+    call send('plus_density_m3'//c_null_char, n, fans%plus_density_m3)
+    call send('minus_density_m3'//c_null_char, n, fans%minus_density_m3)
+    call send('plus_flux_m2_s'//c_null_char, n, fans%plus_flux_m2_s)
+    call send('minus_flux_m2_s'//c_null_char, n, fans%minus_flux_m2_s)
   end subroutine
 
   subroutine sm_wake_continuity(error, speed, nx, nf, x, faces, density, send) bind(c)
