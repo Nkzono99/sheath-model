@@ -944,7 +944,7 @@ contains
 
     ! Angular sweeps resolve valleys shallower than the usual search
     ! window. Retain both independent quadratures and the profile test.
-    log_minimum = merge(log(1.e-10_dp), -10._dp, m%line_contact)
+    log_minimum = log(1.e-10_dp)
     wall_minimum = a <= 0
     converged = .false.
     call panels([b*m%inner, b + m%tail], m%order, u, w)
@@ -967,7 +967,11 @@ contains
     call evaluate(m, x, wall_minimum, s, r, jac)
     do iter = 1, 24
       if (.not. all(ieee_is_finite(r))) return
-      if (maxval(abs(r)) < tolerance) then
+      ! A small absolute residual in thermal units can still exceed the
+      ! incident current tolerance near grazing incidence. Resolve this
+      ! equation relative to the ion plus escaping electron flux.
+      if (maxval(abs(r)) < tolerance .and. (m%line_contact .or. &
+          abs(r(size(s%u) + 2)) < 1.e-9_dp*(m%drift + sum(s%flux)))) then
         converged = .true.
         return
       end if
