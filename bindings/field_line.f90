@@ -193,6 +193,22 @@ contains
     call send('minus'//c_null_char, n, b)
   end subroutine
 
+  subroutine sm_wake_continuity(error, speed, nx, nf, x, faces, density, send) bind(c)
+    type(error_info), intent(out) :: error
+    real(c_double), value :: speed
+    integer(c_int), value :: nx, nf
+    real(c_double), intent(in) :: x(nx), faces(nf), density(nf - 1, nx)
+    procedure(sink) :: send
+    integer(i32) :: status
+    character(256) :: message
+    real(dp), allocatable :: flux(:, :)
+    allocate (flux(nf, nx - 1))
+    call wake_continuity_flux(speed, x, faces, density, flux, status, message)
+    call finish(error, status, message)
+    if (status /= SHEATH_OK) return
+    call send('flux'//c_null_char, size(flux), flux)
+  end subroutine
+
   subroutine sm_arrival_wake(error, p, x, n, faces, supplied, ions, nv, edges, order, send) bind(c)
     type(error_info), intent(out) :: error
     integer(c_int), value :: n, nv, order

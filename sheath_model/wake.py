@@ -50,6 +50,26 @@ def wake_ion_fans(wind: FieldLineWind, x_r: float, y_r, *, tilt_rad=0.):
     return data["plus"], data["minus"]
 
 
+def wake_continuity_flux(speed_mps: float, x_r, faces_r, density_m3) -> np.ndarray:
+    """Face flux (m^-2 s^-1) required by successive densities on open lines.
+
+    Assume a constant convection speed perpendicular to B, X >= 1, no
+    sources and zero flux on the axis. Specify cell averages in m^-3,
+    indexed by X then cell, on a common positive-side grid. The result
+    is signed along +B, indexed by X interval then face. It is an interval
+    average inferred from continuity, independent of the velocity moments.
+    """
+    x, faces = vector(x_r), vector(faces_r)
+    density = np.require(density_m3, dtype=float, requirements=["C", "A"])
+    nx, nf = _count(x.size), _count(faces.size)
+    if nx < 2 or nf < 2 or density.shape != (nx, nf-1):
+        raise ValueError("Expected a row of cell averages for each of at least two snapshots")
+    _count((nx-1)*nf)
+    fn = bind("sm_wake_continuity", error_ptr, ct.c_double, ct.c_int, ct.c_int, vec, vec, vec, _Sink)
+    data = _collect(fn, speed_mps, nx, nf, x, faces, density.ravel())
+    return data["flux"].reshape(nx-1, nf)
+
+
 @dataclass(frozen=True)
 class ArrivalWake:
     """Cell-centred estimates for the +B half of an open field line.
@@ -57,7 +77,8 @@ class ArrivalWake:
     Inward counts all electrons with v_parallel < 0, including any reflected
     ones still moving towards the axis. Reflected counts the return branch
     from the +B reservoir. Opposite counts electrons from the -B reservoir.
-    Flux is signed along +B. Temperature is the central parallel second
+    Flux is the signed velocity moment along +B. Compare it separately
+    with wake_continuity_flux. Temperature is the central parallel second
     moment (NaN where empty). Bins are interval densities, indexed by cell
     then velocity interval. The last dimension is zero if not requested.
     gauss_error is the largest Poisson residual in upstream density units.

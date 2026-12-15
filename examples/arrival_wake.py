@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from sheath_model import FieldLineWind, solve_arrival_wake, solve_wake_response, trace_wake_electrons
+from sheath_model import FieldLineWind, solve_arrival_wake, solve_wake_response, trace_wake_electrons, wake_continuity_flux
 
 wind = FieldLineWind(radius_m=1737.4e3, density_m3=8.7e6, electron_temperature_ev=12., speed_mps=468.e3)
 faces = np.linspace(0., 2., 401)
@@ -31,3 +31,13 @@ r = trace_wake_electrons(wind, x, grid, np.zeros_like(grid), [.1], velocities, m
 cut = wind.speed_mps*(.1**2-1)/.2
 np.testing.assert_array_equal(r.origin[0], (velocities < cut).astype(int))
 print(f"Zero-field access at X=1, Y=0.1: v_parallel < {cut/1.e3:.1f} km/s")
+
+# The local velocity moment is not constrained by the changing inventory.
+# Infer the flux required to refill the central band and compare at Y=0.1.
+x = np.array([1.9999, 2., 2.0001])
+states = [solve_arrival_wake(wind, xi, faces) for xi in x]
+n = np.array([a.electron_density_m3 for a in states])
+balance = wake_continuity_flux(wind.speed_mps, x, faces, n)
+j = np.searchsorted(faces, .1)
+moment = states[1].electron_flux_m2_s[j-1:j+1].mean()
+print(f"X=2 flux at Y=0.1, moment {moment:.4g}, continuity {balance[:, j].mean():.4g} m^-2 s^-1")

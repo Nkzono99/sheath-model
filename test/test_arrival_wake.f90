@@ -8,6 +8,7 @@ program test_arrival_wake
   character(256) :: message
   integer(i32) :: status
   integer :: i
+  real(dp) :: density(2, 2), flux(3, 1)
   real(dp) :: faces(401), y(400), plus(400), minus(400), edges(3)
   w = field_line_input(1737.4e3_dp, 8.7e6_dp, 12._dp, 468.e3_dp)
   faces = [(.005_dp*i, i=0, 400)]
@@ -35,4 +36,8 @@ program test_arrival_wake
   if (status /= SHEATH_INVALID_ARGUMENT) error stop 'short density'
   call solve_arrival_wake(w, 1._dp, faces, r, status, message, velocity_edges_mps=edges(2:1:-1))
   if (status /= SHEATH_INVALID_ARGUMENT) error stop 'reversed bins'
+  density(:, 1) = [0._dp, 2._dp]
+  density(:, 2) = [2._dp, 1._dp]
+  call wake_continuity_flux(2._dp, [1._dp, 1.5_dp], [0._dp, 1._dp, 3._dp], density, flux, status, message)
+  if (status /= SHEATH_OK .or. any(flux(:, 1) /= [0._dp, -8._dp, 0._dp])) error stop 'continuity'
 end program

@@ -8,7 +8,7 @@ module sheath_model_wake
   use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT, SHEATH_NUMERICAL_FAILURE
   implicit none
   private
-  public :: solve_wake_response, wake_ion_fans, wake_newton_step, wake_stencil
+  public :: solve_wake_response, wake_ion_fans, wake_continuity_flux, wake_newton_step, wake_stencil
 
 contains
   !> Two independent cold simple waves in the B, U_perp plane.
@@ -38,6 +38,45 @@ contains
       b = tangent_slope(x_r, -z)
       plus_m3(j) = wind%density_m3*exp(min(0._dp, cross*a - along - 1))
       minus_m3(j) = wind%density_m3*exp(min(0._dp, cross*b + along - 1))
+    end do
+    status = SHEATH_OK
+    message = ''
+  end subroutine
+
+  !> Signed face flux averaged between X snapshots on a fixed half-grid.
+  !! With no sources after opening, symmetry fixes Gamma(0)=0. Integrate
+  !! U*d_X n + d_Y Gamma = 0. R cancels because X and Y use the same scale.
+  !! This does not change the velocity moments of the local electron model.
+  subroutine wake_continuity_flux(speed_mps, x_r, faces_r, density_m3, flux_m2_s, status, message)
+    real(dp), intent(in) :: speed_mps, x_r(:), faces_r(:), density_m3(:, :)
+    real(dp), intent(out) :: flux_m2_s(size(faces_r), size(x_r) - 1)
+    integer(i32), intent(out) :: status
+    character(*), intent(out) :: message
+    real(dp) :: scale, column, correction, term, next
+    integer :: nx, nf, i, j
+    status = SHEATH_INVALID_ARGUMENT
+    message = 'Use positive perpendicular speed and increasing open-line positions X >= 1.'
+    nx = size(x_r)
+    nf = size(faces_r)
+    if (nx < 2 .or. .not. ieee_is_finite(speed_mps) .or. .not. all(ieee_is_finite(x_r))) return
+    if (speed_mps <= 0 .or. x_r(1) < 1 .or. any(x_r(2:) <= x_r(:nx - 1))) return
+    message = 'Use a fixed increasing grid starting at zero and one nonnegative density per cell and position.'
+    if (nf < 2 .or. .not. all(ieee_is_finite(faces_r))) return
+    if (faces_r(1) /= 0 .or. any(faces_r(2:) <= faces_r(:nf - 1))) return
+    if (any(shape(density_m3) /= [nf - 1, nx]) .or. .not. all(ieee_is_finite(density_m3))) return
+    if (any(density_m3 < 0)) return
+    do j = 1, nx - 1
+      scale = -speed_mps/(x_r(j + 1) - x_r(j))
+      flux_m2_s(1, j) = 0
+      column = 0
+      correction = 0
+      do i = 1, nf - 1
+        term = (faces_r(i + 1) - faces_r(i))*(density_m3(i, j + 1) - density_m3(i, j)) - correction
+        next = column + term
+        correction = (next - column) - term
+        column = next
+        flux_m2_s(i + 1, j) = scale*column
+      end do
     end do
     status = SHEATH_OK
     message = ''

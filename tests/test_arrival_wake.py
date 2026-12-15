@@ -6,7 +6,7 @@ import unittest
 import numpy as np
 from scipy.integrate import quad
 
-from sheath_model import FieldLineWind, solve_arrival_wake, wake_ion_fans
+from sheath_model import FieldLineWind, solve_arrival_wake, wake_continuity_flux, wake_ion_fans
 from sheath_model._constants import QE
 
 
@@ -94,6 +94,26 @@ class ArrivalTests(unittest.TestCase):
             residual = 8.8541878128e-12*np.diff(field)/h/QE - a - b + r.electron_density_m3
             self.assertLess(max(abs(residual))/WIND.density_m3, 1.e-9)
             self.assertLess(r.gauss_error, 1.e-9)
+
+    def test_exact_column_balance(self):
+        x = np.array([1., 1.25, 2., 3.1])
+        f = np.array([0., .02, .1, .7, 1.5, 2.])
+        mid = .5*(f[1:]+f[:-1])
+        # n = n0 (1 + X**2 Y) has exact interval mean flux -U n0 (X1+X2) Y**2 / 2.
+        n = WIND.density_m3*(1+x[:, None]**2*mid)
+        flux = wake_continuity_flux(WIND.speed_mps, x, f, np.asfortranarray(n))
+        expected = -.5*WIND.speed_mps*WIND.density_m3*(x[1:]+x[:-1])[:, None]*f**2
+        np.testing.assert_allclose(flux, expected, rtol=1.e-12)
+        np.testing.assert_array_equal(flux[:, 0], 0.)
+        # The sign and normalization also apply to arbitrary non-monotone changes.
+        n[2] = n[0]
+        flux = wake_continuity_flux(WIND.speed_mps, x, f, n)
+        recovery = -np.diff(flux, axis=1)*np.diff(x)[:, None]/np.diff(f)/WIND.speed_mps
+        np.testing.assert_allclose(recovery, np.diff(n, axis=0))
+        for args in ((0., x, f, n), (1., x[::-1], f, n), (1., x, f+.1, n),
+                     (1., x, f, n.T), (1., x, f, -n), (1., x, f, n*np.nan)):
+            with self.assertRaises(ValueError):
+                wake_continuity_flux(*args)
 
     def test_reject_invalid_inputs(self):
         for x in (.99, np.nan, np.inf):
