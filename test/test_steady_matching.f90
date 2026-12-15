@@ -231,9 +231,34 @@ program test_steady_matching
   end do
   call iteration%initialize_from_wall(reservoir, solver, 1e5_dp, status, message)
   call check(status == SHEATH_INVALID_ARGUMENT, 'plane outside the inner layer')
+  call check_grazing_wind(10.0500893043697_dp, 'C')
+  call check_grazing_wind(10.9134_dp, 'A')
   print *, 'Steady matching conditions and iteration checks passed.'
 
 contains
+
+  subroutine check_grazing_wind(elevation, branch)
+    real(dp), intent(in) :: elevation
+    character, intent(in) :: branch
+    type(fixed_reservoir_input) :: wind
+    type(fixed_reservoir_solver) :: crossflow
+    type(fixed_reservoir_matching_iteration) :: match
+    type(fixed_reservoir_matching_conditions) :: root
+    real(dp) :: mu, electrons, ions
+    mu = sin(elevation*pi/180)
+    wind%electrons = [maxwellian_electrons(15.e6_dp, 10._dp, 400.e3_dp*mu)]
+    wind%ion_density_m3 = 15.e6_dp
+    wind%ion_entry_speed_mps = 400.e3_dp*mu
+    wind%ion_temperature_ev = 10._dp
+    wind%emission = maxwellian_flux(4.5e-6_dp*mu/qe, 2.2_dp)
+    call match%initialize_from_wall(wind, crossflow, 148.492424e-6_dp, status, message)
+    call ok('grazing inlet')
+    root = match%conditions()
+    call check(root%branch == branch, 'grazing branch')
+    electrons = plane_electron_inward_flux_m2_s(root, root%plane_potential_v, me)
+    ions = wind%ion_density_m3*wind%ion_entry_speed_mps
+    call near(electrons, ions + root%emitted_escape_flux_m2_s, 2.e-9_dp, 'relative grazing flux balance')
+  end subroutine check_grazing_wind
 
   !> Zero current from the plane fluxes, and plane functions consistent with the stored fluxes.
   subroutine plane_checks(conditions, label)

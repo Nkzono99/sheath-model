@@ -197,11 +197,39 @@ program test_rarefaction_matching
   call from_wall%initialize_from_wall(other, solver, height, status, message, potential_tolerance_v=1.e-9_dp)
   if (status /= SHEATH_NUMERICAL_FAILURE) error stop 'strict plane consistency'
 
+  ! Tilted illumination at 2.5 degrees: a potential minimum reflects the low-energy photoelectrons.
+  sine = sin(2.5_dp*pi/180)
+  other = reservoir
+  other%electrons = [maxwellian_electrons(5.e6_dp, 10.0_dp)]
+  other%ion_density_m3 = 5.e6_dp
+  other%ion_temperature_ev = 10.0_dp
+  other%ion_entry_speed_mps = 4.e5_dp*sine
+  other%emission = maxwellian_emission(113180084.81417523_dp*sine, 2.2_dp)
+  call iteration%initialize(other, solver, status, message, branch='C')
+  if (status /= SHEATH_NO_PHYSICAL_SOLUTION) error stop 'no monotone solution at twilight'
+  call iteration%initialize(other, solver, status, message)
+  call ok('twilight wall')
+  plane = iteration%conditions()
+  height = 148.492424e-6_dp
+  call from_wall%initialize_from_wall(other, solver, height, status, message, initial_order='C A')
+  call ok('twilight matching')
+  seen = from_wall%conditions()
+  if (seen%branch /= 'A' .or. seen%plane_field_v_m <= 0) error stop 'twilight field'
+  if (abs(seen%plane_potential_v - (plane%plane_potential_v - height*plane%plane_field_v_m)) > 1.e-6_dp) &
+      error stop 'height measured from wall, not minimum'
+  wall_energy = seen%plane_potential_v - seen%electron_path_minimum_v
+  if (wall_energy <= 0.8_dp .or. wall_energy >= 0.9_dp) error stop 'twilight barrier'
+  call same(plane_electron_reflection_threshold_ev(seen, seen%plane_potential_v), wall_energy, 'reflection cutoff')
+  call same(seen%emitted_escape_flux_m2_s, seen%emitted_outward_flux_m2_s*exp(-wall_energy/2.2_dp), 'Maxwellian tail')
+  call same(seen%emitted_reflected_flux_m2_s + seen%emitted_escape_flux_m2_s, seen%emitted_outward_flux_m2_s, &
+      'return plus escape')
+  call same(seen%electron_inward_flux_m2_s, seen%ion_inward_flux_m2_s + seen%emitted_escape_flux_m2_s, 'twilight balance')
+
   ! Inputs and branches outside the closure.
   call iteration%initialize(reservoir, solver, status, message, branch='A')
-  if (status /= SHEATH_INVALID_ARGUMENT) error stop 'branch A'
+  if (status /= SHEATH_NO_PHYSICAL_SOLUTION) error stop 'dark branch A'
   call iteration%initialize(reservoir, solver, status, message, initial_order='A C')
-  if (status /= SHEATH_INVALID_ARGUMENT) error stop 'order with A'
+  call ok('dark order with A')
   other = reservoir
   other%electrons = [kappa_electrons(8.7e6_dp, 12.0_dp, 4.0_dp)]
   call iteration%initialize(other, solver, status, message)
@@ -216,7 +244,7 @@ program test_rarefaction_matching
   other%electrons = [maxwellian_electrons(8.7e6_dp, 12.0_dp, 468.e3_dp*sine)]
   other%ion_entry_speed_mps = 468.e3_dp*sine
   other%emission = source%with_outward_flux(flux*sine/sin(2*pi/180), electron_mass)
-  call iteration%initialize(other, solver, status, message)
+  call iteration%initialize(other, solver, status, message, branch='C')
   if (status /= SHEATH_NO_PHYSICAL_SOLUTION) error stop 'high sun'
   print '(a)', ' Rarefaction closure on a matching plane checks passed.'
 
