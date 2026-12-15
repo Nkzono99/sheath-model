@@ -63,3 +63,9 @@ speed = (evolved.minus_flux_m2_s-evolved.plus_flux_m2_s)@width/n
 assert opposite[0] == 0 < opposite[-1]
 print(f"X=2 within Y=0..0.1, opposite supply {opposite[-1]:.1%}, beam speed {speed[-1]/1.e3:.2f} km/s")
 print(f"Column error {evolved.max_mass_error:.3g}, minimum stretch {evolved.min_stretch:.3g}")
+
+# Estimate the initial tip from lambda_D = L_n. Follow that same marker.
+front = evolve_arrival_wake(wind, [1., 1.2, 1.25, 1.5], grid, max_step_r=.01,
+                            potential_weighted=True, front_debye_ratio=1.)
+for x, y, v in zip([1., 1.2, 1.25, 1.5], front.front_y_r, front.front_velocity_mps):
+    print(f"X={x:g}  upper ion front at Y={y:.4f}  velocity {v/1.e3:.1f} km/s")

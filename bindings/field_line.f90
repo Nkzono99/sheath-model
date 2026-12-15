@@ -238,17 +238,19 @@ contains
     call send('diagnostics'//c_null_char, 2, [real(r%iterations, dp), r%gauss_error])
   end subroutine
 
-  subroutine sm_evolve_arrival(error, p, nx, x, n, faces, step, sub, order, weighted, send) bind(c)
+  subroutine sm_evolve_arrival(error, p, nx, x, n, faces, step, sub, order, weighted, finite_front, ratio, send) bind(c)
     type(error_info), intent(out) :: error
     integer(c_int), value :: nx, n, sub, order
-    logical(c_bool), value :: weighted
-    real(c_double), value :: step
+    logical(c_bool), value :: weighted, finite_front
+    real(c_double), value :: step, ratio
     real(c_double), intent(in) :: p(8), x(nx), faces(n + 1)
     procedure(sink) :: send
     type(arrival_evolution) :: r
+    real(dp), allocatable :: front
     integer(i32) :: status
     character(256) :: message
-    call evolve_arrival_wake(wind(p), x, faces, r, status, message, step, sub, order, logical(weighted))
+    if (finite_front) front = ratio
+    call evolve_arrival_wake(wind(p), x, faces, r, status, message, step, sub, order, logical(weighted), front)
     call finish(error, status, message)
     if (status /= SHEATH_OK) return
     call send('potential_v'//c_null_char, n*nx, r%potential_v)
@@ -263,6 +265,10 @@ contains
     call send('inward_electron_m3'//c_null_char, n*nx, r%inward_electron_m3)
     call send('electron_flux_m2_s'//c_null_char, n*nx, r%electron_flux_m2_s)
     call send('escaped_column_m2'//c_null_char, nx, r%escaped_column_m2)
+    if (finite_front) then
+      call send('front_y_r'//c_null_char, nx, r%front_y_r)
+      call send('front_velocity_mps'//c_null_char, nx, r%front_velocity_mps)
+    end if
     call send('diagnostics'//c_null_char, 4, [real(r%steps, dp), r%min_stretch, r%max_gauss_error, r%max_mass_error])
   end subroutine
 

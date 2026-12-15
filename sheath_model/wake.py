@@ -153,8 +153,9 @@ def solve_arrival_wake(wind: FieldLineWind, x_r: float, faces_r, *, ion_density_
 class ArrivalEvolution:
     """One field for the two cold streams and the instantaneous electron response.
 
-    Arrays have shape (X, cell) except the fields (X, face) and the column
-    lost beyond the opposite outer edge (X,). The source for Poisson,
+    Arrays have shape (X, cell) except the fields (X, face), the optional
+    front trajectory and the column lost at the far edge, both (X,).
+    The source for Poisson,
     ion_source_m3, averages the sum of the two cell densities to faces by
     volume and back. field_v_m is the Poisson field. ion_field_v_m uses
     the same averaging on the potential before differentiation and vanishes
@@ -181,10 +182,12 @@ class ArrivalEvolution:
     min_stretch: float
     max_gauss_error: float
     max_mass_error: float
+    front_y_r: np.ndarray | None
+    front_velocity_mps: np.ndarray | None
 
 
 def evolve_arrival_wake(wind: FieldLineWind, x_r, faces_r, *, max_step_r=.005, subdivisions=4,
-                        quadrature_order=40, potential_weighted=False) -> ArrivalEvolution:
+                        quadrature_order=40, potential_weighted=False, front_debye_ratio=None) -> ArrivalEvolution:
     """Start with a cold simple wave at X=1 and advance both sides in one field.
 
     Provide increasing output X from 1 and a fixed positive half-grid from
@@ -192,6 +195,13 @@ def evolve_arrival_wake(wind: FieldLineWind, x_r, faces_r, *, max_step_r=.005, s
     perpendicular flow. Split each initial cell into subdivisions strips.
     The step in X is capped at half an acoustic cell crossing and aligned
     to each output. Ordering loss within one stream stops the integration.
+
+    The default extrapolates the simple wave to the axis. With a positive
+    front_debye_ratio, remove the initial tail where lambda_D / L_n exceeds
+    that number, using the quasi-neutral simple wave to estimate both scales.
+    A value of 1 equates them. The optional front_y_r and front_velocity_mps
+    arrays follow the +Y leading marker at each X, even after crossing zero.
+    This is an estimate of the initial support, not a moving cutoff.
 
     solve_arrival_wake supplies the potential at every step. Its electron
     moment still need not obey particle continuity. This experimental
@@ -203,13 +213,16 @@ def evolve_arrival_wake(wind: FieldLineWind, x_r, faces_r, *, max_step_r=.005, s
     _count(nx * (n + 1))
     _count(sub * n + 1)
     fn = bind("sm_evolve_arrival", error_ptr, vec, ct.c_int, vec, ct.c_int, vec, ct.c_double,
-              ct.c_int, ct.c_int, ct.c_bool, _Sink)
+              ct.c_int, ct.c_int, ct.c_bool, ct.c_bool, ct.c_double, _Sink)
     data = _collect(fn, _params(wind), nx, x, n, faces, max_step_r, sub, _count(quadrature_order),
-                    potential_weighted)
+                    potential_weighted, front_debye_ratio is not None,
+                    0. if front_debye_ratio is None else front_debye_ratio)
     steps, stretch, gauss, mass = data.pop("diagnostics")
     for name in data:
-        if name != "escaped_column_m2":
+        if name not in ("escaped_column_m2", "front_y_r", "front_velocity_mps"):
             data[name] = data[name].reshape(nx, n + int(name in ("field_v_m", "ion_field_v_m")))
+    if front_debye_ratio is None:
+        data.update(front_y_r=None, front_velocity_mps=None)
     return ArrivalEvolution(**data, steps=int(steps), min_stretch=stretch, max_gauss_error=gauss,
                             max_mass_error=mass)
 

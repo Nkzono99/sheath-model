@@ -86,6 +86,8 @@ class TestWakeEvolution(unittest.TestCase):
         b = evolve_arrival_wake(WIND, x[[0, -1]], f, **opts)
         self.assertEqual(a.steps, b.steps)
         self.assertEqual(a.steps, 80)
+        self.assertIsNone(a.front_y_r)
+        self.assertIsNone(a.front_velocity_mps)
         self.assertGreater(a.escaped_column_m2[-1], 0.)
         self.assertGreater(a.min_stretch, 0.)
         self.assertLess(a.max_gauss_error, 1.e-9)
@@ -107,6 +109,46 @@ class TestWakeEvolution(unittest.TestCase):
                 np.testing.assert_allclose(getattr(a, field)[j], getattr(cold, field), atol=1.e-7,
                                            rtol=1.e-8, err_msg=field)
 
+    def test_front_from_scales(self):
+        # Independent check of the density scale from the slope of the
+        # simple wave and of the support boundary in the transported sheet.
+        cs = np.sqrt(QE*WIND.electron_temperature_ev/WIND.ion_mass_kg)
+        mach = WIND.speed_mps/cs
+
+        def density(y):
+            return WIND.density_m3*np.exp(.5*mach*(y-1./y)-1.)
+
+        f = np.linspace(0., 2., 161)
+        previous = np.inf
+        for ratio in (.5, 1., 2.):
+            a = evolve_arrival_wake(WIND, [1., 1.125], f, front_debye_ratio=ratio, potential_weighted=True)
+            y = a.front_y_r[0]
+            self.assertLess(y, previous)
+            previous = y
+            eps = 1.e-6
+            grad = (density(y+eps)-density(y-eps))/(2*eps*WIND.radius_m)
+            debye = np.sqrt(8.8541878128e-12*WIND.electron_temperature_ev/(QE*density(y)))
+            self.assertAlmostEqual(debye*grad/density(y), ratio, places=8)
+            self.assertAlmostEqual(a.front_velocity_mps[0]/cs, np.log(density(y)/WIND.density_m3), places=10)
+            self.assertLess(a.front_y_r[1], y)
+            for j, tip in enumerate(a.front_y_r):
+                self.assertEqual(np.searchsorted(f, tip)-1, np.flatnonzero(a.plus_density_m3[j])[0])
+                self.assertFalse(a.minus_density_m3[j].any())
+
+    def test_front_is_advected(self):
+        f = np.linspace(0., 2., 201)
+        x = [1., 1.2, 1.25, 1.35, 1.5]
+        a = evolve_arrival_wake(WIND, x, f, max_step_r=.01, front_debye_ratio=1.)
+        self.assertTrue(np.all(np.diff(a.front_y_r) < 0.))
+        self.assertGreater(a.front_y_r[1], .1)
+        self.assertLess(a.front_y_r[2], .1)
+        self.assertLess(a.front_y_r[-1], 0.)
+        self.assertFalse(a.minus_density_m3[:3].any())
+        self.assertGreater(a.minus_density_m3[-1, 0], 0.)
+        self.assertTrue((a.plus_density_m3[1, :10] == 0.).all())
+        self.assertTrue(a.plus_density_m3[2, :10].any())
+        self.assertLess(a.max_mass_error, 1.e-12)
+
     def test_invalid(self):
         f = np.linspace(0., 2., 61)
         for x in ([1.], [1., 1.], [1., .9], [1., np.nan], [1.1, 1.2]):
@@ -116,6 +158,8 @@ class TestWakeEvolution(unittest.TestCase):
             with self.assertRaises(ValueError):
                 evolve_arrival_wake(WIND, [1., 2.], grid)
         for kw in (dict(subdivisions=0), dict(subdivisions=1<<30), dict(max_step_r=0.),
+                   dict(front_debye_ratio=0.), dict(front_debye_ratio=-1.), dict(front_debye_ratio=1.e-10),
+                   dict(front_debye_ratio=np.nan), dict(front_debye_ratio=np.inf),
                    dict(max_step_r=1.e-30), dict(max_step_r=np.nan), dict(quadrature_order=5)):
             with self.assertRaises(ValueError):
                 evolve_arrival_wake(WIND, [1., 2.], f, **kw)

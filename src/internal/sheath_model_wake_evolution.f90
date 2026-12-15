@@ -3,7 +3,7 @@
 !! Electrons adjust to each new ion density through solve_arrival_wake.
 module sheath_model_wake_evolution
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
-  use sheath_model_constants, only: dp, i32, qe
+  use sheath_model_constants, only: dp, i32, qe, eps0
   use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT, SHEATH_NUMERICAL_FAILURE
   use sheath_model_field_line, only: field_line_input, validate_field_wind, log_density
   use sheath_model_wake_arrival, only: arrival_wake_result, solve_arrival_wake
@@ -20,6 +20,8 @@ module sheath_model_wake_evolution
     real(dp), allocatable :: plus_flux_m2_s(:, :), minus_flux_m2_s(:, :)
     real(dp), allocatable :: electron_density_m3(:, :), inward_electron_m3(:, :), electron_flux_m2_s(:, :)
     real(dp), allocatable :: escaped_column_m2(:)
+    ! With a finite front, follow the first +Y marker even after Y=0.
+    real(dp), allocatable :: front_y_r(:), front_velocity_mps(:)
     real(dp) :: min_stretch = 1, max_gauss_error = 0, max_mass_error = 0
     integer :: steps = 0
   end type
@@ -32,22 +34,62 @@ module sheath_model_wake_evolution
   end type
 
 contains
-  subroutine initialize(sheet, faces, mach, sub)
+  !> Estimate the limit of the quasi-neutral simple wave on the opening
+  !! line. As in the planar front estimate (Mora, PRL 90, 185002), compare
+  !! the local Debye length with the density scale length. Here the latter
+  !! follows from the circular tangent, ell = M*(Y-1/Y)/2 - 1.
+  !! lambda_D/L_n decreases strictly up to the fan head. A zero result
+  !! means that even the head is outside the requested range.
+  pure real(dp) function front_position(wind, mach, ratio) result(front)
+    type(field_line_input), intent(in) :: wind
+    real(dp), intent(in) :: mach, ratio
+    real(dp) :: lo, hi, mid, scale, test
+    integer :: j
+    scale = log(sqrt(eps0*wind%electron_temperature_ev/(qe*wind%density_m3))/wind%radius_m) &
+        + log(mach/2) - log(ratio)
+    lo = 0
+    hi = sqrt(1 + 1/mach**2) + 1/mach
+    front = 0
+    if (scale + log(1 + 1/hi**2) >= 0) return
+    do j = 1, 64
+      mid = (lo + hi)/2
+      test = scale + log(1 + 1/mid**2) - log_density(mach, 1._dp, mid)/2
+      if (test > 0) then
+        lo = mid
+      else
+        hi = mid
+      end if
+    end do
+    front = (lo + hi)/2
+  end function
+
+  subroutine initialize(sheet, faces, mach, sub, front)
     type(cold_sheet), intent(out) :: sheet
-    real(dp), intent(in) :: faces(:), mach
+    real(dp), intent(in) :: faces(:), mach, front
     integer, intent(in) :: sub
-    integer :: i, k, m
+    integer :: i, k, m, skip
     real(dp) :: ell, d
     m = (size(faces) - 1)*sub + 1
+    skip = 0
+    if (front > 0) then
+      ! Move the nearest initial marker to the exact front. Omit the
+      ! upstream extrapolation into the void without piling it at the tip.
+      i = count(faces <= front)
+      skip = min(m - 2, (i - 1)*sub + nint(sub*(front - faces(i))/(faces(i + 1) - faces(i))))
+      m = m - skip
+    end if
     allocate (sheet%z(m), sheet%y(m), sheet%v(m), sheet%rho(m))
-    do k = 1, m - 1
-      i = (k - 1)/sub + 1
-      sheet%z(k) = faces(i) + (faces(i + 1) - faces(i))*mod(k - 1, sub)/sub
+    do k = 2, m - 1
+      i = (skip + k - 1)/sub + 1
+      sheet%z(k) = faces(i) + (faces(i + 1) - faces(i))*mod(skip + k - 1, sub)/sub
     end do
     sheet%z(m) = faces(size(faces))
-    ! No finite velocity at z=0. Start where exp(ell) underflows.
-    d = 749/mach
-    sheet%z(1) = min(.5_dp*sheet%z(2), 1/(sqrt(1 + d*d) + d))
+    sheet%z(1) = front
+    if (front == 0) then
+      ! No finite velocity at z=0. Start where exp(ell) underflows.
+      d = 749/mach
+      sheet%z(1) = min(.5_dp*sheet%z(2), 1/(sqrt(1 + d*d) + d))
+    end if
     sheet%y = sheet%z
     do k = 1, m
       ell = log_density(mach, 1._dp, sheet%z(k))
@@ -139,19 +181,19 @@ contains
   !! transit. Markers of one origin must stay ordered. The two different
   !! origins are allowed to pass through each other without collisions.
   subroutine evolve_arrival_wake(wind, x_r, faces_r, result, status, message, max_step_r, subdivisions, &
-      quadrature_order, potential_weighted)
+      quadrature_order, potential_weighted, front_debye_ratio)
     type(field_line_input), intent(in) :: wind
     real(dp), intent(in) :: x_r(:), faces_r(:)
     type(arrival_evolution), intent(out) :: result
     integer(i32), intent(out) :: status
     character(*), intent(out) :: message
-    real(dp), intent(in), optional :: max_step_r
+    real(dp), intent(in), optional :: max_step_r, front_debye_ratio
     integer, intent(in), optional :: subdivisions, quadrature_order
     logical, intent(in), optional :: potential_weighted
     type(cold_sheet) :: s
     type(arrival_wake_result) :: a
     real(dp), allocatable :: h(:), plus(:), minus(:), fp(:), fm(:), source(:), phi(:), field(:), acc(:)
-    real(dp) :: mach, u, n0, radius, limit, dx, x, factor, escaped, stretch, intervals
+    real(dp) :: mach, u, n0, radius, limit, dx, x, factor, escaped, stretch, intervals, front
     integer :: nx, n, sub, m, j, k, step, count
     character(256) :: why, detail
     call validate_field_wind(wind, status, message)
@@ -183,7 +225,16 @@ contains
     message = 'Too many steps or initial markers for the specified grid.'
     if (limit < (x_r(nx) - 1)/real(huge(n) - nx, dp)) return
     if (minval(h) <= epsilon(1._dp)*faces_r(n + 1)*sub) return
-    call initialize(s, faces_r, mach, sub)
+    front = 0
+    if (present(front_debye_ratio)) then
+      message = 'Specify a positive Debye-to-gradient ratio with a crossing inside the initial fan.'
+      if (.not. ieee_is_finite(front_debye_ratio)) return
+      if (front_debye_ratio <= 0) return
+      front = front_position(wind, mach, front_debye_ratio)
+      if (front <= 0) return
+      allocate (result%front_y_r(nx), result%front_velocity_mps(nx))
+    end if
+    call initialize(s, faces_r, mach, sub, front)
     m = size(s%y)
     allocate (plus(n), minus(n), fp(n), fm(n), source(n), phi(n), field(n + 1), acc(m))
     allocate (result%potential_v(n, nx), result%field_v_m(n + 1, nx), result%escaped_column_m2(nx))
@@ -255,6 +306,10 @@ contains
       result%plus_flux_m2_s(:, j) = n0*u*fp
       result%minus_flux_m2_s(:, j) = n0*u*fm
       result%escaped_column_m2(j) = n0*radius*escaped
+      if (present(front_debye_ratio)) then
+        result%front_y_r(j) = s%y(1)
+        result%front_velocity_mps(j) = u*s%v(1)
+      end if
     end do
     status = SHEATH_OK
     message = ''

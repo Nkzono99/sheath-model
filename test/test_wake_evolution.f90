@@ -32,6 +32,14 @@ program test_wake_evolution
     if (maxval(abs(a%potential_v - r%potential_v(:, j))) > 1.e-7_dp) error stop 'common field'
   end do
   if (maxval(abs(total/total(1) - 1)) > 1.e-12_dp) error stop 'ion inventory'
+  if (allocated(r%front_y_r)) error stop 'infinite simple-wave tail'
+  call evolve_arrival_wake(w, x, f, r, status, message, front_debye_ratio=1._dp)
+  if (status /= SHEATH_OK) error stop 'finite front'
+  if (abs(r%front_y_r(1) - .38222962032_dp) > 1.e-9_dp) error stop 'debye estimate'
+  if (r%front_y_r(3) >= 0 .or. r%front_velocity_mps(1) >= 0) error stop 'front not moving across axis'
+  if (any(r%plus_density_m3(:30, 1) /= 0)) error stop 'positive ions ahead of front'
+  call evolve_arrival_wake(w, x, f, r, status, message, front_debye_ratio=-1._dp)
+  if (status /= SHEATH_INVALID_ARGUMENT) error stop 'invalid front'
   call evolve_arrival_wake(w, x, f(:80), r, status, message)
   if (status /= SHEATH_INVALID_ARGUMENT) error stop 'insufficient exterior'
   call evolve_arrival_wake(w, x(2:), f, r, status, message)
