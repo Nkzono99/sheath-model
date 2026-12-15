@@ -403,14 +403,14 @@ fpm run --example fixed_matching_plane -- presheath
 
 [昼夜の自動切り替え](model/diurnal.md)が扱うのは単独の浮遊解です。`diurnal` という閉じ方はありません。補間した境界量は入射分布や反射条件を与えないため、結合には以下の面の条件を使います。
 
-閉じ方 `'rarefaction'` は、面を希薄波モデルの壁とみなして解きます（[希薄波モデル](model/rarefaction/index.md#rarefaction-model)）。太陽が低い面や夜側の面で、面の上に来るイオンの法線速さが音速より遅いか負のときに使います。面は負で、枝は `C` だけです。単独の[夜側の計算](model/rarefaction/night.md)で使える κ 成分、入射流束から求める二次電子放出、空間電荷制限解はこの閉じ方に含みません。
+閉じ方 `'rarefaction'` は、面を希薄波モデルの壁とみなして解きます（[希薄波モデル](model/rarefaction/index.md#rarefaction-model)）。太陽が低い面や夜側の面で、面の上に来るイオンの法線速さが音速より遅いか負のときに使います。零電流の解では、単調な `C` と、面の外側に電位の谷がある `A` を区別します。半 Maxwell 放出の `auto` は単調解がなければ[空間電荷制限解](model/rarefaction/night.md)を試します。単独の夜側計算で使える κ 成分と、入射流束から求める二次電子放出はこの閉じ方に含みません。
 
 - **入力**：横流れモデルと同じ `fixed_reservoir_input` です。電子は Maxwell 成分に限り、密度の和がイオンの密度に等しいこと（相対 $`10^{-12}`$ 以内）が必要です。`ion_entry_speed_mps` は符号つきの法線速さで、0 でも負でもかまいません。電子成分の法線ドリフトは受け取りますが使いません（横流れモデルの入力をそのまま渡して、閉じ方の名前だけで切り替えられます）。放出源は、流束が 0 でもかまいません（暗い面）。
-- **入ってくる電子**：条件の `electrons(:)` は、ドリフトなしで密度に倍率を掛けた成分です。局所電位 $`\phi_{\mathrm{loc}}`$ に届くのは遠方のエネルギーが $`-\phi_{\mathrm{loc}}`$ 以上の電子で、到達流束 `plane_electron_inward_flux_m2_s` と注入の標本化は遠方固定モデルと同じ手順です。
-- **出ていく電子**：面が最低電位なので、面を外へ出た電子はすべて抜けます（`plane_electron_escape_threshold_ev` と `plane_electron_reflection_threshold_ev` は 0）。面の下で跳ね返って出てきた風の電子も放出源に入ります（[放出電子の定義](#構成)）。
+- **入ってくる電子**　`electrons(:)` は法線ドリフトを除き密度を規格化した Maxwell 成分です。面に届くには、遠方の法線エネルギー [eV] が経路の最低電位 [V] の符号を反転した値以上である必要があります。`A` では谷から面までの電位上昇分を面での法線エネルギーに加えます。
+- **出ていく電子**　`C` では面が最低電位なので全て抜けます。`A` では面と谷の電位差に相当する法線エネルギーに満たない電子が戻ります。反射と脱出のしきい値は同じです。流出を集計するときは反射前の全通過を数え、電流の計算には脱出流束を使います。
 - **イオン**：イオンは遠方からではなく、波の下端（シースの端）から来る流体です。条件の `ion_reservoir_density_m3` と `ion_entry_speed_mps` は端の密度と速さ、`ion_entry_potential_v` は端の電位で、流束は `ion_inward_flux_m2_s` です。局所電位 $`\phi_{\mathrm{loc}}`$ の位置でのイオンの法線エネルギーは $`m_i u^2/(2e) + \phi_{\mathrm{entry}} - \phi_{\mathrm{loc}}`$ [eV]（$`u`$ は端の速さ）です。法線速さが負の面でも、面に入るイオンは壁向きです。
-- **面電位を指定した候補**：`matching_states_at` は、指定した面電位での解（[壁電位を指定した解](model/rarefaction/sheath.md#rarefaction-at-wall)）を 1 つ返します。端と波は面電位に追従するので、`seed` と `frozen` は受け付けません（`SHEATH_INVALID_ARGUMENT`）。0 V 以上の面電位と、イオンが面の上で音速に達しない面電位には候補がありません。
-- **解けない入力**：放出が強く、面の前に谷ができる条件（太陽が高い面）は `SHEATH_NO_PHYSICAL_SOLUTION` です。そこは横流れモデルの閉じ方の範囲です。枝に `A` や `B` を指定したとき、$`\kappa`$ 成分、中性でない風は `SHEATH_INVALID_ARGUMENT` です。
+- **面電位を指定した候補**：`matching_states_at` は、指定した面電位での単調解（[壁電位を指定した解](model/rarefaction/sheath.md#rarefaction-at-wall)）を 1 つ返します。端と波は面電位に追従するので、`seed` と `frozen` は受け付けません（`SHEATH_INVALID_ARGUMENT`）。0 V 以上の面電位と、イオンが面の上で音速に達しない面電位には候補がありません。
+- **制約**　正の流束を持つビン放出源と `C` 指定時は単調解に限ります。谷が必要な条件では `SHEATH_NO_PHYSICAL_SOLUTION` が返ります。`B` の指定、κ 成分、中性でない風は `SHEATH_INVALID_ARGUMENT` です。
 - **横流れモデルとの切り替え**：切り替えの目安は法線マッハ数 1 です（[使い分け](model/rarefaction/index.md#rarefaction-day-night)）。閉じ方が違う状態は checkpoint から読めず、方式 B は前の状態と閉じ方が違う候補を使わないので、切り替えるときは新しい閉じ方で `initialize`（または `initialize_from_wall`）からやり直します。切り替えの点で 2 つのモデルの面電位は一致しません（月の既定の太陽風で約 1 V）。
 
 実行例 [example/rarefaction_matching_plane.f90](../example/rarefaction_matching_plane.f90) は、月の太陽風（8.7 cm⁻³、12 eV、468 km/s）で、夜側 10° の暗い面の条件、観測した流出での更新、太陽高度 2° の表面とその 10 m 上の面を順に出力します。

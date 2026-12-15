@@ -45,7 +45,7 @@ module sheath_model_fixed_matching
   type :: fixed_reservoir_matching_conditions
     logical :: valid = .false.
     !> 'crossflow', 'crossflow_linear', 'presheath', 'finite_column' or 'rarefaction', and the branch (A, B, C for
-    !! crossflow; A, C for crossflow_linear; A, B_out, B_nw, C for the presheath; A, B, C for the column; C for
+    !! crossflow; A, C for crossflow_linear; A, B_out, B_nw, C for the presheath; A, B, C for the column; A, C for
     !! rarefaction).
     character(len=16) :: closure = ''
     character(len=5) :: branch = ''
