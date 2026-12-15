@@ -23,6 +23,8 @@ module sheath_model_wake_evolution
     ! With a finite front, follow the first +Y marker even after Y=0.
     real(dp), allocatable :: front_y_r(:), front_velocity_mps(:)
     real(dp) :: min_stretch = 1, max_gauss_error = 0, max_mass_error = 0
+    ! X=0 denotes no crossing. Count columns in strips with negative dY/dz.
+    real(dp) :: first_fold_x_r = 0, max_inverted_fraction = 0
     integer :: steps = 0
   end type
 
@@ -118,12 +120,17 @@ contains
   ! zero to obtain the lower-reservoir stream above zero. A strip crossing
   ! zero contributes to both. Integrate linearly interpolated rho and v
   ! in z, including the quadratic term of their product.
-  subroutine project(s, f, plus, minus, fp, fm, escaped)
+  subroutine project(s, f, plus, minus, fp, fm, escaped, folded)
     type(cold_sheet), intent(in) :: s
     real(dp), intent(in) :: f(:)
     real(dp), intent(out) :: plus(:), minus(:), fp(:), fm(:), escaped
+    logical, intent(in) :: folded
     real(dp) :: left, right, lo, hi, dy, dt, dz, t, rho, vel, mass, flux
     integer :: n, j, i, k, m
+    if (folded) then
+      call project_folded(s, f, plus, minus, fp, fm, escaped)
+      return
+    end if
     n = size(f) - 1
     m = size(s%z)
     k = 1
@@ -171,6 +178,86 @@ contains
     end do
   end subroutine
 
+  ! Collisionless continuation past a fold. A strip remains straight in
+  ! phase space and retains its mass, even when the order of its two ends
+  ! in Y reverses. Split each strip at the signed faces it crosses. The
+  ! integration variable is its initial label; never divide by a signed
+  ! Jacobian or merge velocities of different strips in the particle push.
+  subroutine project_folded(s, f, plus, minus, fp, fm, escaped)
+    type(cold_sheet), intent(in) :: s
+    real(dp), intent(in) :: f(:)
+    real(dp), intent(out) :: plus(:), minus(:), fp(:), fm(:), escaped
+    real(dp) :: edge(-size(plus):size(plus)), left, right, lo, hi, width
+    real(dp) :: dt, dz, t, rho, vel, mass, flux
+    integer :: j, k, n
+    n = size(plus)
+    edge(0:n) = f
+    edge(-n:-1) = -f(n + 1:2:-1)
+    plus = 0
+    minus = 0
+    fp = 0
+    fm = 0
+    escaped = 0
+    j = 0
+    do k = 1, size(s%z) - 1
+      lo = min(s%y(k), s%y(k + 1))
+      hi = max(s%y(k), s%y(k + 1))
+      width = hi - lo
+      ! Walk from the previous cell. Outside cells are -n-1 and n.
+      do while (j >= -n)
+        if (edge(j) <= lo) exit
+        j = j - 1
+      end do
+      do while (j < n)
+        if (edge(j + 1) > lo) exit
+        j = j + 1
+      end do
+      left = lo
+      do
+        right = hi
+        if (j < n) right = min(hi, edge(j + 1))
+        if (width > 0) then
+          dt = (right - left)/width
+          t = ((left - lo)/width + (right - lo)/width)/2
+          if (s%y(k) > s%y(k + 1)) t = 1 - t
+        else
+          ! Exactly collapsed strip. Treat it as a point mass.
+          dt = 1
+          t = .5_dp
+        end if
+        dz = dt*(s%z(k + 1) - s%z(k))
+        rho = (1 - t)*s%rho(k) + t*s%rho(k + 1)
+        vel = (1 - t)*s%v(k) + t*s%v(k + 1)
+        mass = dz*rho
+        flux = dz*(rho*vel + (s%rho(k + 1) - s%rho(k))*(s%v(k + 1) - s%v(k))*dt**2/12)
+        if (j < -n .or. j == n) then
+          escaped = escaped + mass
+        else if (width == 0 .and. lo == 0) then
+          plus(1) = plus(1) + mass/2
+          minus(1) = minus(1) + mass/2
+          fp(1) = fp(1) + flux/2
+          fm(1) = fm(1) - flux/2
+        else if (j < 0) then
+          minus(-j) = minus(-j) + mass
+          fm(-j) = fm(-j) - flux
+        else
+          plus(j + 1) = plus(j + 1) + mass
+          fp(j + 1) = fp(j + 1) + flux
+        end if
+        if (right >= hi) exit
+        left = right
+        j = j + 1
+      end do
+    end do
+    do j = 1, n
+      width = f(j + 1) - f(j)
+      plus(j) = plus(j)/width
+      minus(j) = minus(j)/width
+      fp(j) = fp(j)/width
+      fm(j) = fm(j)/width
+    end do
+  end subroutine
+
   !> Average cell values to faces with volume weights, then back to cells.
   !! The operator S preserves the column and is self-adjoint in the cell
   !! volumes: sum(h*n*S(phi)) = sum(h*S(n)*phi). On a uniform grid its
@@ -193,13 +280,13 @@ contains
 
   !> Advance from X=1. The exterior must include the undisturbed reservoir.
   !! A step cannot pass a requested output or exceed a half-cell acoustic
-  !! transit. Markers of one origin must stay ordered. The two different
-  !! origins are allowed to pass through each other without collisions.
+  !! transit. Markers of one origin must stay ordered unless allow_folds
+  !! is true. The two origins may always interpenetrate without collisions.
   !! To transfer a known opening state, supply the upper density and signed
   !! parallel speed at all faces. Both are piecewise linear. The opposite
   !! side follows by reflection. The outer marker must remain stationary.
   subroutine evolve_arrival_wake(wind, x_r, faces_r, result, status, message, max_step_r, subdivisions, &
-      quadrature_order, potential_weighted, front_debye_ratio, opening_density_m3, opening_velocity_mps)
+      quadrature_order, potential_weighted, front_debye_ratio, opening_density_m3, opening_velocity_mps, allow_folds)
     type(field_line_input), intent(in) :: wind
     real(dp), intent(in) :: x_r(:), faces_r(:)
     type(arrival_evolution), intent(out) :: result
@@ -208,11 +295,12 @@ contains
     real(dp), intent(in), optional :: max_step_r, front_debye_ratio
     real(dp), intent(in), optional :: opening_density_m3(:), opening_velocity_mps(:)
     integer, intent(in), optional :: subdivisions, quadrature_order
-    logical, intent(in), optional :: potential_weighted
+    logical, intent(in), optional :: potential_weighted, allow_folds
+    logical :: multistream
     type(cold_sheet) :: s
     type(arrival_wake_result) :: a
     real(dp), allocatable :: h(:), plus(:), minus(:), fp(:), fm(:), source(:), phi(:), field(:), acc(:)
-    real(dp) :: mach, u, n0, radius, limit, dx, x, factor, escaped, stretch, intervals, front
+    real(dp) :: mach, u, n0, radius, limit, dx, x, factor, escaped, stretch, intervals, front, inverted
     integer :: nx, n, sub, m, j, k, step, count
     character(256) :: why, detail
     call validate_field_wind(wind, status, message)
@@ -223,6 +311,8 @@ contains
     radius = wind%radius_m
     mach = u/sqrt(qe*wind%electron_temperature_ev/wind%ion_mass_kg)
     factor = qe*radius/(wind%ion_mass_kg*u**2)
+    multistream = .false.
+    if (present(allow_folds)) multistream = allow_folds
     nx = size(x_r)
     n = size(faces_r) - 1
     message = 'Use increasing X starting at 1, and supersonic perpendicular wind.'
@@ -274,6 +364,7 @@ contains
     allocate (result%electron_density_m3(n, nx), result%inward_electron_m3(n, nx), result%electron_flux_m2_s(n, nx))
     dx = 0
     x = 1
+    stretch = 1
     do j = 1, nx
       count = 1
       if (j > 1) then
@@ -286,8 +377,13 @@ contains
         if (j > 1) then
           s%v = s%v + .5_dp*dx*acc
           s%y = s%y + dx*s%v
+          if (.not. all(ieee_is_finite(s%y))) then
+            status = SHEATH_NUMERICAL_FAILURE
+            message = 'Nonfinite ion trajectory.'
+            return
+          end if
           stretch = minval((s%y(2:) - s%y(:m - 1))/(s%z(2:) - s%z(:m - 1)))
-          if (stretch <= 0 .or. .not. all(ieee_is_finite(s%y))) then
+          if (stretch <= 0 .and. .not. multistream) then
             status = SHEATH_NUMERICAL_FAILURE
             k = minloc(s%y(2:) - s%y(:m - 1), dim=1)
             write (detail, '(3(a,es16.8))') 'Cold ion trajectories of one origin lost ordering at X = ', x, &
@@ -295,10 +391,16 @@ contains
             message = trim(detail)
             return
           end if
+          if (stretch <= 0) then
+            if (result%first_fold_x_r == 0) result%first_fold_x_r = x
+            inverted = sum((s%z(2:) - s%z(:m - 1))*(s%rho(2:) + s%rho(:m - 1)), &
+                mask=s%y(2:) < s%y(:m - 1))/2
+            result%max_inverted_fraction = max(result%max_inverted_fraction, inverted/s%column)
+          end if
           result%min_stretch = min(result%min_stretch, stretch)
           result%steps = result%steps + 1
         end if
-        call project(s, faces_r, plus, minus, fp, fm, escaped)
+        call project(s, faces_r, plus, minus, fp, fm, escaped, stretch <= 0)
         result%max_mass_error = max(result%max_mass_error, abs(dot_product(h, plus + minus) + escaped - s%column)/s%column)
         call transfer_cells(h, plus + minus, source)
         result%max_mass_error = max(result%max_mass_error, abs(dot_product(h, source) + escaped - s%column)/s%column)
@@ -321,7 +423,7 @@ contains
         if (j > 1) s%v = s%v + .5_dp*dx*acc
       end do
       ! Sample fluxes at a full step, after the second kick.
-      if (j > 1) call project(s, faces_r, plus, minus, fp, fm, escaped)
+      if (j > 1) call project(s, faces_r, plus, minus, fp, fm, escaped, stretch <= 0)
       result%potential_v(:, j) = a%potential_v
       result%field_v_m(1, j) = 0
       result%field_v_m(2:n, j) = 2*(a%potential_v(:n - 1) - a%potential_v(2:))/(radius*(h(:n - 1) + h(2:)))

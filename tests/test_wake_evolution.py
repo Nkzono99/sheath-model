@@ -184,6 +184,57 @@ class TestWakeEvolution(unittest.TestCase):
             evolve_arrival_wake(WIND, [1., 1.25], f, opening_density_m3=n, opening_velocity_mps=v,
                                 front_debye_ratio=1.)
 
+    def test_multiple_folds(self):
+        # One large, artificial kick. Include both boundaries, both
+        # orientations, an axis crossing, and nonuniform mesh spacing.
+        f = np.linspace(0., 2., 81)
+        f[1::2] += .004
+        n = WIND.density_m3*np.minimum(f, 1.)**4
+        v = -1.e5*np.maximum(1.-f, 0.)
+        v[[3, 13, 17, 50, 79]] = WIND.speed_mps*np.array([-39., -8., -3., -5., 2.])
+        dx = .0625
+        kw = dict(opening_density_m3=n, opening_velocity_mps=v, max_step_r=dx, subdivisions=1)
+        with self.assertRaisesRegex(ArithmeticError, "lost ordering"):
+            evolve_arrival_wake(WIND, [1., 1.+dx], f, **kw)
+        a = evolve_arrival_wake(WIND, [1., 1.+dx], f, **kw, allow_folds=True)
+        self.assertEqual(a.steps, 1)
+        self.assertEqual(a.first_fold_x_r, 1.+dx)
+        scale = WIND.radius_m*QE*dx/(2*WIND.speed_mps*WIND.ion_mass_kg)
+        half = v+scale*a.ion_field_v_m[0]
+        y = f+half*dx/WIND.speed_mps
+        self.assertLess(y.min(), -f[-1])
+        self.assertGreater(y.max(), f[-1])
+        vel = half+scale*np.sign(y)*np.interp(abs(y), f, a.ion_field_v_m[1], right=0.)
+        self.assertAlmostEqual(a.min_stretch, (np.diff(y)/np.diff(f)).min(), places=11)
+        weights = .5*(n[1:]+n[:-1])*np.diff(f)
+        self.assertAlmostEqual(a.max_inverted_fraction, weights[np.diff(y)<0].sum()/weights.sum())
+        # Independently intersect each signed cell with all affine strips
+        # and integrate n(z) and n(z)*v(z) using Simpson quadrature.
+        def integrate(left, right):
+            cuts = (np.array([[left], [right]])-y[:-1])/np.diff(y)
+            lo, hi = np.sort(cuts.clip(0., 1.), axis=0)
+            t = np.array([lo, .5*(lo+hi), hi])
+            g = (hi-lo)*np.diff(f)*(n[:-1]+t*np.diff(n))*np.array([[1.], [4.], [1.]])/6.
+            return g.sum(), (g*(vel[:-1]+t*np.diff(vel))).sum()
+
+        for sign, den, flux in [(1, a.plus_density_m3[1], a.plus_flux_m2_s[1]),
+                                (-1, a.minus_density_m3[1], a.minus_flux_m2_s[1])]:
+            expected = np.array([integrate(sign*l, sign*h) for l, h in zip(f[:-1], f[1:])])
+            np.testing.assert_allclose(den*np.diff(f), expected[:, 0], rtol=1.e-9, atol=1.e-10)
+            np.testing.assert_allclose(flux*np.diff(f), sign*expected[:, 1], rtol=1.e-9, atol=1.e-4)
+        escaped = integrate(-np.inf, -f[-1])[0]+integrate(f[-1], np.inf)[0]
+        self.assertAlmostEqual(a.escaped_column_m2[-1]/(escaped*WIND.radius_m), 1.)
+        self.assertLess(a.max_mass_error, 1.e-12)
+
+    def test_no_fold_matches_ordered_stepper(self):
+        f = np.linspace(0., 2., 101)
+        a = evolve_arrival_wake(WIND, [1., 1.25], f, front_debye_ratio=1.)
+        b = evolve_arrival_wake(WIND, [1., 1.25], f, front_debye_ratio=1., allow_folds=True)
+        self.assertIsNone(b.first_fold_x_r)
+        self.assertEqual(b.max_inverted_fraction, 0.)
+        for key, value in vars(a).items():
+            np.testing.assert_equal(getattr(b, key), value)
+
     def test_invalid(self):
         f = np.linspace(0., 2., 61)
         for x in ([1.], [1., 1.], [1., .9], [1., np.nan], [1.1, 1.2]):

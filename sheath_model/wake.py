@@ -154,7 +154,7 @@ class ArrivalEvolution:
     """One field for the two cold streams and the instantaneous electron response.
 
     Arrays have shape (X, cell) except the fields (X, face), the optional
-    front trajectory and the column lost at the far edge, both (X,).
+    front trajectory and the column outside the mesh, both (X,).
     The source for Poisson,
     ion_source_m3, averages the sum of the two cell densities to faces by
     volume and back. field_v_m is the Poisson field. ion_field_v_m uses
@@ -162,8 +162,12 @@ class ArrivalEvolution:
     at both the symmetry plane and the fixed outer marker. Reservoir tags
     and signed particle fluxes use the WakeIonFans convention. max_mass_error
     is relative to the initial half-column, including escaped ions in the
-    balance. min_stretch is the smallest ratio of current to initial marker
-    separation. The electron flux is the velocity moment of the closure.
+    balance. min_stretch is the smallest signed ratio of current to initial
+    marker separation. first_fold_x_r records the first step where that
+    ratio is nonpositive (None if absent). max_inverted_fraction counts
+    the peak fraction of the initial column in reversed strips. This is
+    only one orientation of the sheet, not all the mass in multiple flows.
+    The electron flux is the velocity moment of the closure.
     """
 
     potential_v: np.ndarray
@@ -182,20 +186,26 @@ class ArrivalEvolution:
     min_stretch: float
     max_gauss_error: float
     max_mass_error: float
+    first_fold_x_r: float | None
+    max_inverted_fraction: float
     front_y_r: np.ndarray | None
     front_velocity_mps: np.ndarray | None
 
 
 def evolve_arrival_wake(wind: FieldLineWind, x_r, faces_r, *, max_step_r=.005, subdivisions=4,
                         quadrature_order=40, potential_weighted=False, front_debye_ratio=None,
-                        opening_density_m3=None, opening_velocity_mps=None) -> ArrivalEvolution:
+                        opening_density_m3=None, opening_velocity_mps=None,
+                        allow_folds=False) -> ArrivalEvolution:
     """Advance cold ions from both sides in one field, starting at X=1.
 
     Provide increasing output X from 1 and a fixed positive half-grid from
     zero to the unperturbed reservoir beyond the final fan head. Assume
     perpendicular flow. Split each initial cell into subdivisions strips.
     The step in X is capped at half an acoustic cell crossing and aligned
-    to each output. Ordering loss within one stream stops the integration.
+    to each output. Ordering loss within one stream stops the integration
+    by default. With allow_folds=True each folded segment keeps its mass,
+    orientation and velocities. Segments cross without collisions. Check
+    the sensitivity to marker count and field resolution near any fold.
 
     The default extrapolates the simple wave to the axis. With a positive
     front_debye_ratio, remove the initial tail where lambda_D / L_n exceeds
@@ -231,18 +241,19 @@ def evolve_arrival_wake(wind: FieldLineWind, x_r, faces_r, *, max_step_r=.005, s
     else:
         density = velocity = np.empty(0)
     fn = bind("sm_evolve_arrival", error_ptr, vec, ct.c_int, vec, ct.c_int, vec, ct.c_double,
-              ct.c_int, ct.c_int, ct.c_bool, ct.c_bool, ct.c_double, ct.c_bool, vec, vec, _Sink)
+              ct.c_int, ct.c_int, ct.c_bool, ct.c_bool, ct.c_double, ct.c_bool, vec, vec, ct.c_bool, _Sink)
     data = _collect(fn, _params(wind), nx, x, n, faces, max_step_r, sub, _count(quadrature_order),
                     potential_weighted, front_debye_ratio is not None,
-                    0. if front_debye_ratio is None else front_debye_ratio, supplied, density, velocity)
-    steps, stretch, gauss, mass = data.pop("diagnostics")
+                    0. if front_debye_ratio is None else front_debye_ratio, supplied, density, velocity, allow_folds)
+    steps, stretch, gauss, mass, fold, inverted = data.pop("diagnostics")
     for name in data:
         if name not in ("escaped_column_m2", "front_y_r", "front_velocity_mps"):
             data[name] = data[name].reshape(nx, n + int(name in ("field_v_m", "ion_field_v_m")))
     if front_debye_ratio is None:
         data.update(front_y_r=None, front_velocity_mps=None)
     return ArrivalEvolution(**data, steps=int(steps), min_stretch=stretch, max_gauss_error=gauss,
-                            max_mass_error=mass)
+                            max_mass_error=mass, first_fold_x_r=float(fold) if fold else None,
+                            max_inverted_fraction=float(inverted))
 
 
 @dataclass(frozen=True)

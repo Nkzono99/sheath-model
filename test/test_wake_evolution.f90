@@ -50,6 +50,16 @@ program test_wake_evolution
   if (status /= SHEATH_INVALID_ARGUMENT) error stop 'missing velocity'
   call evolve_arrival_wake(w, x, f, r, status, message, opening_density_m3=initial(:160), opening_velocity_mps=speed)
   if (status /= SHEATH_INVALID_ARGUMENT) error stop 'missing face'
+  speed(46) = -3.e6_dp
+  call evolve_arrival_wake(w, [1._dp, 1.005_dp], f, r, status, message, opening_density_m3=initial, &
+      opening_velocity_mps=speed)
+  if (status /= SHEATH_NUMERICAL_FAILURE) error stop 'fold must be reported by default'
+  call evolve_arrival_wake(w, [1._dp, 1.005_dp], f, r, status, message, opening_density_m3=initial, &
+      opening_velocity_mps=speed, allow_folds=.true.)
+  if (status /= SHEATH_OK) error stop 'folded projection'
+  if (r%first_fold_x_r /= 1.005_dp .or. r%min_stretch >= 0) error stop 'fold location'
+  if (r%max_mass_error > 1.e-12_dp .or. r%max_inverted_fraction <= 0) error stop 'fold mass'
+  if (any(r%plus_density_m3 < 0) .or. any(r%minus_density_m3 < 0)) error stop 'fold sign'
   call evolve_arrival_wake(w, x, f, r, status, message, front_debye_ratio=-1._dp)
   if (status /= SHEATH_INVALID_ARGUMENT) error stop 'invalid front'
   call evolve_arrival_wake(w, x, f(:80), r, status, message)

@@ -54,9 +54,10 @@ def main():
     # Supply only the opening state and predict the first part of the wake.
     grid = np.linspace(0., 2., 201)
     n, v = opening_profile(line, grid)
-    a = evolve_arrival_wake(wind, [1., 1.25, 1.5], grid, potential_weighted=True,
-                            opening_density_m3=n, opening_velocity_mps=v)
+    a = evolve_arrival_wake(wind, [1., 1.25, 1.5, 2.], grid, potential_weighted=True,
+                            opening_density_m3=n, opening_velocity_mps=v, allow_folds=True)
     print("Opening profile transfer, maximum relative ion column error", a.max_mass_error)
+    print("First fold X", a.first_fold_x_r, "peak fraction in reversed strips", a.max_inverted_fraction)
 
 
 if __name__ == "__main__":
