@@ -5,7 +5,8 @@
 !! The unresolved Debye layer is a floating energy filter in the frame of
 !! the intersection. No charge is carried from one surface site to another.
 module sheath_model_field_line_kinetic
-  use, intrinsic :: ieee_arithmetic, only: ieee_is_finite, ieee_value, ieee_quiet_nan
+  use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+  use, intrinsic :: iso_fortran_env, only: int64
   use sheath_model_constants, only: dp, i32, qe, eps0, pi
   use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT, SHEATH_NUMERICAL_FAILURE
   use sheath_model_transport, only: accelerate
@@ -13,6 +14,10 @@ module sheath_model_field_line_kinetic
   implicit none
   private
   public :: kinetic_line_options, kinetic_line_result, kinetic_line_wall, solve_kinetic_line
+
+  ! IEEE binary64 quiet NaN for unavailable diagnostics. In libgfortran 8
+  ! ieee_value itself can raise invalid when exception traps are enabled.
+  real(dp), parameter :: missing = transfer(int(z'7FF8000000000000', int64), 0._dp)
 
   !> Velocity grids include zero, with half_bins intervals on either side.
   !! The height grid is radial above the solid, fixed in the open wake.
@@ -224,7 +229,7 @@ contains
 
     ion = sum(ions%hit)
     electron = sum(wind%hit) + sum(photo%hit)
-    drop = ieee_value(0.0_dp, ieee_quiet_nan)
+    drop = missing
     escape = 0
     if (max(ion, electron) <= 0) return
     excess = electron - ion
@@ -309,7 +314,7 @@ contains
     type(kinetic_line_wall), intent(out) :: wall
     real(dp) :: w, drop, incident, escape, n, cut, saved(3)
     wall%present = x < 1
-    wall%wall_potential_v = ieee_value(0.0_dp, ieee_quiet_nan)
+    wall%wall_potential_v = missing
     wall%debye_to_gradient = wall%wall_potential_v
     if (s <= 0) return
     w = -c*x/s
@@ -604,7 +609,7 @@ contains
         result%electron_temperature_ev(j, i) = input%electron_temperature_ev*variance(wind%v, electrons)
         result%ion_temperature_ev(j, i) = input%electron_temperature_ev*variance(ions%v/cs, fi)
         barrier = min(barrier, phi(j + 1))
-        result%trapped_electron_m3(j, i) = ieee_value(0._dp, ieee_quiet_nan)
+        result%trapped_electron_m3(j, i) = missing
         if (x > 1) result%trapped_electron_m3(j, i) = sum(electrons, &
             mask=wind%v**2 < phi(j) + phi(j + 1) - 2*barrier)
       end associate
@@ -620,7 +625,7 @@ contains
     real(dp), intent(in) :: v(:), f(:)
     real(dp) :: value, density
     density = sum(f)
-    value = ieee_value(0._dp, ieee_quiet_nan)
+    value = missing
     if (density > tiny(1._dp)) value = dot_product(f, (v - dot_product(v, f)/density)**2)/density
   end function variance
 
