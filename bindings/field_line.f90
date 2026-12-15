@@ -221,6 +221,25 @@ contains
     call send('diagnostics'//c_null_char, 2, [real(r%iterations, dp), r%gauss_error])
   end subroutine
 
+  subroutine sm_trace_wake(error, p, nx, ny, x, grid, field, ns, nv, y, v, step, send) bind(c)
+    type(error_info), intent(out) :: error
+    integer(c_int), value :: nx, ny, ns, nv
+    real(c_double), value :: step
+    real(c_double), intent(in) :: p(8), x(nx), grid(ny, nx), field(ny, nx), y(ns), v(nv)
+    procedure(sink) :: send
+    type(wake_trace_result) :: r
+    integer(i32) :: status
+    character(256) :: message
+    real(dp), allocatable :: origin(:, :)
+    call trace_wake_electrons(wind(p), x, grid, field, y, v, r, status, message, step)
+    call finish(error, status, message)
+    if (status /= SHEATH_OK) return
+    origin = real(r%origin, dp)
+    call send('origin'//c_null_char, ns*nv, origin)
+    call send('upstream_velocity_mps'//c_null_char, ns*nv, r%upstream_velocity_mps)
+    call send('phase_density_s_m4'//c_null_char, ns*nv, r%phase_density_s_m4)
+  end subroutine
+
   subroutine sm_kinetic_line(error, p, n, x, bins, opts, sonic, moving, send) bind(c)
     type(error_info), intent(out) :: error
     integer(c_int), value :: n, bins

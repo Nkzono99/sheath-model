@@ -68,6 +68,7 @@ module sheath_model
   use sheath_model_exterior, only: planar_exterior, exterior_flight
   use sheath_model_gyro, only: gyro_escape, maxwellian_gyro_escape
   use sheath_model_field_line_kinetic, only: kinetic_line_options, kinetic_line_result, kinetic_line_wall, solve_kinetic_line
+  use sheath_model_wake_trace, only: wake_trace_result, trace_wake_electrons
   use sheath_model_wake_arrival, only: arrival_wake_result, solve_arrival_wake
   use sheath_model_wake, only: solve_wake_response, wake_ion_fans
   use sheath_model_field_line, only: field_line_input
@@ -133,6 +134,7 @@ module sheath_model
   public :: gyro_escape, maxwellian_gyro_escape
   public :: rarefaction_input, rarefaction_secondaries, rarefaction_sheath, rarefaction_profile
   public :: kinetic_line_options, kinetic_line_result, kinetic_line_wall, solve_kinetic_line
+  public :: wake_trace_result, trace_wake_electrons
   public :: arrival_wake_result, solve_arrival_wake
   public :: solve_wake_response, wake_ion_fans
   public :: field_line_input, field_line_contact, field_line_profile, field_line_fan, field_line_history, field_line_slice

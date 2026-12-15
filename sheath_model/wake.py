@@ -110,6 +110,50 @@ def solve_arrival_wake(wind: FieldLineWind, x_r: float, faces_r, *, ion_density_
 
 
 @dataclass(frozen=True)
+class WakeTrace:
+    """Wind characteristics at the last snapshot, indexed by position then velocity.
+
+    origin is +1 or -1 for the upstream side, or zero if the orbit hit the
+    circle. Both velocity and phase density are set to zero on blocked rays.
+    Integrate phase_density_s_m4 over velocity (m/s) to obtain density (m^-3).
+    These samples are point values, not bin integrals.
+    """
+
+    origin: np.ndarray
+    upstream_velocity_mps: np.ndarray
+    phase_density_s_m4: np.ndarray
+
+
+def trace_wake_electrons(wind: FieldLineWind, x_r, y_r, field_v_m, sample_y_r, velocity_mps, *,
+                         max_step_r=.002) -> WakeTrace:
+    """Trace backwards in a prescribed perpendicular field-line history.
+
+    Supply X from -1 to a final X >= 1. Each row of y_r and field_v_m starts
+    at the moving intersection or the open axis and ends in the undisturbed
+    wind, as in KineticLine. The signed parallel field is interpolated in Y
+    on each row then in X, mirrored oddly and zero outside the rows. Place
+    the requested signed Y and velocity samples on the final line.
+
+    This diagnostic assumes Maxwellian upstream electrons, an absorbing
+    circle, no sheath reflection and no photoelectron source. It does not
+    update the field. max_step_r bounds time in R/vte and unaccelerated
+    travel in R. Each ray is limited to one million steps.
+    """
+    x, y, v = map(vector, (x_r, sample_y_r, velocity_mps))
+    grid = np.require(y_r, dtype=float, requirements=["C", "A"])
+    field = np.require(field_v_m, dtype=float, requirements=["C", "A"])
+    if grid.ndim != 2 or grid.shape[0] != x.size or field.shape != grid.shape:
+        raise ValueError("Expected one positive-side grid and field profile per X")
+    nx, ny, ns, nv = map(_count, (x.size, grid.shape[1], y.size, v.size))
+    _count(ns * nv)
+    fn = bind("sm_trace_wake", error_ptr, vec, ct.c_int, ct.c_int, vec, vec, vec, ct.c_int, ct.c_int,
+              vec, vec, ct.c_double, _Sink)
+    data = _collect(fn, _params(wind), nx, ny, x, grid.ravel(), field.ravel(), ns, nv, y, v, max_step_r)
+    data["origin"] = data["origin"].astype(np.int8)
+    return WakeTrace(**{key: value.reshape(ns, nv) for key, value in data.items()})
+
+
+@dataclass(frozen=True)
 class KineticLine:
     """Profiles indexed by X, then Y, then velocity. Bins contain densities.
 
