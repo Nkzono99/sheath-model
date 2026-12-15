@@ -2269,7 +2269,7 @@
       scan.o.xValues = state.zoom ? null : linspace(-90, 90, 7);
       scan.o.yLabel = flux ? "流束 [m⁻² s⁻¹]" : "電位 [V]";
       const cases = model.cases.filter((c) => c.a >= range[0] && c.a <= range[1]);
-      scan.domain(range, flux ? (state.zoom ? [1e10, 1e13] : [2e7, 2e13]) : [state.zoom ? -120 : -700, 6]);
+      scan.domain(range, flux ? (state.zoom ? [1e10, 1e13] : [2e7, 2e13]) : [state.zoom ? -120 : -1200, 6]);
       scan.clear("curves");
       const lines = flux
         ? [[5, "sm-l-electron", "sm-c-bg-in", "入射する風の電子"], [7, "sm-l-emission", "sm-c-em-out", "逃げる放出電子"], [4, "sm-l-ion", "sm-c-ion", "入射するイオン"]]
