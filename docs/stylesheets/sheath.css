@@ -526,3 +526,115 @@
 .sm-chart .sm-annot.sm-type-text {
   fill: var(--sm-type) !important;
 }
+
+/* Solar elevation and the Moon. The map keeps its own light background in both colour schemes. */
+.sm-widget[data-widget="diurnal-explorer"] {
+  --sm-edge: #009e73;
+}
+
+[data-md-color-scheme="slate"] .sm-widget[data-widget="diurnal-explorer"] {
+  --sm-edge: #2fc79b;
+}
+
+.sm-moon {
+  position: relative;
+  margin-top: 0.4rem;
+  border: 1px solid var(--sm-faint);
+  aspect-ratio: 7900 / 6700;
+}
+
+.sm-moon canvas,
+.sm-moon svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.sm-moon svg {
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.sm-moon-text {
+  font-size: 270px;
+  font-weight: 700;
+}
+
+.sm-colorbar {
+  position: relative;
+  height: 2.5rem;
+  margin: 0.45rem 0.9rem 0.3rem;
+  font-size: 0.6rem;
+  color: var(--sm-muted);
+}
+
+.sm-colorbar-strip {
+  height: 0.5rem;
+  border: 1px solid var(--sm-faint);
+}
+
+.sm-colorbar span {
+  position: absolute;
+  top: 0.55rem;
+  transform: translateX(-50%);
+}
+
+.sm-colorbar-unit {
+  position: absolute;
+  top: 1.35rem;
+  width: 100%;
+  text-align: center;
+}
+
+.sm-momentary .sm-button.sm-active {
+  background: transparent;
+  border-color: var(--sm-faint);
+  color: var(--sm-ink);
+}
+
+.sm-apart {
+  margin-left: 0.3rem;
+}
+
+.sm-l-electron,
+.sm-l-emission,
+.sm-l-ion,
+.sm-l-edge,
+.sm-l-valley {
+  fill: none;
+  stroke-width: 2;
+}
+
+.sm-l-electron { stroke: var(--sm-bg-in); }
+.sm-l-emission { stroke: var(--sm-em-out); }
+.sm-l-ion { stroke: var(--sm-ion); }
+.sm-l-edge { stroke: var(--sm-edge); }
+.sm-l-valley {
+  stroke: var(--sm-em-out);
+  stroke-dasharray: 5 4;
+}
+
+.sm-c-wall { background: var(--sm-ink); }
+.sm-c-edge { background: var(--sm-edge); }
+.sm-c-ref { background: var(--sm-muted); opacity: 0.45; }
+.sm-c-sheath { background: color-mix(in srgb, var(--sm-em-out) 14%, var(--md-default-bg-color)); }
+
+.sm-sheath {
+  fill: var(--sm-em-out);
+  fill-opacity: 0.1;
+}
+
+.sm-readout-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: 0 1.6rem;
+}
+
+.md-typeset .sm-diurnal-readout p {
+  margin: 0.2rem 0 0.4rem;
+}
+
+.sm-diurnal-readout table {
+  width: 100%;
+}
