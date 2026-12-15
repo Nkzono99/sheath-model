@@ -9,7 +9,7 @@ module sheath_model_field_line
   implicit none
   private
   public :: validate_field_wind, validate_field_line, debye_ratio, log_density, boltzmann
-  public :: field_line_input
+  public :: field_line_input, tangent_slope
 
   type :: field_line_input
     real(dp) :: radius_m = 0, density_m3 = 0, electron_temperature_ev = 0, speed_mps = 0
@@ -69,10 +69,17 @@ contains
   !! u_parallel/cs = ln(n/n0) = M a - 1 (Hutchinson 2008, Eq. 5).
   pure real(dp) function log_density(mach, x, y) result(value)
     real(dp), intent(in) :: mach, x, y
-    real(dp) :: root, slope
     value = 0
     if (x <= -1/sqrt(1 + mach**2)) return
     if (y >= sqrt(1 + 1/mach**2) + x/mach) return
+    value = min(0.0_dp, mach*tangent_slope(x, y) - 1)
+  end function log_density
+
+  !> Tangent from the +Y side, continued through Y=0 only for X>1.
+  !! At X=1 the caller must use Y>0. Use the conjugate root where needed.
+  pure elemental real(dp) function tangent_slope(x, y) result(slope)
+    real(dp), intent(in) :: x, y
+    real(dp) :: root
     root = sqrt(max(0.0_dp, (x - 1)*(x + 1) + y*y))
     if (x > 1 .and. y < 0) then
       ! Continuation from positive Y across the open axis.
@@ -82,8 +89,7 @@ contains
     else
       slope = (root - x*y)/((1 - x)*(1 + x))
     end if
-    value = min(0.0_dp, mach*slope - 1)
-  end function log_density
+  end function tangent_slope
 
   !> (lambda_D/R)**2 psi'' = exp(psi) - ni/n0. Zero derivative on
   !! the symmetry face, zero potential at the remote face. Newton steps

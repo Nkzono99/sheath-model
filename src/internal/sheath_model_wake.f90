@@ -4,11 +4,11 @@
 module sheath_model_wake
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   use sheath_model_constants, only: dp, i32, qe, eps0, pi
-  use sheath_model_field_line, only: field_line_input, validate_field_wind
+  use sheath_model_field_line, only: field_line_input, validate_field_wind, tangent_slope
   use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT, SHEATH_NUMERICAL_FAILURE
   implicit none
   private
-  public :: solve_wake_response, wake_ion_fans
+  public :: solve_wake_response, wake_ion_fans, wake_newton_step, wake_stencil
 
 contains
   !> Two independent cold simple waves in the B, U_perp plane.
@@ -20,7 +20,7 @@ contains
     real(dp), intent(out) :: plus_m3(size(y_r)), minus_m3(size(y_r))
     integer(i32), intent(out) :: status
     character(*), intent(out) :: message
-    real(dp) :: mach, cross, along, root, a, b, z
+    real(dp) :: mach, cross, along, a, b, z
     integer :: j
     call validate_field_wind(wind, status, message)
     if (status /= SHEATH_OK) return
@@ -34,23 +34,13 @@ contains
     if (cross <= 1) return
     do j = 1, size(y_r)
       z = y_r(j)
-      root = sqrt((x_r - 1)*(x_r + 1) + z*z)
-      a = slope(z)
-      b = slope(-z)
+      a = tangent_slope(x_r, z)
+      b = tangent_slope(x_r, -z)
       plus_m3(j) = wind%density_m3*exp(min(0._dp, cross*a - along - 1))
       minus_m3(j) = wind%density_m3*exp(min(0._dp, cross*b + along - 1))
     end do
     status = SHEATH_OK
     message = ''
-  contains
-    real(dp) function slope(y)
-      real(dp), intent(in) :: y
-      if (y >= 0) then
-        slope = (y - 1)*(y + 1)/(root + x_r*y)
-      else
-        slope = (x_r*y - root)/((x_r - 1)*(x_r + 1))
-      end if
-    end function
   end subroutine
 
   !> Electron density and d(n/n0)/d(e phi/Te). Energy is parallel.
@@ -85,8 +75,9 @@ contains
     integer(i32), intent(out) :: status
     character(*), intent(out) :: message
     real(dp), allocatable :: h(:), b(:), diag(:), step(:), u(:)
-    real(dp) :: te, r2, cutoff, factor, damping
-    integer :: n, i, k
+    real(dp) :: te, cutoff, damping, error
+    integer :: n, k
+    logical :: ok
     call validate_field_wind(wind, status, message)
     if (status /= SHEATH_OK) return
     status = SHEATH_INVALID_ARGUMENT
@@ -104,30 +95,15 @@ contains
     te = wind%electron_temperature_ev
     cutoff = cutoff_ev/te
     if (cutoff < 0 .or. (cutoff /= 0 .and. cutoff < 1.e-5_dp)) return
-    r2 = eps0*te/(qe*wind%density_m3*wind%radius_m**2)
     allocate (b(0:n), diag(n), step(n), u(n))
-    b(1:n - 1) = 2*r2/(h(:n - 1) + h(2:))
-    b(0) = merge(0._dp, 2*r2/h(1), symmetric)
-    b(n) = 2*r2/h(n)
+    call wake_stencil(wind, h, symmetric, b)
     u = 0
     status = SHEATH_NUMERICAL_FAILURE
     message = 'Wake response Newton iteration failed.'
     do k = 1, 200
       call response(u, kappa, cutoff, electron_m3, diag)
-      step = h*(ion_m3/wind%density_m3 - electron_m3) - (b(0:n - 1) + b(1:))*u
-      step(2:) = step(2:) + b(1:n - 1)*u(:n - 1)
-      step(:n - 1) = step(:n - 1) + b(1:n - 1)*u(2:)
-      diag = h*diag + b(0:n - 1) + b(1:)
-      do i = 2, n
-        factor = b(i - 1)/diag(i - 1)
-        step(i) = step(i) + factor*step(i - 1)
-        diag(i) = diag(i) - factor*b(i - 1)
-      end do
-      step(n) = step(n)/diag(n)
-      do i = n - 1, 1, -1
-        step(i) = (step(i) + b(i)*step(i + 1))/diag(i)
-      end do
-      if (.not. all(ieee_is_finite(step))) return
+      call wake_newton_step(h, b, u, ion_m3/wind%density_m3, electron_m3, diag, step, error, ok)
+      if (.not. ok) return
       if (maxval(abs(step)/(1 + abs(u))) < 1.e-11_dp) then
         potential_v = u*te
         electron_m3 = electron_m3*wind%density_m3
@@ -139,5 +115,63 @@ contains
       if (kappa > 0) damping = max(damping, maxval(2*step/(kappa - 1.5_dp - u)))
       u = u + step/damping
     end do
+  end subroutine
+
+  pure subroutine wake_stencil(wind, h, symmetric, b)
+    type(field_line_input), intent(in) :: wind
+    real(dp), intent(in) :: h(:)
+    logical, intent(in) :: symmetric
+    real(dp), intent(out) :: b(0:)
+    real(dp) :: r2
+    integer :: n
+    n = size(h)
+    r2 = eps0*wind%electron_temperature_ev/(qe*wind%density_m3*wind%radius_m**2)
+    b(1:n - 1) = 2*r2/(h(:n - 1) + h(2:))
+    b(0) = merge(0._dp, 2*r2/h(1), symmetric)
+    b(n) = 2*r2/h(n)
+  end subroutine
+
+  !> Newton step for a cell-local derivative diag and optional dependence
+  !! on u(i)-u(1) with derivative k. Solve (T - h*k*e1^T) by two Thomas
+  !! solves with one factorisation. Residual is in units of upstream density.
+  subroutine wake_newton_step(h, b, u, ions, ne, diag, step, error, ok, k)
+    real(dp), intent(in) :: h(:), b(0:), u(:), ions(:), ne(:)
+    real(dp), intent(inout) :: diag(:)
+    real(dp), intent(out) :: step(:), error
+    logical, intent(out) :: ok
+    real(dp), intent(in), optional :: k(:)
+    real(dp), allocatable :: z(:)
+    real(dp) :: factor
+    integer :: n, i
+    ok = .false.
+    n = size(h)
+    step = h*(ions - ne) - (b(0:n - 1) + b(1:))*u
+    step(2:) = step(2:) + b(1:n - 1)*u(:n - 1)
+    step(:n - 1) = step(:n - 1) + b(1:n - 1)*u(2:)
+    error = maxval(abs(step/h))
+    diag = h*diag + b(0:n - 1) + b(1:)
+    if (present(k)) then
+      z = h*k
+      diag = diag + z
+    end if
+    do i = 2, n
+      if (abs(diag(i - 1)) < tiny(factor)) return
+      factor = b(i - 1)/diag(i - 1)
+      step(i) = step(i) + factor*step(i - 1)
+      if (present(k)) z(i) = z(i) + factor*z(i - 1)
+      diag(i) = diag(i) - factor*b(i - 1)
+    end do
+    if (abs(diag(n)) < tiny(factor)) return
+    step(n) = step(n)/diag(n)
+    if (present(k)) z(n) = z(n)/diag(n)
+    do i = n - 1, 1, -1
+      step(i) = (step(i) + b(i)*step(i + 1))/diag(i)
+      if (present(k)) z(i) = (z(i) + b(i)*z(i + 1))/diag(i)
+    end do
+    if (present(k)) then
+      if (abs(1 - z(1)) <= epsilon(factor)) return
+      step = step + z*(step(1)/(1 - z(1)))
+    end if
+    ok = all(ieee_is_finite(step))
   end subroutine
 end module sheath_model_wake

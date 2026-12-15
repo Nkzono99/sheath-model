@@ -1,5 +1,5 @@
 ! SPDX-License-Identifier: MIT
-! Private C ABI for sheath_model/field_line.py.
+! Private C ABI for sheath_model/field_line.py and sheath_model/wake.py.
 module field_line_bindings
   use, intrinsic :: iso_c_binding
   use sheath_model
@@ -191,6 +191,34 @@ contains
     if (status /= SHEATH_OK) return
     call send('plus'//c_null_char, n, a)
     call send('minus'//c_null_char, n, b)
+  end subroutine
+
+  subroutine sm_arrival_wake(error, p, x, n, faces, supplied, ions, nv, edges, order, send) bind(c)
+    type(error_info), intent(out) :: error
+    integer(c_int), value :: n, nv, order
+    logical(c_bool), value :: supplied
+    real(c_double), value :: x
+    real(c_double), intent(in) :: p(8), faces(n + 1), ions(*), edges(*)
+    procedure(sink) :: send
+    type(arrival_wake_result) :: r
+    real(dp), allocatable :: ion_density(:), velocity_edges(:)
+    integer(i32) :: status
+    character(256) :: message
+    if (supplied) ion_density = ions(1:n)
+    if (nv > 0) velocity_edges = edges(1:nv + 1)
+    call solve_arrival_wake(wind(p), x, faces, r, status, message, ion_density, velocity_edges, order)
+    call finish(error, status, message)
+    if (status /= SHEATH_OK) return
+    call send('potential_v'//c_null_char, n, r%potential_v)
+    call send('ion_density_m3'//c_null_char, n, r%ion_density_m3)
+    call send('electron_density_m3'//c_null_char, n, r%electron_density_m3)
+    call send('inward_electron_m3'//c_null_char, n, r%inward_electron_m3)
+    call send('reflected_electron_m3'//c_null_char, n, r%reflected_electron_m3)
+    call send('opposite_electron_m3'//c_null_char, n, r%opposite_electron_m3)
+    call send('electron_flux_m2_s'//c_null_char, n, r%electron_flux_m2_s)
+    call send('electron_temperature_ev'//c_null_char, n, r%electron_temperature_ev)
+    if (nv > 0) call send('electron_bins_m3'//c_null_char, n*nv, r%electron_bins_m3)
+    call send('diagnostics'//c_null_char, 2, [real(r%iterations, dp), r%gauss_error])
   end subroutine
 
   subroutine sm_kinetic_line(error, p, n, x, bins, opts, sonic, moving, send) bind(c)

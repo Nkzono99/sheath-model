@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ._native import _Sink, _collect, bind, error_ptr, vec
+from ._native import _Sink, _collect, bind, error_ptr, vec, vector
 from .field_line import FieldLineWind, _count, _params
 
 
@@ -48,6 +48,65 @@ def wake_ion_fans(wind: FieldLineWind, x_r: float, y_r, *, tilt_rad=0.):
     fn = bind("sm_wake_ion_fans", error_ptr, vec, ct.c_double, ct.c_int, vec, ct.c_double, _Sink)
     data = _collect(fn, _params(wind), x_r, _count(y.size), y, tilt_rad)
     return data["plus"], data["minus"]
+
+
+@dataclass(frozen=True)
+class ArrivalWake:
+    """Cell-centred estimates for the +B half of an open field line.
+
+    Inward counts all electrons with v_parallel < 0, including any reflected
+    ones still moving towards the axis. Reflected counts the return branch
+    from the +B reservoir. Opposite counts electrons from the -B reservoir.
+    Flux is signed along +B. Temperature is the central parallel second
+    moment (NaN where empty). Bins are interval densities, indexed by cell
+    then velocity interval. The last dimension is zero if not requested.
+    gauss_error is the largest Poisson residual in upstream density units.
+    """
+
+    potential_v: np.ndarray
+    ion_density_m3: np.ndarray
+    electron_density_m3: np.ndarray
+    inward_electron_m3: np.ndarray
+    reflected_electron_m3: np.ndarray
+    opposite_electron_m3: np.ndarray
+    electron_flux_m2_s: np.ndarray
+    electron_temperature_ev: np.ndarray
+    electron_bins_m3: np.ndarray
+    iterations: int
+    gauss_error: float
+
+
+def solve_arrival_wake(wind: FieldLineWind, x_r: float, faces_r, *, ion_density_m3=None,
+                       velocity_edges_mps=None, quadrature_order=40) -> ArrivalWake:
+    """Estimate a perpendicular, Maxwellian wake for X >= 1 on Y >= 0.
+
+    The default ion supply superposes two independent cold fans. Provide
+    one ion density per cell to compare electron closures at fixed ions.
+    The first face is the symmetry plane. The last face is held at 0 V.
+
+    Straight tangents constrain the arrival speeds. The potential is
+    approximated locally by a ramp travelling at the tangent speed towards
+    the axis (stationary outside Y=1). The first cell sets the reflection
+    barrier. A positive potential uses a Boltzmann continuation from zero.
+    No photoelectron history, ion feedback, trapping or flux conservation
+    in X is imposed. Use this experimental estimate for comparison only.
+    """
+    faces = vector(faces_r)
+    n = _count(faces.size - 1)
+    supplied = ion_density_m3 is not None
+    ions = vector(ion_density_m3) if supplied else np.empty(0)
+    if supplied and ions.size != n:
+        raise ValueError("Expected one ion density per cell")
+    edges = vector(velocity_edges_mps) if velocity_edges_mps is not None else np.empty(0)
+    nv = _count(edges.size - 1) if velocity_edges_mps is not None else 0
+    if nv:
+        _count(n * nv)
+    fn = bind("sm_arrival_wake", error_ptr, vec, ct.c_double, ct.c_int, vec, ct.c_bool, vec,
+              ct.c_int, vec, ct.c_int, _Sink)
+    data = _collect(fn, _params(wind), x_r, n, faces, supplied, ions, nv, edges, _count(quadrature_order))
+    iterations, error = data.pop("diagnostics")
+    data["electron_bins_m3"] = data.get("electron_bins_m3", np.empty(0)).reshape(n, nv)
+    return ArrivalWake(**data, iterations=int(iterations), gauss_error=float(error))
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,38 @@
+! SPDX-License-Identifier: MIT
+program test_arrival_wake
+  use sheath_model
+  use sheath_model_constants, only: qe
+  implicit none
+  type(field_line_input) :: w
+  type(arrival_wake_result) :: r, paired
+  character(256) :: message
+  integer(i32) :: status
+  integer :: i
+  real(dp) :: faces(401), y(400), plus(400), minus(400), edges(3)
+  w = field_line_input(1737.4e3_dp, 8.7e6_dp, 12._dp, 468.e3_dp)
+  faces = [(.005_dp*i, i=0, 400)]
+  y = faces(2:) - .0025_dp
+  edges = [-20._dp, 0._dp, 20._dp]*sqrt(qe*12/w%electron_mass_kg)
+  call solve_arrival_wake(w, 1._dp, faces, r, status, message, velocity_edges_mps=edges)
+  if (status /= SHEATH_OK) then
+    print *, message
+    error stop 'rear tangent'
+  end if
+  if (any(r%opposite_electron_m3 /= 0)) error stop 'lower reservoir before arrival'
+  if (maxval(abs(r%electron_bins_m3(1, :) - r%inward_electron_m3)) > 1.e-8_dp*w%density_m3) error stop 'arrival direction'
+  if (maxval(abs(sum(r%electron_bins_m3, 1) - r%electron_density_m3)) > 1.e-8_dp*w%density_m3) error stop 'density'
+  if (r%reflected_electron_m3(400) <= 0) error stop 'no reflected population'
+  if (r%potential_v(1) >= 0 .or. r%gauss_error >= 1.e-9_dp) error stop 'rear potential'
+  call wake_ion_fans(w, 2._dp, y, 0._dp, plus, minus, status, message)
+  if (status /= SHEATH_OK) error stop 'cold fans'
+  call solve_arrival_wake(w, 2._dp, faces, r, status, message)
+  if (status /= SHEATH_OK .or. size(r%electron_bins_m3) /= 0) error stop 'independent supply'
+  if (r%opposite_electron_m3(1) <= 0) error stop 'lower reservoir after arrival'
+  call solve_arrival_wake(w, 2._dp, faces, paired, status, message, plus + minus, quadrature_order=80)
+  if (status /= SHEATH_OK) error stop 'paired solve'
+  if (maxval(abs(r%potential_v - paired%potential_v)) > 1.e-6_dp) error stop 'quadrature'
+  call solve_arrival_wake(w, 1._dp, faces, r, status, message, plus(2:))
+  if (status /= SHEATH_INVALID_ARGUMENT) error stop 'short density'
+  call solve_arrival_wake(w, 1._dp, faces, r, status, message, velocity_edges_mps=edges(2:1:-1))
+  if (status /= SHEATH_INVALID_ARGUMENT) error stop 'reversed bins'
+end program
