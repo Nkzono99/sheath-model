@@ -8,7 +8,7 @@ module sheath_model_field_line
   use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT
   implicit none
   private
-  public :: validate_field_line, debye_ratio, log_density, boltzmann
+  public :: validate_field_wind, validate_field_line, debye_ratio, log_density, boltzmann
   public :: field_line_input
 
   type :: field_line_input
@@ -24,6 +24,20 @@ contains
     real(dp), intent(in) :: x_r(:)
     integer(i32), intent(out) :: status
     character(*), intent(out) :: message
+    call validate_field_wind(input, status, message)
+    if (status /= SHEATH_OK) return
+    status = SHEATH_INVALID_ARGUMENT
+    message = 'Expected finite field-line contacts strictly between X = -1 and X = 1.'
+    if (size(x_r) == 0 .or. .not. all(ieee_is_finite(x_r))) return
+    if (any(abs(x_r) >= 1)) return
+    status = SHEATH_OK
+    message = ''
+  end subroutine validate_field_line
+
+  subroutine validate_field_wind(input, status, message)
+    type(field_line_input), intent(in) :: input
+    integer(i32), intent(out) :: status
+    character(*), intent(out) :: message
     real(dp) :: positive(7)
     status = SHEATH_INVALID_ARGUMENT
     message = 'Expected positive radius, density, temperatures, speed and masses, and nonnegative emission.'
@@ -32,13 +46,10 @@ contains
           w%photo_temperature_ev, w%ion_mass_kg, w%electron_mass_kg]
       if (.not. all(ieee_is_finite(positive)) .or. any(positive <= 0)) return
       if (.not. ieee_is_finite(w%zenith_photo_flux_m2_s) .or. w%zenith_photo_flux_m2_s < 0) return
-      message = 'Expected finite field-line contacts strictly between X = -1 and X = 1.'
-      if (size(x_r) == 0 .or. .not. all(ieee_is_finite(x_r))) return
-      if (any(abs(x_r) >= 1)) return
     end associate
     status = SHEATH_OK
     message = ''
-  end subroutine validate_field_line
+  end subroutine validate_field_wind
 
   !> Estimate the local Debye length relative to the distance to the
   !! characteristic one e-fold denser, using the cold simple wave.

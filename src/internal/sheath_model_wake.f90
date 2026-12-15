@@ -1,0 +1,143 @@
+! SPDX-License-Identifier: MIT
+!> Stationary electron response to a specified open-line ion profile.
+!! Use as a control, not a time evolution of the ion fronts.
+module sheath_model_wake
+  use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+  use sheath_model_constants, only: dp, i32, qe, eps0, pi
+  use sheath_model_field_line, only: field_line_input, validate_field_wind
+  use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT, SHEATH_NUMERICAL_FAILURE
+  implicit none
+  private
+  public :: solve_wake_response, wake_ion_fans
+
+contains
+  !> Two independent cold simple waves in the B, U_perp plane.
+  !! X measured along U_perp, Y along B. Positive tilt towards +B.
+  !! Only the ion supply is modelled. The time origin is the front tangent.
+  subroutine wake_ion_fans(wind, x_r, y_r, tilt_rad, plus_m3, minus_m3, status, message)
+    type(field_line_input), intent(in) :: wind
+    real(dp), intent(in) :: x_r, y_r(:), tilt_rad
+    real(dp), intent(out) :: plus_m3(size(y_r)), minus_m3(size(y_r))
+    integer(i32), intent(out) :: status
+    character(*), intent(out) :: message
+    real(dp) :: mach, cross, along, root, a, b, z
+    integer :: j
+    call validate_field_wind(wind, status, message)
+    if (status /= SHEATH_OK) return
+    status = SHEATH_INVALID_ARGUMENT
+    message = 'Open fans require X > 1 and supersonic perpendicular wind.'
+    if (.not. all(ieee_is_finite([x_r, tilt_rad])) .or. size(y_r) == 0 .or. .not. all(ieee_is_finite(y_r))) return
+    if (x_r <= 1 .or. abs(tilt_rad) >= pi/2) return
+    mach = wind%speed_mps/sqrt(qe*wind%electron_temperature_ev/wind%ion_mass_kg)
+    cross = mach*cos(tilt_rad)
+    along = mach*sin(tilt_rad)
+    if (cross <= 1) return
+    do j = 1, size(y_r)
+      z = y_r(j)
+      root = sqrt((x_r - 1)*(x_r + 1) + z*z)
+      a = slope(z)
+      b = slope(-z)
+      plus_m3(j) = wind%density_m3*exp(min(0._dp, cross*a - along - 1))
+      minus_m3(j) = wind%density_m3*exp(min(0._dp, cross*b + along - 1))
+    end do
+    status = SHEATH_OK
+    message = ''
+  contains
+    real(dp) function slope(y)
+      real(dp), intent(in) :: y
+      if (y >= 0) then
+        slope = (y - 1)*(y + 1)/(root + x_r*y)
+      else
+        slope = (x_r*y - root)/((x_r - 1)*(x_r + 1))
+      end if
+    end function
+  end subroutine
+
+  !> Electron density and d(n/n0)/d(e phi/Te). Energy is parallel.
+  !! Cutoff is a lowered Maxwellian [exp(-E)-exp(-Ec)]_+, with
+  !! E = v**2/2 - psi. Te is its core scale. Both signs are filled.
+  pure subroutine response(psi, kappa, cutoff, density, slope)
+    real(dp), intent(in) :: psi(:), kappa, cutoff
+    real(dp), intent(out) :: density(:), slope(:)
+    real(dp) :: z(size(psi)), norm, a
+    if (kappa > 0) then
+      a = kappa - 1.5_dp
+      density = (1 - psi/a)**(-a - 1)
+      slope = density*(a + 1)/(a - psi)
+    else if (cutoff > 0) then
+      z = sqrt(max(0._dp, cutoff + psi))
+      norm = erf(sqrt(cutoff)) - 2*sqrt(cutoff/pi)*exp(-cutoff)
+      slope = exp(psi)*erf(z)/norm
+      density = max(0._dp, slope - 2*z*exp(-cutoff)/(sqrt(pi)*norm))
+    else
+      density = exp(psi)
+      slope = density
+    end if
+  end subroutine
+
+  !> Nonuniform finite volumes. Outer face(s) at zero potential.
+  !! For a half-line, E(0)=0. No local quasineutrality constraint.
+  subroutine solve_wake_response(wind, faces_r, ion_m3, symmetric, kappa, cutoff_ev, potential_v, electron_m3, status, message)
+    type(field_line_input), intent(in) :: wind
+    real(dp), intent(in) :: faces_r(:), ion_m3(:), kappa, cutoff_ev
+    logical, intent(in) :: symmetric
+    real(dp), intent(out) :: potential_v(size(ion_m3)), electron_m3(size(ion_m3))
+    integer(i32), intent(out) :: status
+    character(*), intent(out) :: message
+    real(dp), allocatable :: h(:), b(:), diag(:), step(:), u(:)
+    real(dp) :: te, r2, cutoff, factor, damping
+    integer :: n, i, k
+    call validate_field_wind(wind, status, message)
+    if (status /= SHEATH_OK) return
+    status = SHEATH_INVALID_ARGUMENT
+    message = 'Expected increasing faces bracketing the axis and nonnegative ion densities.'
+    n = size(ion_m3)
+    if (n < 2 .or. size(faces_r) /= n + 1) return
+    if (.not. all(ieee_is_finite(faces_r)) .or. .not. all(ieee_is_finite(ion_m3))) return
+    if (symmetric .and. faces_r(1) /= 0) return
+    if (.not. symmetric .and. (faces_r(1) >= 0 .or. faces_r(n + 1) <= 0)) return
+    h = faces_r(2:) - faces_r(:n)
+    if (any(h <= 0) .or. any(ion_m3 < 0)) return
+    message = 'Specify Maxwell, kappa > 1.5 or a positive cutoff energy, exclusively.'
+    if (.not. all(ieee_is_finite([kappa, cutoff_ev]))) return
+    if (kappa /= 0 .and. (kappa <= 1.5_dp .or. cutoff_ev /= 0)) return
+    te = wind%electron_temperature_ev
+    cutoff = cutoff_ev/te
+    if (cutoff < 0 .or. (cutoff /= 0 .and. cutoff < 1.e-5_dp)) return
+    r2 = eps0*te/(qe*wind%density_m3*wind%radius_m**2)
+    allocate (b(0:n), diag(n), step(n), u(n))
+    b(1:n - 1) = 2*r2/(h(:n - 1) + h(2:))
+    b(0) = merge(0._dp, 2*r2/h(1), symmetric)
+    b(n) = 2*r2/h(n)
+    u = 0
+    status = SHEATH_NUMERICAL_FAILURE
+    message = 'Wake response Newton iteration failed.'
+    do k = 1, 200
+      call response(u, kappa, cutoff, electron_m3, diag)
+      step = h*(ion_m3/wind%density_m3 - electron_m3) - (b(0:n - 1) + b(1:))*u
+      step(2:) = step(2:) + b(1:n - 1)*u(:n - 1)
+      step(:n - 1) = step(:n - 1) + b(1:n - 1)*u(2:)
+      diag = h*diag + b(0:n - 1) + b(1:)
+      do i = 2, n
+        factor = b(i - 1)/diag(i - 1)
+        step(i) = step(i) + factor*step(i - 1)
+        diag(i) = diag(i) - factor*b(i - 1)
+      end do
+      step(n) = step(n)/diag(n)
+      do i = n - 1, 1, -1
+        step(i) = (step(i) + b(i)*step(i + 1))/diag(i)
+      end do
+      if (.not. all(ieee_is_finite(step))) return
+      if (maxval(abs(step)/(1 + abs(u))) < 1.e-11_dp) then
+        potential_v = u*te
+        electron_m3 = electron_m3*wind%density_m3
+        status = SHEATH_OK
+        message = ''
+        return
+      end if
+      damping = max(1._dp, maxval(step)/2)
+      if (kappa > 0) damping = max(damping, maxval(2*step/(kappa - 1.5_dp - u)))
+      u = u + step/damping
+    end do
+  end subroutine
+end module sheath_model_wake
