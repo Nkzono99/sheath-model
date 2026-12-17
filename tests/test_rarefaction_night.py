@@ -132,15 +132,72 @@ class RarefactionNightTest(unittest.TestCase):
         self.assertAlmostEqual((s.emitted_flux_m2_s - s.secondary_yield * s.electron_flux_m2_s) / 2.e11, 1, delta=1.e-11)
         self.assertAlmostEqual((s.ion_flux_m2_s + s.escaping_flux_m2_s) / s.electron_flux_m2_s, 1, delta=1.e-11)
 
-        # Only thermal sources can be returned by a barrier. Each temperature sets its own escaping fraction.
+        # Binned emission also supports the space-charge-limited state when a barrier forms.
         strong = RarefactionSecondaries(3.0)
         with self.assertRaisesRegex(ArithmeticError, "potential minimum"):
-            solve_rarefaction_sheath(wind, bins, strong)
+            solve_rarefaction_sheath(wind, bins, strong, monotone=True)
+        s_bins = solve_rarefaction_sheath(wind, bins, strong)
         s = solve_rarefaction_sheath(wind, smooth, strong)
         barrier = s.wall_potential_v - s.minimum_potential_v
         self.assertGreater(barrier, 0)
+        self.assertAlmostEqual(s_bins.minimum_potential_v, s.minimum_potential_v, delta=5.e-4)
+        self.assertAlmostEqual(s_bins.wall_potential_v, s.wall_potential_v, delta=1.e-3)
+        self.assertAlmostEqual(s_bins.escaping_flux_m2_s / s.escaping_flux_m2_s, 1, delta=5.e-4)
+        self.assertAlmostEqual(s_bins.wall_field_v_m / s.wall_field_v_m, 1, delta=2.e-3)
+        self.assertAlmostEqual((s_bins.ion_flux_m2_s + s_bins.escaping_flux_m2_s) / s_bins.electron_flux_m2_s, 1,
+                               delta=1.e-10)
         escaped = 2.e11 * math.exp(-barrier / 2.2) + s.secondary_yield * s.electron_flux_m2_s * math.exp(-barrier / 3.0)
         self.assertAlmostEqual(s.escaping_flux_m2_s / escaped, 1, delta=1.e-11)
+
+    def test_binned_photoemission_space_charge_limit(self):
+        def uniform_bin_flux_above(source, barrier):
+            lo, hi = source._edges[:-1], source._edges[1:]
+            return float(np.sum(source._bins * np.clip((hi - barrier) / (hi - lo), 0.0, 1.0)))
+
+        edges = np.r_[0., np.geomspace(1.e-3, 2.e2, 145)]
+        for speed, flux in ((400.e3 * math.sin(math.radians(2.5)), 4.5e-6 / QE * math.sin(math.radians(2.5))),
+                            (1.6e5, 5.4e12)):
+            with self.subTest(speed=speed):
+                wind = RarefactionWind((MaxwellianElectrons(5.e6, 10.0),), ion_speed_mps=speed, ion_temperature_ev=10.0)
+                smooth = MaxwellianEmission(flux, 2.2)
+                bins = BinnedEmission(edges, -flux * np.diff(np.exp(-edges / 2.2)))
+                ref = solve_rarefaction_sheath(wind, smooth)
+                got = solve_rarefaction_sheath(wind, bins)
+                barrier = got.wall_potential_v - got.minimum_potential_v
+                self.assertGreater(barrier, 0)
+                self.assertAlmostEqual(got.minimum_potential_v, ref.minimum_potential_v, delta=3.e-3)
+                self.assertAlmostEqual(got.wall_potential_v, ref.wall_potential_v, delta=4.e-3)
+                self.assertAlmostEqual(got.wall_field_v_m / ref.wall_field_v_m, 1, delta=3.e-3)
+                self.assertAlmostEqual(got.escaping_flux_m2_s / uniform_bin_flux_above(bins, barrier),
+                                       1, delta=1.e-11)
+                p_ref = ref.profile(points=120, closest=1.e-2, wall_points=60)
+                p_got = got.profile(points=120, closest=1.e-2, wall_points=60)
+                self.assertEqual(len(p_got.height_m), 180)
+                self.assertEqual(p_got.height_m[0], 0.0)
+                self.assertAlmostEqual(p_got.potential_v[0], got.wall_potential_v, delta=1.e-12)
+                self.assertAlmostEqual(p_got.potential_v[60], got.minimum_potential_v, delta=1.e-12)
+                np.testing.assert_allclose(p_got.potential_v, p_ref.potential_v, atol=4.e-3)
+                with self.assertRaises(ArithmeticError):
+                    solve_rarefaction_sheath(wind, bins, monotone=True)
+
+        # Two-component binned spectrum with an interior empty bin and a sharp boxcar spectrum.
+        twilight = RarefactionWind((MaxwellianElectrons(5.e6, 10.0),),
+                                   ion_speed_mps=400.e3 * math.sin(math.radians(2.5)), ion_temperature_ev=10.0)
+        bi_flux = -1.5e12 * np.diff(0.8 * np.exp(-edges / 1.5) + 0.2 * np.exp(-edges / 6.0))
+        bi_flux[40] = 0.0
+        bi = BinnedEmission(edges, bi_flux)
+        s_bi = solve_rarefaction_sheath(twilight, bi)
+        barrier_bi = s_bi.wall_potential_v - s_bi.minimum_potential_v
+        self.assertGreater(barrier_bi, 0)
+        self.assertAlmostEqual(s_bi.escaping_flux_m2_s / uniform_bin_flux_above(bi, barrier_bi), 1, delta=1.e-11)
+        self.assertAlmostEqual((s_bi.ion_flux_m2_s + s_bi.escaping_flux_m2_s) / s_bi.electron_flux_m2_s, 1, delta=1.e-10)
+
+        box = BinnedEmission(np.array([0.0, 0.8, 3.5]), np.array([1.2e12, 5.e11]))
+        s_box = solve_rarefaction_sheath(twilight, box)
+        barrier_box = s_box.wall_potential_v - s_box.minimum_potential_v
+        self.assertGreater(barrier_box, 0)
+        self.assertAlmostEqual(s_box.escaping_flux_m2_s / uniform_bin_flux_above(box, barrier_box), 1, delta=1.e-11)
+        self.assertAlmostEqual((s_box.ion_flux_m2_s + s_box.escaping_flux_m2_s) / s_box.electron_flux_m2_s, 1, delta=1.e-10)
 
     def test_photoemission_limit(self):
         wind = RarefactionWind((MaxwellianElectrons(DENSITY, 12.0),), ion_speed_mps=1.6e5)
