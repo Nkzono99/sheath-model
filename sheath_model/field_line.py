@@ -1,4 +1,4 @@
-"""A field line convected across a circle, with the magnetic field normal to the wind."""
+"""A field line convected across a circle at arbitrary IMF cone angle theta_B in [5, 90] deg."""
 
 import ctypes as ct
 from dataclasses import dataclass, field
@@ -42,7 +42,7 @@ class FieldLineFan:
 
 @dataclass(frozen=True)
 class FieldLineProfile:
-    """Inner layer along B from the wall. The optional fan uses its own height origin."""
+    """Inner layer along outward B from the wall. The optional fan uses its own height origin."""
 
     height_m: np.ndarray
     potential_v: np.ndarray
@@ -81,6 +81,10 @@ class FieldLineContact:
     escaping_flux_m2_s: float
     electron_flux_m2_s: float
     profile: FieldLineProfile | None
+    cone_angle_deg: float = 90.0
+    side: int = 1
+    solar_elevation_deg: float = 0.0
+    magnetic_tilt_rad: float = 0.0
 
     @property
     def resolved(self) -> bool:
@@ -89,7 +93,7 @@ class FieldLineContact:
 
 @dataclass(frozen=True)
 class FieldLineSlice:
-    """Cell centres on the upper half line. The transported photo tracer carries no extra charge."""
+    """Cell centres on a half-line (side = +/-1) or full asymmetric open wake (side = 0)."""
 
     x_r: float
     time_s: float
@@ -107,6 +111,55 @@ class FieldLineSlice:
     mode_v: np.ndarray
     photo_density_m3: np.ndarray
     parallel_flux_m2_s: np.ndarray
+    cone_angle_deg: float = 90.0
+    side: int = 1
+
+
+@dataclass(frozen=True)
+class FieldLineIonStream:
+    """One cold-ion inflow component exported for simulator boundary coupling."""
+
+    density_m3: float
+    parallel_speed_mps: float
+    normal_speed_mps: float
+    tangential_speed_mps: float
+    entry_potential_v: float
+    flux_m2_s: float
+
+
+@dataclass(frozen=True)
+class FieldLineBoundaryConditions:
+    """Simulator-agnostic boundary conditions exported from an oblique field-line contact or wake cell."""
+
+    transition: str
+    branch: str
+    cone_angle_deg: float
+    side: int
+    x_r: float
+    y_r: float
+    solar_elevation_deg: float
+    magnetic_tilt_rad: float
+    magnetic_tilt_deg: float
+    magnetic_normal_cosine: float
+    phi_wall_v: float
+    phi_min_v: float
+    phi_edge_v: float
+    background_v: float
+    plane_field_v_m: float
+    electron_inward_energy_edges_ev: np.ndarray
+    electron_inward_flux_m2_s: np.ndarray
+    electron_inward_flux_total_m2_s: float
+    electron_edge_flux_total_m2_s: float
+    n_ion_streams: int
+    ion_streams: tuple[FieldLineIonStream, ...]
+    zenith_photo_flux_m2_s: float
+    local_photo_flux_m2_s: float
+    source_flux_m2_s: float
+    escaping_flux_m2_s: float
+    gyro_escape_resolved: bool
+    geometric_escape_fraction: float
+    gyro_escape_fraction: float
+    net_current_a_m2: float
 
 
 class _Spectrum:
@@ -122,7 +175,7 @@ class _Spectrum:
 
 @dataclass(frozen=True)
 class FieldLineHistory:
-    """Launches in increasing X. Use prepare_field_line to build and sample repeatedly."""
+    """Launches in increasing X_perp on both sides. Use prepare_field_line to build and sample repeatedly."""
 
     contacts: tuple[FieldLineContact, ...]
     missed_day: int
@@ -130,13 +183,25 @@ class FieldLineHistory:
     launched_column_m2: float
     missing_source_bound_m2: float
     _spectrum: _Spectrum = field(repr=False, compare=False)
+    cone_angle_deg: float = 90.0
+    minus_contacts: tuple[FieldLineContact, ...] = ()
+    minus_missed_day: int = 0
+    minus_missed_night: int = 0
+    minus_launched_column_m2: float = 0.0
+    minus_missing_source_bound_m2: float = 0.0
 
-    def sample(self, x_r: float, *, dy_r: float, cells: int, wall_coupled: bool = False) -> FieldLineSlice:
-        """Evaluate one outer slice at X >= -1. Extend the grid beyond the fan head."""
-        fn = bind("sm_sample_field_line", error_ptr, ct.c_void_p, ct.c_double, ct.c_double, ct.c_int, ct.c_bool, _Sink)
-        data = _collect(fn, self._spectrum.ptr, x_r, dy_r, _count(cells), bool(wall_coupled))
-        x, t, y0, dy, day, night, launched, bound = data.pop("slice").tolist()
-        return FieldLineSlice(x, t, y0, dy, int(day), int(night), launched, bound, **data)
+    def sample(self, x_r: float, *, dy_r: float, cells: int, wall_coupled: bool = False,
+               side: int = 1, y_min_r: float | None = None) -> FieldLineSlice:
+        """Evaluate one outer slice at X_perp >= -1. Extend the grid beyond the rarefaction head(s)."""
+        fn = bind("sm_sample_field_line", error_ptr, ct.c_void_p, ct.c_double, ct.c_double, ct.c_int,
+                  ct.c_bool, ct.c_int, ct.c_bool, ct.c_double, _Sink)
+        has_y_min = y_min_r is not None
+        y_min_val = 0.0 if y_min_r is None else float(y_min_r)
+        data = _collect(fn, self._spectrum.ptr, x_r, dy_r, _count(cells), bool(wall_coupled),
+                        operator.index(side), has_y_min, y_min_val)
+        x, t, y0, dy, day, night, launched, bound, cone, sl_side = data.pop("slice").tolist()
+        return FieldLineSlice(x, t, y0, dy, int(day), int(night), launched, bound,
+                              cone_angle_deg=cone, side=int(sl_side), **data)
 
 
 def _count(n):
@@ -160,7 +225,10 @@ def _params(wind):
 
 
 def _contact(transition, data):
-    code, branch, thin, *point = data.pop("point").tolist()
+    raw = data.pop("point").tolist()
+    code, branch, thin = raw[:3]
+    point = raw[3:22]
+    cone, side, elev, tilt = raw[22:26]
     profile = fan = None
     if "fan" in data:
         iterations, error = data.pop("fan").tolist()
@@ -168,39 +236,127 @@ def _contact(transition, data):
         fan = FieldLineFan(int(iterations), error, **arrays)
     if "height_m" in data:
         profile = FieldLineProfile(fan=fan, **data)
-    return FieldLineContact(transition, int(code), chr(int(branch)).strip(), bool(thin), *point, profile)
+    return FieldLineContact(transition, int(code), chr(int(branch)).strip(), bool(thin), *point, profile,
+                            cone_angle_deg=cone, side=int(side), solar_elevation_deg=elev, magnetic_tilt_rad=tilt)
 
 
-def _contacts(wind, x_r, bins, transition, with_profile, single):
+def _boundary(transition, data):
+    vals = data.pop("boundary").tolist()
+    branch = chr(int(vals[0])).strip()
+    gyro_resolved = bool(vals[1])
+    cone, side, x_r, y_r, elev = vals[2:7]
+    tilt_rad, tilt_deg, cos_psi = vals[7:10]
+    phi_wall, phi_min, phi_edge, bg_v, plane_field = vals[10:15]
+    e_in_total, e_edge_total, n_streams = vals[15:18]
+    zenith_ph, local_ph, src_ph, esc_ph, geom_frac, gyro_frac, net_j = vals[18:25]
+    streams = []
+    for k in range(1, int(n_streams) + 1):
+        s_vals = data.pop(f"ion_stream_{k}").tolist()
+        streams.append(FieldLineIonStream(*s_vals))
+    return FieldLineBoundaryConditions(
+        transition=transition,
+        branch=branch,
+        cone_angle_deg=cone,
+        side=int(side),
+        x_r=x_r,
+        y_r=y_r,
+        solar_elevation_deg=elev,
+        magnetic_tilt_rad=tilt_rad,
+        magnetic_tilt_deg=tilt_deg,
+        magnetic_normal_cosine=cos_psi,
+        phi_wall_v=phi_wall,
+        phi_min_v=phi_min,
+        phi_edge_v=phi_edge,
+        background_v=bg_v,
+        plane_field_v_m=plane_field,
+        electron_inward_energy_edges_ev=data.pop("electron_inward_energy_edges_ev"),
+        electron_inward_flux_m2_s=data.pop("electron_inward_flux_m2_s"),
+        electron_inward_flux_total_m2_s=e_in_total,
+        electron_edge_flux_total_m2_s=e_edge_total,
+        n_ion_streams=int(n_streams),
+        ion_streams=tuple(streams),
+        zenith_photo_flux_m2_s=zenith_ph,
+        local_photo_flux_m2_s=local_ph,
+        source_flux_m2_s=src_ph,
+        escaping_flux_m2_s=esc_ph,
+        gyro_escape_resolved=gyro_resolved,
+        geometric_escape_fraction=geom_frac,
+        gyro_escape_fraction=gyro_frac,
+        net_current_a_m2=net_j,
+    )
+
+
+def _contacts(wind, x_r, bins, transition, with_profile, single, cone_angle_deg, side):
     x = np.asarray(x_r, dtype=float, order="C")
     if x.ndim != 1:
         raise ValueError("Expected a one-dimensional sequence of field-line positions")
     fn = bind("sm_field_line_contacts", error_ptr, vec, ct.c_int, vec, ct.c_int, ct.c_int,
-              ct.c_bool, ct.c_bool, _Sink)
-    data = _collect(fn, _params(wind), _count(x.size), x, _count(bins), _mode(transition), with_profile, single)
+              ct.c_bool, ct.c_bool, ct.c_double, ct.c_int, _Sink)
+    data = _collect(fn, _params(wind), _count(x.size), x, _count(bins), _mode(transition),
+                    with_profile, single, float(cone_angle_deg), operator.index(side))
     return tuple(_contact(transition, d) for d in data["cases"])
 
 
 def solve_field_line_contact(wind: FieldLineWind, x_r: float, *, bins: int = 32,
-                             transition: str = "curvature", with_profile: bool = False) -> FieldLineContact:
-    """One local floating layer for -1 < X < 1. An unresolved contact raises ArithmeticError."""
-    return _contacts(wind, [x_r], bins, transition, with_profile, True)[0]
+                             transition: str = "curvature", with_profile: bool = False,
+                             cone_angle_deg: float = 90.0, side: int = 1) -> FieldLineContact:
+    """One local floating layer for -1 < X_perp < 1. An unresolved contact raises ArithmeticError."""
+    return _contacts(wind, [x_r], bins, transition, with_profile, True, cone_angle_deg, side)[0]
 
 
 def solve_field_line_contacts(wind: FieldLineWind, x_r, *, bins: int = 32,
-                              transition: str = "curvature", with_profile: bool = False) -> tuple[FieldLineContact, ...]:
+                              transition: str = "curvature", with_profile: bool = False,
+                              cone_angle_deg: float = 90.0, side: int = 1) -> tuple[FieldLineContact, ...]:
     """Independent positions in input order. Inspect each status, including partial failures."""
-    return _contacts(wind, x_r, bins, transition, with_profile, False)
+    return _contacts(wind, x_r, bins, transition, with_profile, False, cone_angle_deg, side)
 
 
 def prepare_field_line(wind: FieldLineWind, panels_per_quadrant: int, *, bins: int = 32,
-                       transition: str = "curvature", allow_partial: bool = False) -> FieldLineHistory:
-    """Prepare the advected spectrum. Explicitly enable partial histories to omit unresolved panels."""
+                       transition: str = "curvature", allow_partial: bool = False,
+                       cone_angle_deg: float = 90.0) -> FieldLineHistory:
+    """Prepare the advected spectrum on both sides (+1 and -1). Enable allow_partial to omit unresolved panels."""
     fn = bind("sm_prepare_field_line", error_ptr, vec, ct.c_int, ct.c_int, ct.c_int, ct.c_bool,
-              _Sink, ct.POINTER(ct.c_void_p))
+              ct.c_double, _Sink, ct.POINTER(ct.c_void_p))
     spectrum = _Spectrum()
     data = _collect(fn, _params(wind), _count(panels_per_quadrant), _count(bins), _mode(transition),
-                    allow_partial, owner=spectrum.ptr)
-    day, night, launched, bound = data["history"].tolist()
-    contacts = tuple(_contact(transition, d) for d in data["cases"])
-    return FieldLineHistory(contacts, int(day), int(night), launched, bound, spectrum)
+                    allow_partial, float(cone_angle_deg), owner=spectrum.ptr)
+    day, night, launched, bound, cone, m_day, m_night, m_launched, m_bound = data["history"].tolist()
+    all_contacts = tuple(_contact(transition, d) for d in data["cases"])
+    half = len(all_contacts) // 2
+    return FieldLineHistory(
+        all_contacts[:half], int(day), int(night), launched, bound, spectrum,
+        cone_angle_deg=cone,
+        minus_contacts=all_contacts[half:],
+        minus_missed_day=int(m_day),
+        minus_missed_night=int(m_night),
+        minus_launched_column_m2=m_launched,
+        minus_missing_source_bound_m2=m_bound,
+    )
+
+
+def evaluate_field_line_boundary(wind: FieldLineWind, x_r: float, *, bins: int = 32,
+                                 transition: str = "curvature", cone_angle_deg: float = 90.0,
+                                 side: int = 1, with_gyro: bool = True) -> FieldLineBoundaryConditions:
+    """Export simulator-agnostic boundary conditions for a surface contact (-1 < X_perp < 1)."""
+    fn = bind("sm_field_line_boundary", error_ptr, vec, ct.c_double, ct.c_int, ct.c_int,
+              ct.c_double, ct.c_int, ct.c_bool, _Sink)
+    data = _collect(fn, _params(wind), float(x_r), _count(bins), _mode(transition),
+                    float(cone_angle_deg), operator.index(side), bool(with_gyro))
+    return _boundary(transition, data)
+
+
+def evaluate_field_line_wake_boundary(wind: FieldLineWind, slice_: FieldLineSlice, cell_index: int, *,
+                                      bins: int = 32) -> FieldLineBoundaryConditions:
+    """Export two-stream wake boundary conditions at 0-based cell_index of an open-wake FieldLineSlice."""
+    idx = operator.index(cell_index)
+    y = np.require(slice_.y_r, dtype=np.float64, requirements=["C", "A"])
+    bg = np.require(slice_.background_v, dtype=np.float64, requirements=["C", "A"])
+    mv = np.require(slice_.mode_v, dtype=np.float64, requirements=["C", "A"])
+    ne = np.require(slice_.electron_density_m3, dtype=np.float64, requirements=["C", "A"])
+    if not (0 <= idx < y.size):
+        raise ValueError(f"cell_index {idx} out of range for slice of length {y.size}")
+    fn = bind("sm_field_line_wake_boundary", error_ptr, vec, ct.c_double, ct.c_int, ct.c_double,
+              ct.c_int, vec, vec, vec, vec, ct.c_int, ct.c_int, _Sink)
+    data = _collect(fn, _params(wind), float(slice_.cone_angle_deg), operator.index(slice_.side),
+                    float(slice_.x_r), _count(y.size), y, bg, mv, ne, idx + 1, _count(bins))
+    return _boundary("wake", data)
