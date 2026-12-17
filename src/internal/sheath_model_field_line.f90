@@ -8,8 +8,8 @@ module sheath_model_field_line
   use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT
   implicit none
   private
-  public :: validate_field_line, debye_ratio, log_density, boltzmann
-  public :: field_line_input
+  public :: validate_field_wind, validate_field_line, debye_ratio, log_density, boltzmann
+  public :: field_line_input, tangent_slope
 
   type :: field_line_input
     real(dp) :: radius_m = 0, density_m3 = 0, electron_temperature_ev = 0, speed_mps = 0
@@ -24,6 +24,20 @@ contains
     real(dp), intent(in) :: x_r(:)
     integer(i32), intent(out) :: status
     character(*), intent(out) :: message
+    call validate_field_wind(input, status, message)
+    if (status /= SHEATH_OK) return
+    status = SHEATH_INVALID_ARGUMENT
+    message = 'Expected finite field-line contacts strictly between X = -1 and X = 1.'
+    if (size(x_r) == 0 .or. .not. all(ieee_is_finite(x_r))) return
+    if (any(abs(x_r) >= 1)) return
+    status = SHEATH_OK
+    message = ''
+  end subroutine validate_field_line
+
+  subroutine validate_field_wind(input, status, message)
+    type(field_line_input), intent(in) :: input
+    integer(i32), intent(out) :: status
+    character(*), intent(out) :: message
     real(dp) :: positive(7)
     status = SHEATH_INVALID_ARGUMENT
     message = 'Expected positive radius, density, temperatures, speed and masses, and nonnegative emission.'
@@ -32,13 +46,10 @@ contains
           w%photo_temperature_ev, w%ion_mass_kg, w%electron_mass_kg]
       if (.not. all(ieee_is_finite(positive)) .or. any(positive <= 0)) return
       if (.not. ieee_is_finite(w%zenith_photo_flux_m2_s) .or. w%zenith_photo_flux_m2_s < 0) return
-      message = 'Expected finite field-line contacts strictly between X = -1 and X = 1.'
-      if (size(x_r) == 0 .or. .not. all(ieee_is_finite(x_r))) return
-      if (any(abs(x_r) >= 1)) return
     end associate
     status = SHEATH_OK
     message = ''
-  end subroutine validate_field_line
+  end subroutine validate_field_wind
 
   !> Estimate the local Debye length relative to the distance to the
   !! characteristic one e-fold denser, using the cold simple wave.
@@ -58,10 +69,17 @@ contains
   !! u_parallel/cs = ln(n/n0) = M a - 1 (Hutchinson 2008, Eq. 5).
   pure real(dp) function log_density(mach, x, y) result(value)
     real(dp), intent(in) :: mach, x, y
-    real(dp) :: root, slope
     value = 0
     if (x <= -1/sqrt(1 + mach**2)) return
     if (y >= sqrt(1 + 1/mach**2) + x/mach) return
+    value = min(0.0_dp, mach*tangent_slope(x, y) - 1)
+  end function log_density
+
+  !> Tangent from the +Y side, continued through Y=0 only for X>1.
+  !! At X=1 the caller must use Y>0. Use the conjugate root where needed.
+  pure elemental real(dp) function tangent_slope(x, y) result(slope)
+    real(dp), intent(in) :: x, y
+    real(dp) :: root
     root = sqrt(max(0.0_dp, (x - 1)*(x + 1) + y*y))
     if (x > 1 .and. y < 0) then
       ! Continuation from positive Y across the open axis.
@@ -71,8 +89,7 @@ contains
     else
       slope = (root - x*y)/((1 - x)*(1 + x))
     end if
-    value = min(0.0_dp, mach*slope - 1)
-  end function log_density
+  end function tangent_slope
 
   !> (lambda_D/R)**2 psi'' = exp(psi) - ni/n0. Zero derivative on
   !! the symmetry face, zero potential at the remote face. Newton steps

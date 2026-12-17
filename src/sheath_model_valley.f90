@@ -1220,11 +1220,11 @@ contains
     message = 'Unresolved drifting contact.'
     n = (size(m%inner) + size(m%tail) - 1)*m%order + 1
     allocate (r(n + 1), rp(n + 1), x(n), xp(n))
-    y = max(log(0.0025_dp), log(0.55_dp) - 0.375_dp*m%drift**2)
+    y = max(-34._dp, log(0.55_dp) - 0.375_dp*m%drift**2)
     call projected_wind(m, y, r, x, ok)
     if (.not. ok) return
     best = norm2(r)
-    do iter = 1, 12
+    do iter = 1, 20
       if (iter > 1 .and. best < 1.e-11_dp) exit
       call projected_wind(m, y + delta, rp, xp, ok)
       if (.not. ok) return
@@ -1233,9 +1233,9 @@ contains
       step = -dot_product(r, g)/dot_product(g, g)
       if (.not. ieee_is_finite(step)) return
       if (abs(step) < 1.e-7_dp) exit
-      step = max(-0.7_dp, min(0.7_dp, step))
+      step = max(-1.5_dp, min(1.5_dp, step))
       do j = 1, 6
-        if (y + step > -6 .and. y + step < 2) then
+        if (y + step > -36 .and. y + step < 2) then
           call projected_wind(m, y + step, rp, xp, ok)
           if (.not. ok) return
           value = norm2(rp)
@@ -1245,7 +1245,7 @@ contains
       end do
       if (j > 6) then
         ! A minimum pinned to the search bound does not determine b.
-        if (y + 2*step <= -6 .or. y + 2*step >= 2 .or. iter == 1) return
+        if (y + 2*step <= -36 .or. y + 2*step >= 2 .or. iter == 1) return
         exit
       end if
       best = value

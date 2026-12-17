@@ -1,12 +1,12 @@
 ! SPDX-License-Identifier: MIT
-! Private C ABI for sheath_model/field_line.py.
+! Private C ABI for sheath_model/field_line.py and sheath_model/wake.py.
 module field_line_bindings
   use, intrinsic :: iso_c_binding
   use sheath_model
   use steady_bindings, only: error_info, finish, sink
   implicit none
   private
-  character(9), parameter :: closures(3) = [character(9) :: 'curvature', 'fan', 'frozen']
+  character(9), parameter :: closures(4) = [character(9) :: 'curvature', 'fan', 'frozen', 'poisson']
 
 contains
 
@@ -121,11 +121,12 @@ contains
     end do
   end subroutine
 
-  subroutine sm_sample_field_line(error, owner, x, dy, n, send) bind(c)
+  subroutine sm_sample_field_line(error, owner, x, dy, n, coupled, send) bind(c)
     type(error_info), intent(out) :: error
     type(c_ptr), value :: owner
     real(c_double), value :: x, dy
     integer(c_int), value :: n
+    logical(c_bool), value :: coupled
     procedure(sink) :: send
     type(field_line_history), pointer :: h
     type(field_line_slice) :: s
@@ -136,7 +137,7 @@ contains
       return
     end if
     call c_f_pointer(owner, h)
-    call sample_field_line(h, x, dy, n, s, status, message)
+    call sample_field_line(h, x, dy, n, s, status, message, logical(coupled))
     call finish(error, status, message)
     if (status /= SHEATH_OK) return
     call send('slice'//c_null_char, 8, [s%x_r, s%time_s, s%y0_r, s%dy_r, real(s%missed_day, dp), &
@@ -157,5 +158,248 @@ contains
     if (.not. c_associated(owner)) return
     call c_f_pointer(owner, h)
     deallocate (h)
+  end subroutine
+  subroutine sm_wake_response(error, p, n, faces, ions, symmetric, kappa, cutoff, send) bind(c)
+    type(error_info), intent(out) :: error
+    integer(c_int), value :: n
+    real(c_double), intent(in) :: p(8), faces(n + 1), ions(n)
+    logical(c_bool), value :: symmetric
+    real(c_double), value :: kappa, cutoff
+    procedure(sink) :: send
+    real(dp), allocatable :: phi(:), ne(:)
+    integer(i32) :: status
+    character(256) :: message
+    allocate (phi(n), ne(n))
+    call solve_wake_response(wind(p), faces, ions, logical(symmetric), kappa, cutoff, phi, ne, status, message)
+    call finish(error, status, message)
+    if (status /= SHEATH_OK) return
+    call send('potential_v'//c_null_char, n, phi)
+    call send('electron_density_m3'//c_null_char, n, ne)
+  end subroutine
+
+  subroutine sm_wake_ion_fans(error, p, x, n, y, tilt, send) bind(c)
+    type(error_info), intent(out) :: error
+    integer(c_int), value :: n
+    real(c_double), intent(in) :: p(8), y(n)
+    real(c_double), value :: x, tilt
+    procedure(sink) :: send
+    type(wake_ion_fan_result) :: fans
+    integer(i32) :: status
+    character(256) :: message
+    call wake_ion_fans(wind(p), x, y, tilt, fans, status, message)
+    call finish(error, status, message)
+    if (status /= SHEATH_OK) return
+    call send('plus_density_m3'//c_null_char, n, fans%plus_density_m3)
+    call send('minus_density_m3'//c_null_char, n, fans%minus_density_m3)
+    call send('plus_flux_m2_s'//c_null_char, n, fans%plus_flux_m2_s)
+    call send('minus_flux_m2_s'//c_null_char, n, fans%minus_flux_m2_s)
+  end subroutine
+
+  subroutine sm_wake_continuity(error, speed, nx, nf, x, faces, density, send) bind(c)
+    type(error_info), intent(out) :: error
+    real(c_double), value :: speed
+    integer(c_int), value :: nx, nf
+    real(c_double), intent(in) :: x(nx), faces(nf), density(nf - 1, nx)
+    procedure(sink) :: send
+    integer(i32) :: status
+    character(256) :: message
+    real(dp), allocatable :: flux(:, :)
+    allocate (flux(nf, nx - 1))
+    call wake_continuity_flux(speed, x, faces, density, flux, status, message)
+    call finish(error, status, message)
+    if (status /= SHEATH_OK) return
+    call send('flux'//c_null_char, size(flux), flux)
+  end subroutine
+
+  subroutine sm_arrival_wake(error, p, x, n, faces, supplied, ions, nv, edges, order, weighted, send) bind(c)
+    type(error_info), intent(out) :: error
+    integer(c_int), value :: n, nv, order
+    logical(c_bool), value :: supplied, weighted
+    real(c_double), value :: x
+    real(c_double), intent(in) :: p(8), faces(n + 1), ions(*), edges(*)
+    procedure(sink) :: send
+    type(arrival_wake_result) :: r
+    real(dp), allocatable :: ion_density(:), velocity_edges(:)
+    integer(i32) :: status
+    character(256) :: message
+    if (supplied) ion_density = ions(1:n)
+    if (nv > 0) velocity_edges = edges(1:nv + 1)
+    call solve_arrival_wake(wind(p), x, faces, r, status, message, ion_density, velocity_edges, order, logical(weighted))
+    call finish(error, status, message)
+    if (status /= SHEATH_OK) return
+    call send('potential_v'//c_null_char, n, r%potential_v)
+    call send('ion_density_m3'//c_null_char, n, r%ion_density_m3)
+    call send('electron_density_m3'//c_null_char, n, r%electron_density_m3)
+    call send('inward_electron_m3'//c_null_char, n, r%inward_electron_m3)
+    call send('reflected_electron_m3'//c_null_char, n, r%reflected_electron_m3)
+    call send('opposite_electron_m3'//c_null_char, n, r%opposite_electron_m3)
+    call send('electron_flux_m2_s'//c_null_char, n, r%electron_flux_m2_s)
+    call send('electron_temperature_ev'//c_null_char, n, r%electron_temperature_ev)
+    if (nv > 0) call send('electron_bins_m3'//c_null_char, n*nv, r%electron_bins_m3)
+    call send('diagnostics'//c_null_char, 2, [real(r%iterations, dp), r%gauss_error])
+  end subroutine
+
+  subroutine sm_evolve_arrival(error, p, nx, x, n, faces, step, sub, order, weighted, finite_front, ratio, &
+      supplied, density, velocity, allow_folds, passes, send) bind(c)
+    type(error_info), intent(out) :: error
+    integer(c_int), value :: nx, n, sub, order, passes
+    logical(c_bool), value :: weighted, finite_front, supplied, allow_folds
+    real(c_double), value :: step, ratio
+    real(c_double), intent(in) :: p(8), x(nx), faces(n + 1), density(*), velocity(*)
+    procedure(sink) :: send
+    type(arrival_evolution) :: r
+    real(dp), allocatable :: front, initial_density(:), initial_velocity(:)
+    integer(i32) :: status
+    character(256) :: message
+    if (finite_front) front = ratio
+    if (supplied) then
+      initial_density = density(1:n + 1)
+      initial_velocity = velocity(1:n + 1)
+    end if
+    call evolve_arrival_wake(wind(p), x, faces, r, status, message, step, sub, order, logical(weighted), front, &
+        initial_density, initial_velocity, logical(allow_folds), passes)
+    call finish(error, status, message)
+    if (status /= SHEATH_OK) return
+    call send('potential_v'//c_null_char, n*nx, r%potential_v)
+    call send('field_v_m'//c_null_char, (n + 1)*nx, r%field_v_m)
+    call send('ion_source_m3'//c_null_char, n*nx, r%ion_source_m3)
+    call send('ion_field_v_m'//c_null_char, (n + 1)*nx, r%ion_field_v_m)
+    call send('plus_density_m3'//c_null_char, n*nx, r%plus_density_m3)
+    call send('minus_density_m3'//c_null_char, n*nx, r%minus_density_m3)
+    call send('plus_flux_m2_s'//c_null_char, n*nx, r%plus_flux_m2_s)
+    call send('minus_flux_m2_s'//c_null_char, n*nx, r%minus_flux_m2_s)
+    call send('electron_density_m3'//c_null_char, n*nx, r%electron_density_m3)
+    call send('inward_electron_m3'//c_null_char, n*nx, r%inward_electron_m3)
+    call send('electron_flux_m2_s'//c_null_char, n*nx, r%electron_flux_m2_s)
+    call send('escaped_column_m2'//c_null_char, nx, r%escaped_column_m2)
+    if (finite_front) then
+      call send('front_y_r'//c_null_char, nx, r%front_y_r)
+      call send('front_velocity_mps'//c_null_char, nx, r%front_velocity_mps)
+    end if
+    call send('diagnostics'//c_null_char, 6, [real(r%steps, dp), r%min_stretch, r%max_gauss_error, r%max_mass_error, &
+        r%first_fold_x_r, r%max_inverted_fraction])
+  end subroutine
+
+  subroutine sm_trace_wake(error, p, nx, ny, x, grid, field, ns, nv, y, v, step, send) bind(c)
+    type(error_info), intent(out) :: error
+    integer(c_int), value :: nx, ny, ns, nv
+    real(c_double), value :: step
+    real(c_double), intent(in) :: p(8), x(nx), grid(ny, nx), field(ny, nx), y(ns), v(nv)
+    procedure(sink) :: send
+    type(wake_trace_result) :: r
+    integer(i32) :: status
+    character(256) :: message
+    real(dp), allocatable :: origin(:, :)
+    call trace_wake_electrons(wind(p), x, grid, field, y, v, r, status, message, step)
+    call finish(error, status, message)
+    if (status /= SHEATH_OK) return
+    origin = real(r%origin, dp)
+    call send('origin'//c_null_char, ns*nv, origin)
+    call send('upstream_velocity_mps'//c_null_char, ns*nv, r%upstream_velocity_mps)
+    call send('phase_density_s_m4'//c_null_char, ns*nv, r%phase_density_s_m4)
+  end subroutine
+
+  subroutine sm_wake_beam_modes(error, p, density, speed, temp, n, k, send) bind(c)
+    type(error_info), intent(out) :: error
+    integer(c_int), value :: n
+    real(c_double), value :: density, speed, temp
+    real(c_double), intent(in) :: p(8), k(n)
+    procedure(sink) :: send
+    type(wake_beam_modes) :: r
+    integer(i32) :: status
+    character(256) :: message
+    call solve_wake_beam_modes(wind(p), density, speed, temp, k, r, status, message)
+    call finish(error, status, message)
+    if (status /= SHEATH_OK) return
+    call send('wavelength_m'//c_null_char, n, r%wavelength_m)
+    call send('frequency_rad_s'//c_null_char, n, r%frequency_rad_s)
+    call send('growth_rate_per_s'//c_null_char, n, r%growth_rate_per_s)
+    call send('residual'//c_null_char, n, r%residual)
+  end subroutine
+
+  subroutine sm_wake_beam_vlasov(error, p, density, speed, temp, k_val, end_t, seed, ny, nv, nw, nsnap, kinetic, send) bind(c)
+    type(error_info), intent(out) :: error
+    real(c_double), intent(in) :: p(8)
+    real(c_double), value :: density, speed, temp, k_val, end_t, seed
+    integer(c_int), value :: ny, nv, nw, nsnap
+    logical(c_bool), value :: kinetic
+    procedure(sink) :: send
+    type(wake_beam_vlasov) :: r
+    integer(i32) :: status
+    character(256) :: message
+    call solve_wake_beam_vlasov(wind(p), density, speed, temp, k_val, end_t, r, status, message, &
+        seed_amplitude=seed, cells=ny, velocity_nodes=nv, wavelengths=nw, snapshots=nsnap, &
+        kinetic_electrons=logical(kinetic))
+    call finish(error, status, message)
+    if (status /= SHEATH_OK) return
+    call send('scalars'//c_null_char, 6, [r%wavelength_m, r%box_length_m, r%fitted_growth_rate_per_s, &
+        r%fitted_frequency_rad_s, r%max_potential_span_v, r%mass_error])
+    call send('time_s'//c_null_char, size(r%time_s), r%time_s)
+    call send('mode_amplitude_v'//c_null_char, size(r%mode_amplitude_v), r%mode_amplitude_v)
+    call send('mode_phase_rad'//c_null_char, size(r%mode_phase_rad), r%mode_phase_rad)
+    call send('potential_span_v'//c_null_char, size(r%potential_span_v), r%potential_span_v)
+    call send('field_energy_j_m3'//c_null_char, size(r%field_energy_j_m3), r%field_energy_j_m3)
+    call send('y_m'//c_null_char, size(r%y_m), r%y_m)
+    call send('velocity_mps'//c_null_char, size(r%velocity_mps), r%velocity_mps)
+    call send('final_potential_v'//c_null_char, size(r%final_potential_v), r%final_potential_v)
+    call send('final_ion_density_m3'//c_null_char, size(r%final_ion_density_m3), r%final_ion_density_m3)
+    call send('final_electron_density_m3'//c_null_char, size(r%final_electron_density_m3), r%final_electron_density_m3)
+    call send('final_ion_vdf_s_m4'//c_null_char, size(r%final_ion_vdf_s_m4), r%final_ion_vdf_s_m4)
+  end subroutine
+
+  subroutine sm_kinetic_line(error, p, n, x, bins, opts, sonic, moving, send) bind(c)
+    type(error_info), intent(out) :: error
+    integer(c_int), value :: n, bins
+    real(c_double), intent(in) :: p(8), x(n), opts(10)
+    logical(c_bool), value :: sonic, moving
+    procedure(sink) :: send
+    type(kinetic_line_options) :: o
+    type(kinetic_line_result) :: r
+    integer(i32) :: status
+    character(256) :: message
+    o%half_bins = bins
+    o%first_height_r = opts(1)
+    o%max_height_step_r = opts(2)
+    o%growth = opts(3)
+    o%extent_r = opts(4)
+    o%courant = opts(5)
+    o%electron_limit_thermal = opts(6)
+    o%ion_limit_cs = opts(7)
+    o%ion_temperature_ev = opts(8)
+    o%electron_kappa = opts(9)
+    o%correction_scale = opts(10)
+    o%sonic_estimate = sonic
+    o%surface_frame_emission = moving
+    call solve_kinetic_line(wind(p), x, r, status, message, o)
+    call finish(error, status, message)
+    if (status /= SHEATH_OK) return
+    call send('time_s'//c_null_char, size(r%time_s), r%time_s)
+    call send('y_r'//c_null_char, size(r%y_r), r%y_r)
+    call send('potential_v'//c_null_char, size(r%potential_v), r%potential_v)
+    call send('field_v_m'//c_null_char, size(r%field_v_m), r%field_v_m)
+    call send('ion_density_m3'//c_null_char, size(r%ion_density_m3), r%ion_density_m3)
+    call send('electron_density_m3'//c_null_char, size(r%electron_density_m3), r%electron_density_m3)
+    call send('photo_density_m3'//c_null_char, size(r%photo_density_m3), r%photo_density_m3)
+    call send('opposite_density_m3'//c_null_char, size(r%opposite_density_m3), r%opposite_density_m3)
+    call send('ion_flux_m2_s'//c_null_char, size(r%ion_flux_m2_s), r%ion_flux_m2_s)
+    call send('opposite_flux_m2_s'//c_null_char, size(r%opposite_flux_m2_s), r%opposite_flux_m2_s)
+    call send('electron_temperature_ev'//c_null_char, size(r%electron_temperature_ev), r%electron_temperature_ev)
+    call send('ion_temperature_ev'//c_null_char, size(r%ion_temperature_ev), r%ion_temperature_ev)
+    call send('trapped_electron_m3'//c_null_char, size(r%trapped_electron_m3), r%trapped_electron_m3)
+    call send('electron_velocity_mps'//c_null_char, size(r%electron_velocity_mps), r%electron_velocity_mps)
+    call send('ion_velocity_mps'//c_null_char, size(r%ion_velocity_mps), r%ion_velocity_mps)
+    call send('wind_bins_m3'//c_null_char, size(r%wind_bins_m3), r%wind_bins_m3)
+    call send('photo_bins_m3'//c_null_char, size(r%photo_bins_m3), r%photo_bins_m3)
+    call send('ion_bins_m3'//c_null_char, size(r%ion_bins_m3), r%ion_bins_m3)
+    call send('diagnostics'//c_null_char, 8, [r%max_inventory_error, r%max_gauss_error, r%max_current_error, &
+        r%max_outer_field, r%electron_overflow, r%ion_overflow, r%corrected_column, r%crossing_column])
+    call send('present'//c_null_char, n, merge(1._dp, 0._dp, r%surface%present))
+    call send('resolved'//c_null_char, n, merge(1._dp, 0._dp, r%surface%resolved))
+    call send('surface_wall_potential_v'//c_null_char, n, r%surface%wall_potential_v)
+    call send('surface_debye_to_gradient'//c_null_char, n, r%surface%debye_to_gradient)
+    call send('surface_ion_flux_m2_s'//c_null_char, n, r%surface%ion_flux_m2_s)
+    call send('surface_electron_flux_m2_s'//c_null_char, n, r%surface%electron_flux_m2_s)
+    call send('surface_escaping_flux_m2_s'//c_null_char, n, r%surface%escaping_flux_m2_s)
+    call send('surface_sonic_fraction'//c_null_char, n, r%surface%sonic_fraction)
   end subroutine
 end module field_line_bindings

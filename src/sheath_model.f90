@@ -67,6 +67,13 @@ module sheath_model
       electron_crossing, trace_electron_orbit, sheath_transit
   use sheath_model_exterior, only: planar_exterior, exterior_flight
   use sheath_model_gyro, only: gyro_escape, maxwellian_gyro_escape
+  use sheath_model_field_line_kinetic, only: kinetic_line_options, kinetic_line_result, kinetic_line_wall, solve_kinetic_line
+  use sheath_model_wake_modes, only: wake_beam_modes, solve_wake_beam_modes
+  use sheath_model_wake_zoom, only: wake_beam_vlasov, solve_wake_beam_vlasov
+  use sheath_model_wake_trace, only: wake_trace_result, trace_wake_electrons
+  use sheath_model_wake_arrival, only: arrival_wake_result, solve_arrival_wake
+  use sheath_model_wake_evolution, only: arrival_evolution, evolve_arrival_wake
+  use sheath_model_wake, only: solve_wake_response, wake_ion_fan_result, wake_ion_fans, wake_continuity_flux
   use sheath_model_field_line, only: field_line_input
   use sheath_model_field_line_fan, only: field_line_fan
   use sheath_model_advected_modes, only: field_line_contact, field_line_history, field_line_profile, field_line_slice, &
@@ -129,6 +136,13 @@ module sheath_model
   public :: planar_exterior, exterior_flight
   public :: gyro_escape, maxwellian_gyro_escape
   public :: rarefaction_input, rarefaction_secondaries, rarefaction_sheath, rarefaction_profile
+  public :: kinetic_line_options, kinetic_line_result, kinetic_line_wall, solve_kinetic_line
+  public :: wake_beam_modes, solve_wake_beam_modes
+  public :: wake_beam_vlasov, solve_wake_beam_vlasov
+  public :: wake_trace_result, trace_wake_electrons
+  public :: arrival_wake_result, solve_arrival_wake
+  public :: arrival_evolution, evolve_arrival_wake
+  public :: solve_wake_response, wake_ion_fan_result, wake_ion_fans, wake_continuity_flux
   public :: field_line_input, field_line_contact, field_line_profile, field_line_fan, field_line_history, field_line_slice
   public :: solve_field_line_contact, solve_field_line_contacts, prepare_field_line, sample_field_line
   public :: diurnal_input, diurnal_boundary, diurnal_sheath, solve_diurnal_sheath, solve_diurnal_cycle
