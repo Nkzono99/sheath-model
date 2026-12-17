@@ -54,6 +54,29 @@ program test_diurnal
     if (charge >= 0 .or. abs(gradient*eps0/charge - 1) > 1.e-3_dp) error stop 'return-layer charge'
   end associate
 
+  ! The linear fallback must solve its own secondary source in the overlap.
+  wind%crossflow_secondaries = crossflow_secondaries(1.2_dp)
+  angle = asin(sqrt(qe*12/wind%ion_mass_kg)/wind%speed_mps)*180/pi
+  call solve_diurnal_sheath(wind, angle, p, status, message, with_profile=.true.)
+  if (status /= SHEATH_OK) error stop message
+  if (p%crossflow_status /= SHEATH_OK .or. p%rarefaction_status /= SHEATH_OK) error stop 'both candidates'
+  b = p%crossflow
+  if (b%emitted_flux_m2_s <= p%photo_flux_m2_s) error stop 'secondary source absent'
+  if (abs(b%net_current_a_m2()) > 1.e-7_dp*qe*b%electron_flux_m2_s) error stop 'secondary current'
+  if (.not. p%linear_exterior) error stop 'expected linear exterior near Mach one'
+  if (abs(b%wall_potential_v + 11.38180754_dp) > 1.e-5_dp) error stop 'secondary layer at Mach one'
+  wind%crossflow_kappa = .true.
+  wind%crossflow_mobile_ions = .true.
+  call solve_diurnal_sheath(wind, angle, p, status, message, with_profile=.true.)
+  if (status /= SHEATH_OK) error stop message
+  if (abs(p%rarefaction%wall_potential_v - p%crossflow%wall_potential_v) >= 2.0_dp) error stop 'kappa secondary gap'
+  if (abs(p%rarefaction%wall_field_v_m - p%crossflow%wall_field_v_m) >= 0.15_dp) error stop 'mobile ion wall field gap'
+  wind%crossflow_kappa = .false.
+  wind%crossflow_mobile_ions = .false.
+  wind%crossflow_secondaries%temperature_ev = 0
+  call solve_diurnal_sheath(wind, angle, p, status, message)
+  if (status /= SHEATH_INVALID_ARGUMENT) error stop 'invalid secondary input'
+
   ! These warm-ion solutions used to lose the first sonic crossing between search points.
   wind = diurnal_input(5.e6_dp, 10.0_dp, 400.e3_dp, 113180084.814_dp*sqrt(qe*2.2_dp/(2*pi*electron_mass)), &
       ion_temperature_ev=10.0_dp)

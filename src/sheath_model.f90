@@ -51,7 +51,7 @@ module sheath_model
   use sheath_model_steady_exterior, only: crossflow_exterior, solve_crossflow_exterior
   use sheath_model_projected, only: CROSSFLOW_DEFAULT_RADIUS_M, CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS, &
       CROSSFLOW_DEFAULT_SOLAR_COSINE
-  use sheath_model_valley, only: inner_layer, solve_crossflow_layer, similarity_drop_lower_bound
+  use sheath_model_valley, only: inner_layer, crossflow_secondaries, solve_crossflow_layer, similarity_drop_lower_bound
   use sheath_model_frozen, only: crossflow_wall_state, solve_crossflow_at_wall, edge_inward_table
   ! Deprecated names of the cross-flow model (formerly the steady connected model), to be removed in a later release.
   use sheath_model_projected, only: steady_sheath => crossflow_sheath, steady_profile => crossflow_profile, &
@@ -118,7 +118,7 @@ module sheath_model
   public :: crossflow_sheath, crossflow_profile, exterior_plane, solve_crossflow_disk, solve_crossflow_sphere
   public :: crossflow_exterior, solve_crossflow_exterior, solve_crossflow_exteriors
   public :: CROSSFLOW_DEFAULT_RADIUS_M, CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS, CROSSFLOW_DEFAULT_SOLAR_COSINE
-  public :: inner_layer, solve_crossflow_layer, similarity_drop_lower_bound
+  public :: inner_layer, crossflow_secondaries, solve_crossflow_layer, similarity_drop_lower_bound
   public :: crossflow_wall_state, solve_crossflow_at_wall, edge_inward_table
   public :: steady_sheath, steady_profile, solve_steady_disk, solve_steady_sphere, steady_exterior, solve_steady_exterior
   public :: STEADY_DEFAULT_RADIUS_M, STEADY_DEFAULT_TRANSVERSE_SPEED_MPS, STEADY_DEFAULT_SOLAR_COSINE
@@ -139,9 +139,11 @@ contains
 
   !> Independent nonlinear exterior solves. Each output uses the same index as its
   !! input. A failed case has its own status and message and does not stop the others.
-  subroutine solve_crossflow_exteriors(inputs, results, statuses, messages)
+  !! Optional secondary emission parameters apply to every case.
+  subroutine solve_crossflow_exteriors(inputs, results, statuses, messages, secondaries)
 !$  use omp_lib, only: omp_get_max_threads, omp_in_parallel, omp_set_num_threads
     type(fixed_reservoir_input), intent(in) :: inputs(:)
+    type(crossflow_secondaries), intent(in), optional :: secondaries
     type(crossflow_exterior), intent(out) :: results(size(inputs))
     integer(i32), intent(out) :: statuses(size(inputs))
     character(*), intent(out) :: messages(size(inputs))
@@ -149,17 +151,17 @@ contains
 
     if (size(inputs) == 0) return
     if (size(inputs) == 1) then
-      call solve_crossflow_exterior(inputs(1), results(1), statuses(1), messages(1))
+      call solve_crossflow_exterior(inputs(1), results(1), statuses(1), messages(1), secondaries)
       return
     end if
     ! Limit inner parallelism in each implicit task, leaving the caller's OpenMP
     ! settings untouched. A single case above can use the usual inner parallelism.
-    !$omp parallel default(none) shared(inputs, results, statuses, messages) &
+    !$omp parallel default(none) shared(inputs, results, statuses, messages, secondaries) &
     !$omp& if(.not. omp_in_parallel()) num_threads(min(size(inputs), omp_get_max_threads()))
 !$  call omp_set_num_threads(1)
     !$omp do schedule(dynamic, 1)
     do i = 1, size(inputs)
-      call solve_crossflow_exterior(inputs(i), results(i), statuses(i), messages(i))
+      call solve_crossflow_exterior(inputs(i), results(i), statuses(i), messages(i), secondaries)
     end do
     !$omp end do
     !$omp end parallel

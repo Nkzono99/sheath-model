@@ -36,7 +36,7 @@ def _library():
     error, wind = error_ptr, wind_args
     edge = [i, vec, vec, vec, d]
     signatures = {
-        "sm_solve": [error, *wind, ct.c_char, ct.c_bool, d, d, d, _Sink, ct.POINTER(ptr)],
+        "sm_solve": [error, *wind, ct.c_char, ct.c_bool, d, d, d, vec, _Sink, ct.POINTER(ptr)],
         "sm_reproject": [error, ptr, d, d, d, _Sink, ct.POINTER(ptr)],
         "sm_release": [ptr],
         "sm_profile": [error, ptr, i, vec, vec, vec, vec, vec],
@@ -68,10 +68,10 @@ def bind(name, *types):
     return fn
 
 
-def _wind(wind, source):
+def _wind(wind, source, secondary_yield=0.):
     from .branch import BinnedEmission, MaxwellianEmission, _check_connection_wind
     _check_connection_wind(wind)
-    if not isinstance(source, (MaxwellianEmission, BinnedEmission)) or source.flux_above(0.) <= 0:
+    if not isinstance(source, (MaxwellianEmission, BinnedEmission)) or (secondary_yield <= 0 and source.flux_above(0.) <= 0):
         raise ValueError("a steady layer requires positive Maxwellian or binned emission")
     return reservoir(wind, source)
 
@@ -176,25 +176,36 @@ class Projected:
         return voltage, field, data["inward"], data["outward"], mismatch
 
 
-def solve(wind, source, kind, exterior, radius=0., flow=0., mu=None):
+def crossflow_secondary_params(law):
+    from .valley import CrossflowSecondaries
+    if law is None:
+        law = CrossflowSecondaries(0.)
+    if not isinstance(law, CrossflowSecondaries):
+        raise ValueError("expected CrossflowSecondaries or None")
+    return vector([law.peak_yield, law.peak_energy_ev, law.temperature_ev, law.perpendicular_temperature_ev])
+
+
+def solve(wind, source, kind, exterior, radius=0., flow=0., mu=None, secondaries=None):
     if exterior not in ("nonlinear", "linear"):
         raise ValueError("exterior must be 'nonlinear' or 'linear'")
     projected = Projected() if kind in (b"D", b"S") else None
     owner = projected._ptr if projected is not None else ct.c_void_p()
-    data = _collect(_library().sm_solve, *_wind(wind, source), kind, exterior == "linear",
-                    radius, flow, 0. if mu is None else mu, owner=owner)
+    sec = crossflow_secondary_params(secondaries)
+    data = _collect(_library().sm_solve, *_wind(wind, source, sec[0]), kind, exterior == "linear",
+                    radius, flow, 0. if mu is None else mu, sec, owner=owner)
     return data, projected
 
 
-def crossflow_exteriors(cases):
+def crossflow_exteriors(cases, secondaries=None):
     from .branch import FixedReservoir
+    sec = crossflow_secondary_params(secondaries)
     params, components, energies, fluxes = [], [], [], []
     for i, case in enumerate(cases):
         try:
             wind, source = case
             if not isinstance(wind, FixedReservoir):
                 raise ValueError("expected a FixedReservoir")
-            scalars, count, electrons, nb, energy, flux = _wind(wind, source)
+            scalars, count, electrons, nb, energy, flux = _wind(wind, source, sec[0])
             params.append((*scalars, count, nb))
             components.append(electrons)
             energies.append(energy)
@@ -203,9 +214,9 @@ def crossflow_exteriors(cases):
             raise ValueError(f"cases[{i}]: {exc}") from exc
     if not params:
         return ()
-    fn = bind("sm_crossflow_exteriors_packed", error_ptr, ct.c_int, vec, vec, vec, vec, _Sink)
+    fn = bind("sm_crossflow_exteriors_packed", error_ptr, ct.c_int, vec, vec, vec, vec, vec, _Sink)
     return _collect(fn, len(params), vector(np.ravel(params)), vector(np.concatenate(components)),
-                    vector(np.concatenate(energies)), vector(np.concatenate(fluxes)))["cases"]
+                    vector(np.concatenate(energies)), vector(np.concatenate(fluxes)), sec)["cases"]
 
 
 def weights(speed, height, radius, flow, mu):

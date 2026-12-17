@@ -33,7 +33,7 @@ from .projected import (
     ExteriorPlane, ProjectionWeights, CrossflowProfile, CrossflowSheath,
     disk_projection_weights, solve_crossflow_disk, solve_crossflow_sphere, sphere_projection_weights,
 )
-from .valley import InnerLayer, similarity_drop_lower_bound, solve_crossflow_layer
+from .valley import CrossflowSecondaries, InnerLayer, similarity_drop_lower_bound, solve_crossflow_layer
 from .steady_exterior import CrossflowExterior, solve_crossflow_exterior, solve_crossflow_exteriors
 from .frozen import CrossflowWallState, edge_inward_table, solve_crossflow_at_wall
 
@@ -95,7 +95,7 @@ __all__ = [
     "EmissionSpectrum", "MaxwellianEmission", "BinnedEmission", "lambertian_emission",
     # Cross-flow model
     "CROSSFLOW_DEFAULT_RADIUS_M", "CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS", "CROSSFLOW_DEFAULT_SOLAR_COSINE",
-    "solve_crossflow_layer", "InnerLayer",
+    "solve_crossflow_layer", "InnerLayer", "CrossflowSecondaries",
     "solve_crossflow_sphere", "solve_crossflow_disk", "CrossflowSheath", "CrossflowProfile", "ExteriorPlane",
     "solve_crossflow_exterior", "solve_crossflow_exteriors", "CrossflowExterior",
     "ProjectionWeights", "disk_projection_weights", "sphere_projection_weights",
