@@ -458,6 +458,9 @@ python examples/plot_model_outer.py --only wall_scan --wall-scan build/wall_scan
 | --- | --- | --- |
 | [wind_connection.py](../examples/wind_connection.py) | Fortran の `wind_connection` と同じ。`--emission uv` / `uv-tail`、`--sphere` / `--disk`（日付を付けられる）、`--oblique` | [横流れモデル](python-api.md#steady-connection) · [時間発展](python-api.md#steady-tools) · [斜め磁場](python-api.md#steady-geometry) |
 | [field_line.py](../examples/field_line.py) | 交点の一括求解と同じ履歴を使った明暗境界・後流の断面 | [磁力線移流](python-api.md#field-line) |
+| [kinetic_wake.py](../examples/kinetic_wake.py) | `solve_kinetic_line` による運動論的ウェイクと Boltzmann 電子応答の比較、および開いた断面を `evolve_arrival_wake` に引き継ぐ計算 | [後流の運動論と対向流](model/wake.md#kinetic-wake-line) · [Python API](python-api.md#wake-api) |
+| [arrival_wake.py](../examples/arrival_wake.py) | 開いた磁力線での電子到達閉包（`solve_arrival_wake`）、電子軌道の逆追跡（`trace_wake_electrons`）、連続の式の面流束、冷イオン 2 流発展（`evolve_arrival_wake`）の比較 | [開いた磁力線の到達閉包](model/wake.md#arrival-wake) · [Python API](python-api.md#wake-api) |
+| [wake_beams.py](../examples/wake_beams.py) | 後流中心（$`X = 4`$）での対向陽子ビームの線形成長率とビーム温度に対する安定化感度の計算 | [対向イオンビームと 1D Vlasov ズームイン](model/wake.md#wake-beam-vlasov) · [Python API](python-api.md#wake-api) |
 | [diurnal_cycle.py](../examples/diurnal_cycle.py) | Fortran の `diurnal_cycle` と同じ | [昼夜の切り替え](model/diurnal.md) |
 | [diurnal_explorer_data.py](../examples/diurnal_explorer_data.py) | 月面の例を太陽高度 401 点で解き、昼夜の切り替えの対話図と `plot_diurnal.py` が読むデータ（JSON）を生成 | [太陽高度で変わるもの](model/diurnal.md#diurnal-elevation) |
 | [plot_diurnal.py](../examples/plot_diurnal.py) | 昼夜の切り替えの頁の図（太陽高度ごとの電位と流束、月の周りの電位の作り方）を生成 | [物理モデルの頁の図](#diurnal-figures) |
