@@ -16,7 +16,7 @@ module sheath_model_steady_exterior
   use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT, SHEATH_NUMERICAL_FAILURE, &
       SHEATH_NO_PHYSICAL_SOLUTION
   use sheath_model_reservoir, only: fixed_reservoir_input
-  use sheath_model_valley, only: inner_layer, valley_model, fit_valley, incident, emitted_vdf
+  use sheath_model_valley, only: inner_layer, valley_model, fit_valley, incident, emitted_vdf, crossflow_secondaries
   use sheath_model_quadrature, only: gauss_legendre_unit
   implicit none
   private
@@ -903,7 +903,8 @@ contains
   !! A profile is returned when the fit has ended, n_e/n_0 - 1 stays within density_limit at the knots and
   !! phi - (P - P_far) within pressure_limit times T_e. The fit is not a proof that a similarity solution
   !! exists, and says nothing about its stability. On failure the result is left without arrays.
-  subroutine solve_crossflow_exterior(input, result, status, message)
+  subroutine solve_crossflow_exterior(input, result, status, message, secondaries)
+    type(crossflow_secondaries), intent(in), optional :: secondaries
     type(fixed_reservoir_input), intent(in) :: input
     type(crossflow_exterior), intent(out) :: result
     integer(i32), intent(out) :: status
@@ -911,7 +912,7 @@ contains
     type(valley_model) :: m
     type(crossflow_exterior) :: blank
 
-    call fit_valley(input, .false., m, result%layer, status, message)
+    call fit_valley(input, .false., m, result%layer, status, message, secondaries=secondaries)
     if (status == SHEATH_OK) call exterior_of_layer(m, result, status, message)
     if (status /= SHEATH_OK) result = blank
   end subroutine solve_crossflow_exterior

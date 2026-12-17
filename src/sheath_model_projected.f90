@@ -9,7 +9,8 @@ module sheath_model_projected
   use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT, SHEATH_NUMERICAL_FAILURE, &
       SHEATH_NO_PHYSICAL_SOLUTION
   use sheath_model_reservoir, only: fixed_reservoir_input
-  use sheath_model_valley, only: inner_layer, valley_model, fit_valley, incident, panels, dark_action
+  use sheath_model_valley, only: inner_layer, valley_model, fit_valley, incident, panels, dark_action, &
+      crossflow_secondaries
   use sheath_model_quadrature, only: gauss_legendre_unit
   use sheath_model_steady_exterior, only: crossflow_exterior, exterior_of_layer, similarity_modes
   implicit none
@@ -92,7 +93,10 @@ contains
   !! radius_m and transverse_speed_mps default to the STEADY_DEFAULT_* values.
   !! exterior is 'linear' (default) or 'nonlinear': the edge condition of the
   !! layer and the exterior that goes with it.
-  subroutine solve_crossflow_disk(input, result, status, message, radius_m, transverse_speed_mps, exterior)
+  subroutine solve_crossflow_disk(input, result, status, message, radius_m, transverse_speed_mps, exterior, secondaries, &
+      mobile_ions)
+    type(crossflow_secondaries), intent(in), optional :: secondaries
+    logical, intent(in), optional :: mobile_ions
     type(fixed_reservoir_input), intent(in) :: input
     type(crossflow_sheath), intent(out) :: result
     integer(i32), intent(out) :: status
@@ -105,7 +109,8 @@ contains
     flow = CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS
     if (present(radius_m)) radius = radius_m
     if (present(transverse_speed_mps)) flow = transverse_speed_mps
-    call solve(input, radius, flow, result, status, message, exterior=exterior)
+    call solve(input, radius, flow, result, status, message, exterior=exterior, secondaries=secondaries, &
+        mobile_ions=mobile_ions)
     ! A failed solve leaves no arrays behind.
     if (status /= SHEATH_OK) result = blank
   end subroutine
@@ -120,7 +125,9 @@ contains
   !! to the field has the transverse speed V sin(theta), the normal speed
   !! V cos(theta) and solar_cosine cos(theta); the three inputs are not
   !! tied to each other here.
-  subroutine solve_crossflow_sphere(input, result, status, message, radius_m, transverse_speed_mps, solar_cosine, exterior)
+  subroutine solve_crossflow_sphere(input, result, status, message, radius_m, &
+      transverse_speed_mps, solar_cosine, exterior, secondaries)
+    type(crossflow_secondaries), intent(in), optional :: secondaries
     type(fixed_reservoir_input), intent(in) :: input
     type(crossflow_sheath), intent(out) :: result
     integer(i32), intent(out) :: status
@@ -135,11 +142,13 @@ contains
     if (present(radius_m)) radius = radius_m
     if (present(transverse_speed_mps)) flow = transverse_speed_mps
     if (present(solar_cosine)) mu = solar_cosine
-    call solve(input, radius, flow, result, status, message, mu, exterior)
+    call solve(input, radius, flow, result, status, message, mu, exterior, secondaries)
     if (status /= SHEATH_OK) result = blank
   end subroutine
 
-  subroutine solve(input, radius_m, transverse_speed_mps, result, status, message, mu, exterior)
+  subroutine solve(input, radius_m, transverse_speed_mps, result, status, message, mu, exterior, secondaries, mobile_ions)
+    type(crossflow_secondaries), intent(in), optional :: secondaries
+    logical, intent(in), optional :: mobile_ions
     type(fixed_reservoir_input), intent(in) :: input
     real(dp), intent(in) :: radius_m, transverse_speed_mps
     type(crossflow_sheath), intent(out) :: result
@@ -155,11 +164,12 @@ contains
       message = 'exterior must be nonlinear or linear.'
       if (trim(exterior) /= 'nonlinear' .and. trim(exterior) /= 'linear') return
       if (trim(exterior) == 'nonlinear') then
-        call solve_similar(input, radius_m, transverse_speed_mps, result, status, message, mu)
+        call solve_similar(input, radius_m, transverse_speed_mps, result, status, message, mu, secondaries, mobile_ions)
         return
       end if
     end if
-    call linear_modes(input, result, status, message, radius_m, transverse_speed_mps, mu)
+    call linear_modes(input, result, status, message, radius_m, transverse_speed_mps, mu, secondaries=secondaries, &
+        mobile_ions=mobile_ions)
   end subroutine solve
 
   !> Unprojected spectrum of an element of a moving field line. Zero
@@ -176,10 +186,12 @@ contains
     call linear_modes(input, result, status, message, line_mobile_ions=mobile_ions, line_field=line_field, actions=actions)
   end subroutine field_line_modes
 
-  subroutine linear_modes(input, result, status, message, radius_m, transverse_speed_mps, mu, line_mobile_ions, line_field, actions)
+  subroutine linear_modes(input, result, status, message, radius_m, transverse_speed_mps, mu, line_mobile_ions, &
+      line_field, actions, secondaries, mobile_ions)
     type(dark_action), optional, intent(out) :: actions(2)
     real(dp), intent(in), optional :: line_field
-    logical, optional, intent(in) :: line_mobile_ions
+    logical, optional, intent(in) :: line_mobile_ions, mobile_ions
+    type(crossflow_secondaries), intent(in), optional :: secondaries
     type(fixed_reservoir_input), intent(in) :: input
     type(crossflow_sheath), intent(out) :: result
     integer(i32), intent(out) :: status
@@ -192,8 +204,8 @@ contains
     integer :: n, k, j
     integer, parameter :: order = 12
 
-    call fit_valley(input, .true., m, result%layer, status, message, line_mobile_ions=line_mobile_ions, &
-        line_field=line_field, actions=actions)
+    call fit_valley(input, .true., m, result%layer, status, message, secondaries=secondaries, &
+        line_mobile_ions=line_mobile_ions, line_field=line_field, actions=actions, mobile_ions=mobile_ions)
     if (status /= SHEATH_OK) return
     associate (l => result%layer)
       u = l%inward_speed_mps/m%v0
@@ -267,7 +279,9 @@ contains
   !! the surface the plasma has been over the lit area for the time the transverse flow took to bring it there,
   !! so a front of the planar profile with speed v has passed the height v times that time. Averaged over the
   !! area, the fraction it has passed is the same remaining fraction P as for a linear mode of phase speed v.
-  subroutine solve_similar(input, radius_m, transverse_speed_mps, result, status, message, mu)
+  subroutine solve_similar(input, radius_m, transverse_speed_mps, result, status, message, mu, secondaries, mobile_ions)
+    type(crossflow_secondaries), intent(in), optional :: secondaries
+    logical, intent(in), optional :: mobile_ions
     type(fixed_reservoir_input), intent(in) :: input
     real(dp), intent(in) :: radius_m, transverse_speed_mps
     type(crossflow_sheath), intent(inout) :: result
@@ -277,7 +291,8 @@ contains
     integer, parameter :: order = 4
     type(valley_model) :: m
 
-    call fit_valley(input, .false., m, result%similarity%layer, status, message)
+    call fit_valley(input, .false., m, result%similarity%layer, status, message, secondaries=secondaries, &
+        mobile_ions=mobile_ions)
     if (status /= SHEATH_OK) return
     result%layer = result%similarity%layer
     call exterior_of_layer(m, result%similarity, status, message)
@@ -420,7 +435,7 @@ contains
       e = m%source%edges/m%temp - a
       extra = sqrt(b*b + 2*pack(e, e > 0))
     else
-      extra = sqrt(b*b + thermal**2*(m%source%temperature/m%temp))
+      extra = sqrt(b*b + thermal**2*(m%source%tail_temperature()/m%temp))
     end if
     ! Merge two sorted lists; keep the same breakpoints in both languages.
     n = max(0, ceiling(upper - b - 4))
@@ -461,7 +476,7 @@ contains
     do i = 1, size(g)
       energy = m%temp*(a + .5_dp*(x(i)**2 - b*b))
       if (.not. m%source%binned) then
-        if (energy > -.5_dp*log(tiny(1._dp))*m%source%temperature) exit
+        if (energy > -.5_dp*log(tiny(1._dp))*m%source%tail_temperature()) exit
       end if
       g(i) = m%temp*m%source%differential(energy)
     end do

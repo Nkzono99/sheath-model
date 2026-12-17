@@ -12,7 +12,7 @@ contains
   subroutine sm_diurnal(error, params, count, angles, hours, latitude, declination, profile, send) bind(c)
     type(error_info), intent(out) :: error
     integer(c_int), value :: count
-    real(c_double), intent(in) :: params(14), angles(count)
+    real(c_double), intent(in) :: params(20), angles(count)
     logical(c_bool), value :: hours, profile
     real(c_double), value :: latitude, declination
     procedure(sink) :: send
@@ -23,7 +23,9 @@ contains
     integer :: i, n
 
     wind = diurnal_input(params(1), params(2), params(3), params(4), params(5), params(6), params(7), &
-        params(8), params(9), params(10), rarefaction_secondaries(params(11), params(12), params(13)), params(14))
+        params(8), params(9), params(10), rarefaction_secondaries(params(11), params(12), params(13)), params(14), &
+        crossflow_secondaries(params(15), params(16), params(17), params(18)), &
+        params(19) /= 0.0_dp, params(20) /= 0.0_dp)
     allocate (results(count))
     if (hours) then
       call solve_diurnal_cycle(wind, angles, results, status, message, latitude, declination, logical(profile))

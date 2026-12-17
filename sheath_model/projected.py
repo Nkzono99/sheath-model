@@ -17,7 +17,7 @@ import numpy as np
 from . import _native
 from .branch import BinnedEmission, FixedReservoir, MaxwellianEmission
 from .steady_exterior import CrossflowExterior, _exterior
-from .valley import InnerLayer, _layer
+from .valley import CrossflowSecondaries, InnerLayer, _layer
 
 #: Defaults of the steady geometry: the lunar radius [m], and a 468 km/s solar wind from the Sun at 45
 #: degrees to the field (a typical Parker angle at 1 au). Its E cross B drift is 468 km/s sin 45 [m/s], and
@@ -182,7 +182,8 @@ def sphere_projection_weights(speed_edges_mps, height_m: float, *, radius_m: flo
 def solve_crossflow_disk(reservoir: FixedReservoir, emission: MaxwellianEmission | BinnedEmission, *,
                          radius_m: float = CROSSFLOW_DEFAULT_RADIUS_M,
                          transverse_speed_mps: float = CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS,
-                         exterior: str = "linear") -> CrossflowSheath:
+                         exterior: str = "linear",
+                         secondaries: CrossflowSecondaries | None = None) -> CrossflowSheath:
     """Solve the steady sheath over a uniformly illuminated disk.
 
     The field is normal to the disk. Electron components give the
@@ -198,14 +199,15 @@ def solve_crossflow_disk(reservoir: FixedReservoir, emission: MaxwellianEmission
     and the exterior that goes with it. Both take Maxwellian or binned
     emission.
     """
-    return _solve(reservoir, emission, radius_m, transverse_speed_mps, None, exterior)
+    return _solve(reservoir, emission, radius_m, transverse_speed_mps, None, exterior, secondaries)
 
 
 def solve_crossflow_sphere(reservoir: FixedReservoir, emission: MaxwellianEmission | BinnedEmission, *,
                            radius_m: float = CROSSFLOW_DEFAULT_RADIUS_M,
                            transverse_speed_mps: float = CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS,
                            solar_cosine: float = CROSSFLOW_DEFAULT_SOLAR_COSINE,
-                           exterior: str = "linear") -> CrossflowSheath:
+                           exterior: str = "linear",
+                           secondaries: CrossflowSecondaries | None = None) -> CrossflowSheath:
     """Reduce the illuminated part of a sphere to a steady sheath column.
 
     Use the same parallel wind and surface emission convention as for a
@@ -227,12 +229,13 @@ def solve_crossflow_sphere(reservoir: FixedReservoir, emission: MaxwellianEmissi
     """
     if not 0 < solar_cosine <= 1:
         raise ValueError("require the cosine of a dayside solar zenith angle in (0, 1]")
-    return _solve(reservoir, emission, radius_m, transverse_speed_mps, solar_cosine, exterior)
+    return _solve(reservoir, emission, radius_m, transverse_speed_mps, solar_cosine, exterior, secondaries)
 
 
-def _solve(reservoir, emission, radius_m, transverse_speed_mps, solar_cosine, exterior):
+def _solve(reservoir, emission, radius_m, transverse_speed_mps, solar_cosine, exterior, secondaries):
     kind = b"D" if solar_cosine is None else b"S"
-    data, solution = _native.solve(reservoir, emission, kind, exterior, radius_m, transverse_speed_mps, solar_cosine)
+    data, solution = _native.solve(reservoir, emission, kind, exterior, radius_m, transverse_speed_mps, solar_cosine,
+                                   secondaries)
     return _sheath(data, solution, radius_m, transverse_speed_mps, solar_cosine, exterior)
 
 

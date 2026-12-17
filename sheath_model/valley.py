@@ -7,12 +7,34 @@ No elapsed time, relaxation rate or outer potential is prescribed.
 """
 
 from dataclasses import dataclass
+import math
 
 import numpy as np
 
 from . import _native
 from ._constants import ME
 from .branch import BinnedEmission, FixedReservoir, MaxwellianEmission
+
+
+@dataclass(frozen=True)
+class CrossflowSecondaries:
+    """Sternglass yield for absorbed wind electrons, then half-Maxwellian emission.
+
+    The total impact energy includes thermal motion perpendicular to the normal.
+    A zero perpendicular_temperature_ev selects the wind temperature, requiring
+    equal temperatures across components. A positive value sets one common
+    perpendicular temperature. The transverse bulk speed only enters projection.
+    """
+
+    peak_yield: float
+    peak_energy_ev: float = 350.
+    temperature_ev: float = 3.
+    perpendicular_temperature_ev: float = 0.
+
+    def __post_init__(self):
+        values = (self.peak_yield, self.peak_energy_ev, self.temperature_ev, self.perpendicular_temperature_ev)
+        if not all(map(math.isfinite, values)) or min(values[0], values[3]) < 0 or min(values[1:3]) <= 0:
+            raise ValueError("invalid cross-flow secondary yield, peak energy or temperature")
 
 
 @dataclass(frozen=True)
@@ -28,7 +50,9 @@ class InnerLayer:
     wall to the edge: minimum_potential_v equals edge_potential_v and
     minimum_height_m is the last z_m). The minimum is local to this layer
     and can lie above the voltage of the undisturbed wind. escaping_flux_m2_s
-    is the emitted flux that crosses it.
+    is the emitted flux that crosses it. secondary_flux_m2_s counts all
+    secondaries emitted before recapture. secondary_yield is this flux divided
+    by the absorbed wind electron flux.
 
     In branch B the exterior returns the slowest of the escaping emitted
     electrons to the edge. returned_flux_m2_s is their flux and
@@ -84,6 +108,8 @@ class InnerLayer:
     electric_field_v_m: np.ndarray
     electron_density_m3: np.ndarray
     emitted_electron_density_m3: np.ndarray
+    secondary_flux_m2_s: float
+    secondary_yield: float
 
 
 def similarity_drop_lower_bound(inward_speed_mps, wind_inward_speed_mps, wind_speed_error_mps: float,
@@ -105,15 +131,17 @@ def similarity_drop_lower_bound(inward_speed_mps, wind_inward_speed_mps, wind_sp
 
 
 def _layer(data, exterior):
-    branch, edge, minimum, wall, height, escaping, returned, speed, change, excluded = data["layer"].tolist()
+    branch, edge, minimum, wall, height, escaping, returned, speed, change, excluded, secondary, yield_ = (
+        data["layer"].tolist())
     return InnerLayer(exterior, chr(int(branch)), edge, minimum, wall, height, escaping, returned, speed, change,
                       data["inward_speed_mps"], data["speed_weights_mps"], data["inward_vdf_s_m4"],
                       data["wind_inward_speed_mps"], bool(excluded), data["z_m"], data["potential_v"],
-                      data["electric_field_v_m"], data["electron_density_m3"], data["emitted_electron_density_m3"])
+                      data["electric_field_v_m"], data["electron_density_m3"], data["emitted_electron_density_m3"],
+                      secondary, yield_)
 
 
 def solve_crossflow_layer(reservoir: FixedReservoir, emission: MaxwellianEmission | BinnedEmission, *,
-                          exterior: str = "nonlinear") -> InnerLayer:
+                          exterior: str = "nonlinear", secondaries: CrossflowSecondaries | None = None) -> InnerLayer:
     """Zero-current inner layer of the cross-flow model: wall, minimum and edge potentials.
 
     Assumes the field is normal or negligible, constant ion density, a
@@ -133,10 +161,14 @@ def solve_crossflow_layer(reservoir: FixedReservoir, emission: MaxwellianEmissio
     perturbation, without incoming modes. solve_crossflow_sphere and
     solve_crossflow_disk build their exterior on this layer.
 
+    Optional secondaries require a Maxwellian primary emission. Their flux
+    is solved together with the sheath, excluding reflected wind electrons
+    and recaptured emission from the impacting population.
+
     Raises ValueError for inputs outside the model and ArithmeticError when
     no layer is found or the root fails a physical test. A root does not
     establish that an exterior profile exists or that the layer is stable.
     Use solve_connection when these assumptions are in question.
     """
-    data, _ = _native.solve(reservoir, emission, b"L", exterior)
+    data, _ = _native.solve(reservoir, emission, b"L", exterior, secondaries=secondaries)
     return _layer(data, exterior)

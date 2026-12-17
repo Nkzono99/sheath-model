@@ -8,6 +8,7 @@ module sheath_model_emission
   implicit none
   private
   public :: emission_source, maxwellian_emission, binned_emission, lambertian_emission
+  public :: sternglass_yield
   public :: validate_emission, emitted_density, emitted_fluxes
   public :: emitted_density_integral, emitted_sqrt_coefficient
   public :: emitted_upper_delta_scaled
@@ -43,6 +44,14 @@ module sheath_model_emission
   integer, parameter, public :: LOG_ENERGY_DEFAULT_BINS = 1 + LOG_ENERGY_DEFAULT_DECADES*LOG_ENERGY_DEFAULT_BINS_PER_DECADE
 
 contains
+
+  !> Yield per wind electron of total impact energy E at the wall, with an angle-averaged peak yield.
+  pure elemental real(dp) function sternglass_yield(energy_ev, peak_yield, peak_energy_ev) result(value)
+    real(dp), intent(in) :: energy_ev, peak_yield, peak_energy_ev
+    real(dp) :: ratio
+    ratio = energy_ev/peak_energy_ev
+    value = 7.4_dp*peak_yield*ratio*exp(-2.0_dp*sqrt(ratio))
+  end function sternglass_yield
 
   !> Dimensionless spectral shape for identifying compatible atlas entries.
   !! Maxwellians use an empty shape; their temperature is the potential scale.

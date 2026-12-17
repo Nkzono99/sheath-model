@@ -6,7 +6,8 @@ from dataclasses import dataclass
 import numpy as np
 
 from ._constants import ME, MP
-from ._native import _collect, _Sink, bind, error_ptr, vec
+from ._native import _collect, _Sink, bind, crossflow_secondary_params, error_ptr, vec
+from .valley import CrossflowSecondaries
 from .rarefaction import RarefactionProfile, RarefactionSecondaries
 
 
@@ -14,9 +15,11 @@ from .rarefaction import RarefactionProfile, RarefactionSecondaries
 class DiurnalWind:
     """Wind aligned with the light. Temperatures are kinetic [eV], flux is at normal incidence.
 
-    Only rarefaction uses the optional kappa tail and secondaries. Cross-flow uses a drifting
-    Maxwellian at the same kinetic temperature and photoemission alone. Set mach_half_width
-    to zero to compute just the preferred model.
+    By default only rarefaction uses the optional kappa tail, while cross-flow uses a drifting
+    Maxwellian with frozen sheath ions. Enable crossflow_kappa to represent the drifting kappa
+    distribution on the cross-flow side by a scale mixture of Maxwellians, and crossflow_mobile_ions
+    to include cold-ion acceleration in the cross-flow Debye layer. Specify secondaries on each side
+    separately. Set mach_half_width to zero to compute just the preferred model.
     """
 
     density_m3: float
@@ -31,6 +34,9 @@ class DiurnalWind:
     rarefaction_kappa: float = 0.
     rarefaction_secondaries: RarefactionSecondaries | None = None
     mach_half_width: float = 0.25
+    crossflow_secondaries: CrossflowSecondaries | None = None
+    crossflow_kappa: bool = False
+    crossflow_mobile_ions: bool = False
 
 
 @dataclass(frozen=True)
@@ -119,7 +125,9 @@ def _solve(wind, values, hours, latitude, declination, profile):
     params = np.array([wind.density_m3, wind.electron_temperature_ev, wind.speed_mps, wind.zenith_photo_flux_m2_s,
                        wind.photo_temperature_ev, wind.ion_temperature_ev, wind.ion_pressure_factor,
                        wind.ion_mass_kg, wind.electron_mass_kg, wind.rarefaction_kappa,
-                       s.peak_yield, s.peak_energy_ev, s.temperature_ev, wind.mach_half_width], dtype=float)
+                       s.peak_yield, s.peak_energy_ev, s.temperature_ev, wind.mach_half_width,
+                       *crossflow_secondary_params(wind.crossflow_secondaries),
+                       float(bool(wind.crossflow_kappa)), float(bool(wind.crossflow_mobile_ions))], dtype=float)
     values = np.asarray(values, dtype=float, order="C")
     if values.ndim != 1:
         raise ValueError("Expected a one-dimensional sequence")

@@ -21,7 +21,7 @@ module sheath_model_rarefaction
       SHEATH_NUMERICAL_FAILURE
   use sheath_model_reservoir, only: reservoir_electrons
   use sheath_model_emission, only: emission_source, DEFAULT_EMISSION, validate_emission, emission_definition, &
-      emitted_density, emitted_density_integral
+      emitted_density, emitted_density_integral, sternglass_yield
   use sheath_model_ions, only: ion_density_ratio
   use sheath_model_quadrature, only: gauss_legendre_unit, brent_root
   implicit none
@@ -910,9 +910,7 @@ contains
   pure real(dp) function yield_at(e, energy_ev) result(value)
     type(electron_state), intent(in) :: e
     real(dp), intent(in) :: energy_ev
-    real(dp) :: ratio
-    ratio = energy_ev/e%peak_energy
-    value = 7.4_dp*e%peak_yield*ratio*exp(-2.0_dp*sqrt(ratio))
+    value = sternglass_yield(energy_ev, e%peak_yield, e%peak_energy)
   end function yield_at
 
   ! Regularized incomplete beta function I_x(a, 1/2). B(a, 1/2) is constant along the wave.
