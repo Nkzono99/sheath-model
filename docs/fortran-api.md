@@ -40,9 +40,9 @@ Fortran ライブラリの公開窓口は **`use sheath_model` のみ** です�
 | **静的評価** | [`evaluate_sheath_state`](#静的評価)、`sheath_state_result` |
 | **解マップ** | [`sheath_equilibrium_atlas`](#解マップと-continuation)、`sheath_field_atlas`、`sheath_atlas_options`、`sheath_atlas_point` |
 | **遠方固定モデル** | [`fixed_reservoir_input`](#fixed-reservoir-input)、`reservoir_electrons`、`maxwellian_electrons`、`kappa_electrons`、[`fixed_reservoir_solver`](#fixed-reservoir-solver)、[`fixed_branch_criterion`](#fixed-reservoir-results)、`finite_column_result`、`presheath_result`、`outer_well_seed` |
-| **横流れモデル** | [`solve_crossflow_layer`、`solve_crossflow_exterior`、`solve_crossflow_exteriors`、`solve_crossflow_sphere`、`solve_crossflow_disk`](#steady-connection)、`inner_layer`、`crossflow_exterior`、`crossflow_sheath`、`crossflow_profile`、`exterior_plane`、[`solve_crossflow_at_wall`](#steady-at-wall)、`crossflow_wall_state`、`edge_inward_table`、`disk_projection_weights`、`sphere_projection_weights`、`projection_weights`、`CROSSFLOW_DEFAULT_RADIUS_M`、`CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS`、`CROSSFLOW_DEFAULT_SOLAR_COSINE` |
-| **希薄波モデル** | [`solve_rarefaction_sheath`、`solve_rarefaction_at_wall`](#rarefaction-model)、`rarefaction_sheath_profile`、`rarefaction_input`、`rarefaction_sheath`、`rarefaction_profile` |
-| **磁力線移流** | [`solve_field_line_contact`、`solve_field_line_contacts`、`prepare_field_line`、`sample_field_line`](#field-line)、`field_line_input`、`field_line_contact`、`field_line_profile`、`field_line_fan`、`field_line_history`、`field_line_slice` |
+| **横流れモデル** | [`solve_crossflow_layer`、`solve_crossflow_exterior`、`solve_crossflow_exteriors`、`solve_crossflow_sphere`、`solve_crossflow_disk`](#steady-connection)、`inner_layer`、`crossflow_secondaries`、`crossflow_exterior`、`crossflow_sheath`、`crossflow_profile`、`exterior_plane`、[`solve_crossflow_at_wall`](#steady-at-wall)、`crossflow_wall_state`、`edge_inward_table`、`disk_projection_weights`、`sphere_projection_weights`、`projection_weights`、`CROSSFLOW_DEFAULT_RADIUS_M`、`CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS`、`CROSSFLOW_DEFAULT_SOLAR_COSINE` |
+| **希薄波モデル** | [`solve_rarefaction_sheath`、`solve_rarefaction_at_wall`](#rarefaction-model)、`rarefaction_sheath_profile`、`rarefaction_input`、`rarefaction_secondaries`、`rarefaction_sheath`、`rarefaction_profile` |
+| **磁力線移流と後流** | [`solve_field_line_contact`、`solve_field_line_contacts`、`prepare_field_line`、`sample_field_line`](#field-line)、`field_line_input`、`field_line_contact`、`field_line_profile`、`field_line_fan`、`field_line_history`、`field_line_slice`、`solve_kinetic_line`、`kinetic_line_options`、`kinetic_line_result`、`kinetic_line_wall`、`wake_ion_fans`、`wake_ion_fan_result`、`solve_wake_response`、`wake_continuity_flux`、`solve_arrival_wake`、`arrival_wake_result`、`evolve_arrival_wake`、`arrival_evolution`、`trace_wake_electrons`、`wake_trace_result`、`solve_wake_beam_modes`、`wake_beam_modes`、`solve_wake_beam_vlasov`、`wake_beam_vlasov` |
 | **昼夜の切り替え** | [`solve_diurnal_sheath`、`solve_diurnal_cycle`](#diurnal)、`diurnal_input`、`diurnal_boundary`、`diurnal_sheath` |
 | **定常の仮定の検査・時間依存の平面** | [`steady_outflow_above`](#steady-tools)、`steady_outflow`、`steady_inflow_balance`、`inflow_balance`、`steady_density_lower_bound`、`steady_ion_reflection_bound`、`ion_reflection_bound`、`valley_density_upper_bound`、`similarity_drop_lower_bound`、`solve_connection`、`kinetic_wind_input`、`connection_options`、`connection_result`、`energy_barriers`、`kinetic_energy_budget` |
 | **斜め磁場と三次元の幾何** | [`solve_magnetized_connection`](#steady-geometry)、`gyrotropic_wind`、`gyrotropic_electrons`、`lambertian_spectrum`、`magnetized_options`、`magnetized_result`、`return_response`、`reconstruct_column_voltage`、`column_voltage`、`trace_magnetic_connection`、`magnetic_connection`、`ballistic_source`、`electron_projection`、`trace_electron_orbit`、`electron_crossing`、`sheath_transit`、`planar_exterior`、`exterior_flight`、`maxwellian_gyro_escape`、`gyro_escape`、`linear_spherical_response`、`spherical_response`、`planar_charge_mode`、`spherical_charge_mode`、`mode_field` |
@@ -676,11 +676,11 @@ end program steady_sphere
 
 | 呼び出し | 動作 |
 | --- | --- |
-| `call solve_crossflow_layer(input, result, status, message [, exterior])` | 壁から準中性の端までの零電流の内層 → `inner_layer`。`exterior` は端に入ってくる電子の条件（[端の条件](model/steady/inner-layer.md#steady-edge-condition)）で、`'nonlinear'`（既定）は端に入る風の電子の軌道を未擾乱の風までたどり、天体の幾何も横流れの速さも含まない。`'linear'` は外側の定常な線形応答。形（Type A：内層の中に谷、Type C：壁が最低、Type B：壁が最高）は [形の判定](model/steady/inner-layer.md#steady-branch-decision) の順に解き、Type B は `'nonlinear'` だけにある |
-| `call solve_crossflow_exterior(input, result, status, message)` | 非線形の条件の内層と、それに続く非線形の外側（[非線形の外側](model/steady/exterior.md#steady-nonlinear-exterior)）→ `crossflow_exterior`。端から未擾乱の風までの電位を、高さ ÷ 経過時間の関数として返す。幾何を取らない |
-| `call solve_crossflow_exteriors(inputs, results, statuses, messages)` | `fixed_reservoir_input` の 1 次元配列を一括で解く。半 Maxwell 源と bin 数の異なる放出源を同じ配列に含められる。呼び手が同じ長さの `crossflow_exterior`、整数の状態、文字列の診断の配列を用意する。入力と同じ順で、失敗時もほかの条件の解は有効。OpenMP ビルドでは複数件を条件ごとに並列化する |
-| `call solve_crossflow_sphere(input, result, status, message [, radius_m, transverse_speed_mps, solar_cosine, exterior])` | 半径 `radius_m` [m] の球の昼側 → `crossflow_sheath`。`transverse_speed_mps` [m/s] は磁場に垂直な風の速さ、`solar_cosine` は太陽天頂角の余弦 $`0 < \mu \le 1`$。`exterior` は内層の端の条件と、それに続く外側：`'linear'`（既定）は線形のモードの和、`'nonlinear'` は非線形の外側を日照面で平均したもの（[日照面の投影](model/steady/exterior.md#steady-projection)） |
-| `call solve_crossflow_disk(input, result, status, message [, radius_m, transverse_speed_mps, exterior])` | 半径 `radius_m` の一様な円板 → `crossflow_sheath`。`exterior` は球と同じ |
+| `call solve_crossflow_layer(input, result, status, message [, exterior, secondaries])` | 壁から準中性の端までの零電流の内層 → `inner_layer`。`exterior` は端に入ってくる電子の条件（[端の条件](model/steady/inner-layer.md#steady-edge-condition)）で、`'nonlinear'`（既定）は端に入る風の電子の軌道を未擾乱の風までたどり、天体の幾何も横流れの速さも含まない。`'linear'` は外側の定常な線形応答。形（Type A：内層の中に谷、Type C：壁が最低、Type B：壁が最高）は [形の判定](model/steady/inner-layer.md#steady-branch-decision) の順に解き、Type B は `'nonlinear'` だけにある。`secondaries`（`crossflow_secondaries` 型、成分 `peak_yield`・`peak_energy_ev`・`temperature_ev`・`perpendicular_temperature_ev`）を渡すと半 Maxwell 一次放出に加えて Sternglass 二次電子放出を同時に解く |
+| `call solve_crossflow_exterior(input, result, status, message [, secondaries])` | 非線形の条件の内層と、それに続く非線形の外側（[非線形の外側](model/steady/exterior.md#steady-nonlinear-exterior)）→ `crossflow_exterior`。端から未擾乱の風までの電位を、高さ ÷ 経過時間の関数として返す。幾何を取らない |
+| `call solve_crossflow_exteriors(inputs, results, statuses, messages [, secondaries])` | `fixed_reservoir_input` の 1 次元配列を一括で解く。半 Maxwell 源と bin 数の異なる放出源を同じ配列に含められる。呼び手が同じ長さの `crossflow_exterior`、整数の状態、文字列の診断の配列を用意する。入力と同じ順で、失敗時もほかの条件の解は有効。OpenMP ビルドでは複数件を条件ごとに並列化する |
+| `call solve_crossflow_sphere(input, result, status, message [, radius_m, transverse_speed_mps, solar_cosine, exterior, secondaries])` | 半径 `radius_m` [m] の球の昼側 → `crossflow_sheath`。`transverse_speed_mps` [m/s] は磁場に垂直な風の速さ、`solar_cosine` は太陽天頂角の余弦 $`0 < \mu \le 1`$。`exterior` は内層の端の条件と、それに続く外側：`'linear'`（既定）は線形のモードの和、`'nonlinear'` は非線形の外側を日照面で平均したもの（[日照面の投影](model/steady/exterior.md#steady-projection)） |
+| `call solve_crossflow_disk(input, result, status, message [, radius_m, transverse_speed_mps, exterior, secondaries, mobile_ions])` | 半径 `radius_m` の一様な円板 → `crossflow_sheath`。`exterior`・`secondaries` は球と同じ。`mobile_ions`（既定 `.false.`）を真にすると線形の外側の内層で冷イオンの加速を含める |
 
 - `input` は `fixed_reservoir_input`（[入力](#fixed-reservoir-input)）。電子は `maxwellian_electrons` の成分に限り（$`\kappa`$ 成分は不可）、遠方で中性かつ電流 0（電子密度の和 $`=`$ `ion_density_m3`、電子の内向き流束の和 $`=`$ イオンの流束、相対 $`10^{-12}`$ 以内）が必要です。放出源 `input%emission` は正の外向き流束を持つ Maxwell 源か bin 源で、表面の実面積あたり、照射角の係数を含めた量です。
 - 球・円板で省略した幾何は公開定数 `CROSSFLOW_DEFAULT_RADIUS_M`（1737.4 km）、`CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS`（468 km/s × sin 45° ≈ 330.9 km/s）、`CROSSFLOW_DEFAULT_SOLAR_COSINE`（cos 45° ≈ 0.7071）です（[既定の幾何](model/steady/index.md#steady-defaults)）。半径と速さは正の有限値です。風の速さとコーン角から横流れ・太陽天頂角・法線ドリフトをそろえる方法は [風の向きとコーン角](model/steady/index.md#steady-cone-angle) にあります。
@@ -688,7 +688,7 @@ end program steady_sphere
 
 ### 結果型
 
-**`inner_layer`**：`exterior`（解いた端の条件、9 文字）、`branch`（`'A'` / `'B'` / `'C'`、1 文字。`'B'` は `'nonlinear'` だけ）、`edge_potential_v`、`minimum_potential_v`、`wall_potential_v`、`minimum_height_m`、`escaping_flux_m2_s`、`returned_flux_m2_s`、`returned_speed_mps`（Type B で外側から戻ってくる放出電子の流束と速さの上限。A・C では 0）、`ion_density_change`、`similarity_minimum_excluded`（論理値）と、配列 `inward_speed_mps`、`speed_weights_mps`、`inward_vdf_s_m4`、`wind_inward_speed_mps`、`z_m`、`potential_v`、`electric_field_v_m`、`electron_density_m3`、`emitted_electron_density_m3`。意味は Python の [`InnerLayer`](python-api.md#steady-connection) と同じで、Type B では `minimum_potential_v` が端の電位、`wind_inward_speed_mps` が戻ってきた放出電子の節点で NaN です。
+**`inner_layer`**：`exterior`（解いた端の条件、9 文字）、`branch`（`'A'` / `'B'` / `'C'`、1 文字。`'B'` は `'nonlinear'` だけ）、`edge_potential_v`、`minimum_potential_v`、`wall_potential_v`、`minimum_height_m`、`escaping_flux_m2_s`、`secondary_flux_m2_s`、`secondary_yield`、`returned_flux_m2_s`、`returned_speed_mps`（Type B で外側から戻ってくる放出電子の流束と速さの上限。A・C では 0）、`ion_density_change`、`similarity_minimum_excluded`（論理値）と、配列 `inward_speed_mps`、`speed_weights_mps`、`inward_vdf_s_m4`、`wind_inward_speed_mps`、`z_m`、`potential_v`、`electric_field_v_m`、`electron_density_m3`、`emitted_electron_density_m3`。意味は Python の [`InnerLayer`](python-api.md#steady-connection) と同じで、Type B では `minimum_potential_v` が端の電位、`wind_inward_speed_mps` が戻ってきた放出電子の節点で NaN です。
 
 **`crossflow_exterior`**：`layer`（`inner_layer`、`exterior` は `'nonlinear'`）、`speed_mps(:)`（高さ ÷ 経過時間の節点 [m/s]。先頭の 0 が端、最後が未擾乱の風）、`potential_v(:)`（節点の電位 [V]。節点の間は直線）、`minimum_potential_v`、`minimum_speed_mps`（外側の最も低い節点。内層の谷は含まない）、`returned_speed_mps`（外側の軌道が端へ戻す放出電子の速さの上限 [m/s]。端が最低なら 0）、`density_error`、`pressure_error_v`、`edge_mismatch`（最小二乗で残った誤差の指標）。意味は Python の `CrossflowExterior` と同じです。
 
@@ -824,7 +824,7 @@ end program rarefaction_terminator
 
 | 呼び出し | 動作 |
 | --- | --- |
-| `call solve_rarefaction_sheath(input, result, status, message [, monotone])` | 浮いた壁の `rarefaction_sheath`。論理値 `monotone` は既定で `.false.`。`.true.` または正の流束の bin 源では単調解だけを探す |
+| `call solve_rarefaction_sheath(input, result, status, message [, monotone])` | 浮いた壁の `rarefaction_sheath`。論理値 `monotone` は既定で `.false.`（半 Maxwell 源・bin 源・二次電子ともに空間電荷制限解も探す）。`.true.` では単調解だけを探す |
 | `call solve_rarefaction_at_wall(input, wall_potential_v, result, status, message)` | 壁電位 `wall_potential_v` [V]（有限・負）を指定した単調解。壁に流れる電流が `result%net_current_a_m2` に入る（[壁電位を指定した解](model/rarefaction/sheath.md#rarefaction-at-wall)） |
 | `call rarefaction_sheath_profile(input, sheath, profile, status, message [, points, closest, wall_points])` | 解 `sheath` の最低電位から端へ向かうシース → `rarefaction_profile`。`input` は `sheath` を解いたときと同じものを渡す。`points`（既定 200、2 以上）は点数、`closest`（既定 `1e-3`、0 と 1 の間）は、最低電位と端の電位差に対して端へどこまで近づくか |
 
@@ -863,6 +863,9 @@ call solve_diurnal_cycle(input, hours, results, status, message, &
 | `ion_mass_kg`, `electron_mass_kg` | 正。既定は陽子質量、電子質量 |
 | `rarefaction_kappa`, `rarefaction_secondaries` | 希薄波側の κ（既定 0 で Maxwell、指定時は 1.5 より大）と `rarefaction_secondaries` 型の放出則（既定は無効） |
 | `mach_half_width` | 両方試す範囲の半幅。既定 0.25、0 以上 1 未満 |
+| `crossflow_secondaries` | 横流れ側の `crossflow_secondaries` 型の二次電子放出則（既定は無効） |
+| `crossflow_kappa` | 論理値（既定 `.false.`）。真のとき `rarefaction_kappa > 1.5` と同じ密度・流束・運動温度を持つ 3 次元ドリフト κ 分布を 10 成分の Maxwell スケール混合で横流れ側にも適用 |
+| `crossflow_mobile_ions` | 論理値（既定 `.false.`）。真かつ `ion_temperature_ev == 0` のとき、線形の外側で解く横流れ内層にシース内の冷イオン加速を含める |
 
 `result%model` は `'crossflow'` または `'rarefaction'`、`%branch` は A・B・C。希薄波では谷があれば A、単調なら C です。`%solar_elevation_deg`、`%ion_speed_mps`（面向き）、`%photo_flux_m2_s`、`%nominal_mach` は実際の入力条件です。
 
@@ -895,9 +898,9 @@ call solve_diurnal_cycle(input, hours, results, status, message, &
 - `solve_field_line_contact(input, x_r, point, status, message [, bins, transition, profile])` は、風下座標 $`-1 < X < 1`$ で交点 `point` を 1 つ求めます。`x_r` は半径単位の `real(dp)` です。太陽高度 $`\alpha`$ からは $`X=-\sin\alpha`$ とします。
 - `solve_field_line_contacts(input, x_r, points, codes, status, message [, bins, transition, profiles])` は同じ風で複数の位置を求めます。`x_r(:)`、`points(:)`、`codes(:)`（`integer(i32)`）、省略可能な `profiles(:)` は同じ正の長さで用意します。入力順を保ちます。全体の `status` が 0 でも個々の `codes(i)` を確認します。
 - `prepare_field_line(input, panels_per_quadrant, history, status, message [, bins, allow_partial, transition])` は上半円の昼と夜を各 `panels_per_quadrant` 等分し、交点の解と飛び出す電子のスペクトルを保存します。分割数は正です。既定の `allow_partial=.false.` では、未解の区間があれば失敗します。`.true.` でも全区間が未解なら失敗します。
-- `sample_field_line(history, x_r, dy_r, cells, result, status, message)` は作成済みの履歴で $`X\ge-1`$ の断面を求めます。`dy_r` は半径単位の正の幅、`cells` は 4 以上です。外側の面 $`Y_0+N\,\Delta Y`$ が希薄波の先頭 $`\sqrt{1+M^{-2}}+X/M`$ より外に来るように、`cells`（$`N`$）と `dy_r`（$`\Delta Y`$）を指定します。
+- `sample_field_line(history, x_r, dy_r, cells, result, status, message [, wall_coupled])` は作成済みの履歴で $`X\ge-1`$ の断面を求めます。`dy_r` は半径単位の正の幅、`cells` は 4 以上です。外側の面 $`Y_0+N\,\Delta Y`$ が希薄波の先頭 $`\sqrt{1+M^{-2}}+X/M`$ より外に来るように、`cells`（$`N`$）と `dy_r`（$`\Delta Y`$）を指定します。論理値 `wall_coupled`（既定 `.false.`）を真にすると、$`-1 < X < 1`$ で内側の面の背景境界電位を有限デバイ背景（`poisson`）の壁面値に合わせます。
 
-`bins` は放出の速度区間数（既定 32、正）、`transition` は入口電場の求め方で、`'curvature'`（既定）、`'fan'`、`'frozen'` から選びます。入力不正は `SHEATH_INVALID_ARGUMENT`、単点の成立条件を満たさなければ `SHEATH_NO_PHYSICAL_SOLUTION`、未収束や分解能不足は `SHEATH_NUMERICAL_FAILURE` です。未解の交点にプロファイルは作りません。
+`bins` は放出の速度区間数（既定 32、正）、`transition` は入口電場の求め方で、`'curvature'`（既定）、`'fan'`、`'frozen'`、`'poisson'`（[全周有限デバイ閉包](model/field-line.md#field-line-poisson)）から選びます。入力不正は `SHEATH_INVALID_ARGUMENT`、単点の成立条件を満たさなければ `SHEATH_NO_PHYSICAL_SOLUTION`、未収束や分解能不足は `SHEATH_NUMERICAL_FAILURE` です。未解の交点にプロファイルは作りません。
 
 #### 交点と内層
 
@@ -917,7 +920,7 @@ call solve_diurnal_cycle(input, hours, results, status, message, &
 
 `field_line_profile` は壁から磁場に沿う `height_m(:)`、`potential_v(:)`、`field_v_m(:)`、`ion_density_m3(:)`、全電子の `electron_density_m3(:)`、うち光電子の `photo_density_m3(:)` を持ちます。最後の点は端のすぐ内側です。
 
-`transition='fan'` の場合だけ、`profile%fan`（`field_line_fan`）の配列が割り当てられます。添字 0 は内層の入口に対応し、高さの原点もここです。`height_m`、`potential_v`、`field_v_m`、`ion_density_m3`、`electron_density_m3` は輸送モードを含まない背景です。さらに磁場方向のイオン速度 `ion_velocity_mps`、接線特性の対数密度比 `tangent_log_density`、反復数 `iterations` と無次元の残差 `gauss_error` が得られます。希薄波がない場合は 0 番の 1 点だけです。
+`transition='fan'` または `'poisson'` の場合、`profile%fan`（`field_line_fan`）の配列が割り当てられます。添字 0 は内層の入口に対応し、高さの原点もここです。`height_m`、`potential_v`、`field_v_m`、`ion_density_m3`、`electron_density_m3` は輸送モードを含まない背景です。さらに磁場方向のイオン速度 `ion_velocity_mps`、接線特性の対数密度比 `tangent_log_density`、反復数 `iterations` と無次元の残差 `gauss_error` が得られます。`'fan'` で希薄波がない場合は 0 番の 1 点だけ、`'poisson'` では昼側・夜側とも先頭の外までの引き伸ばし格子全体が入ります。
 
 #### 履歴と断面
 
@@ -935,6 +938,22 @@ call solve_diurnal_cycle(input, hours, results, status, message, &
 | `parallel_flux_m2_s` | 磁場方向の符号付きイオン数流束 m⁻² s⁻¹ |
 | `electron_density_m3`、`background_v` | 背景の Boltzmann 電子密度 m⁻³ と電位 V |
 | `mode_v`、`photo_density_m3` | 移流したモード電位 V と光電子の追跡密度 m⁻³。[合算と解釈の注意](model/field-line.md#円の外側の断面) |
+
+#### 後流の運動論と対向イオンビーム
+
+[後流の運動論と対向流の物理](model/wake.md)で扱う手続きです。入力の風はどれも `field_line_input` を共有し、意味と既定値は [Python の後流関数](python-api.md#wake-api)と共通です（多次元配列の軸順は Fortran の列優先）。
+
+| 手続き | 結果型・出力 |
+| --- | --- |
+| `call solve_kinetic_line(wind, x_r, result, status, message [, options])` | `kinetic_line_options`（既定値は `KineticLine` と共通）で $`X = -1`$ から後流までの 1D-1V 運動論移流 → `kinetic_line_result`（表面診断は `kinetic_line_wall` の配列 `surface(:)`） |
+| `call wake_ion_fans(wind, x_r, y_r, tilt_rad, fans, status, message)` | $`X > 1`$ での独立な上下冷イオン膨張扇 → `wake_ion_fan_result` |
+| `call solve_wake_response(wind, faces_r, ion_density_m3, symmetric, potential_v, electron_density_m3, status, message [, electron_kappa, cutoff_ev])` | 固定イオン密度に対する静止電子の 1D Poisson 応答 |
+| `call wake_continuity_flux(speed_mps, x_r, faces_r, density_m3, flux_m2_s, status, message)` | 連続する開いた磁力線断面の密度変化が要求する面流束 `flux_m2_s(face, interval)` |
+| `call solve_arrival_wake(wind, x_r, faces_r, result, status, message [, ion_density_m3, velocity_edges_mps, quadrature_order, potential_weighted])` | 開いた磁力線 $`X \ge 1`$ での方向別電子到達閉包 → `arrival_wake_result` |
+| `call evolve_arrival_wake(wind, x_r, faces_r, result, status, message [, max_step_r, subdivisions, quadrature_order, potential_weighted, front_debye_ratio, opening_density_m3, opening_velocity_mps, allow_folds, transfer_passes])` | 共通の到達閉包電場の中での上下冷イオンシートの発展 → `arrival_evolution` |
+| `call trace_wake_electrons(wind, x_r, y_r, field_v_m, sample_y_r, velocity_mps, result, status, message [, max_step_r])` | 与えた電場履歴の中での電子特性曲線の逆追跡 → `wake_trace_result` |
+| `call solve_wake_beam_modes(wind, local_density_m3, beam_speed_mps, ion_temperature_ev, k_lambda, result, status, message)` | 対向する 2 本のイオンビームの縦波線形分散関係（遅いビームモード）→ `wake_beam_modes` |
+| `call solve_wake_beam_vlasov(wind, local_density_m3, beam_speed_mps, ion_temperature_ev, k_lambda, end_time_s, result, status, message [, seed_amplitude, cells, velocity_nodes, wavelengths, snapshots, kinetic_electrons])` | 局所周期箱での対向イオンビーム **1D Vlasov–Poisson ズームイン** → `wake_beam_vlasov` |
 
 ---
 

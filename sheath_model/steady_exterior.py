@@ -22,7 +22,7 @@ import numpy as np
 
 from . import _native
 from .branch import BinnedEmission, FixedReservoir, MaxwellianEmission
-from .valley import InnerLayer, _layer
+from .valley import CrossflowSecondaries, InnerLayer, _layer
 
 
 @dataclass(frozen=True)
@@ -68,7 +68,8 @@ def _exterior(data, layer):
     return CrossflowExterior(layer, data["speed_mps"], data["exterior_v"], *data["exterior"].tolist())
 
 
-def solve_crossflow_exterior(reservoir: FixedReservoir, emission: MaxwellianEmission | BinnedEmission) -> CrossflowExterior:
+def solve_crossflow_exterior(reservoir: FixedReservoir, emission: MaxwellianEmission | BinnedEmission, *,
+                             secondaries: CrossflowSecondaries | None = None) -> CrossflowExterior:
     """Layer of the nonlinear edge condition and the similarity profile of the exterior above it.
 
     The source gives the flux per normal energy, as a half Maxwellian or
@@ -77,19 +78,21 @@ def solve_crossflow_exterior(reservoir: FixedReservoir, emission: MaxwellianEmis
     the knots and phi - (P - P_far) within 1e-2 T_e; otherwise
     ArithmeticError is raised. Errors of solve_crossflow_layer pass unchanged.
     """
-    data, _ = _native.solve(reservoir, emission, b"E", "nonlinear")
+    data, _ = _native.solve(reservoir, emission, b"E", "nonlinear", secondaries=secondaries)
     return _exterior(data, _layer(data, "nonlinear"))
 
 
 def solve_crossflow_exteriors(
-    cases: Iterable[tuple[FixedReservoir, MaxwellianEmission | BinnedEmission]],
+    cases: Iterable[tuple[FixedReservoir, MaxwellianEmission | BinnedEmission]], *,
+    secondaries: CrossflowSecondaries | None = None,
 ) -> tuple[CrossflowExterior, ...]:
     """Solve independent nonlinear exteriors, returning a tuple in input order.
 
     Each pair contains a wind and a Maxwellian or binned source. Different
-    energy grids can be mixed in one call. OpenMP builds distribute
+    energy grids can be mixed in one call. Optional secondaries apply to all
+    cases, solved independently. OpenMP builds distribute
     multiple cases across threads. An empty iterable gives an empty tuple.
     Invalid inputs raise ValueError. If a solve fails, the exception identifies
     the first failing index (zero based) and no partial tuple is returned.
     """
-    return tuple(_exterior(data, _layer(data, "nonlinear")) for data in _native.crossflow_exteriors(cases))
+    return tuple(_exterior(data, _layer(data, "nonlinear")) for data in _native.crossflow_exteriors(cases, secondaries))

@@ -20,7 +20,8 @@ module sheath_model_rarefaction
   use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT, SHEATH_NO_PHYSICAL_SOLUTION, &
       SHEATH_NUMERICAL_FAILURE
   use sheath_model_reservoir, only: reservoir_electrons
-  use sheath_model_emission, only: emission_source, DEFAULT_EMISSION, validate_emission, emission_definition
+  use sheath_model_emission, only: emission_source, DEFAULT_EMISSION, validate_emission, emission_definition, &
+      emitted_density, emitted_density_integral, sternglass_yield
   use sheath_model_ions, only: ion_density_ratio
   use sheath_model_quadrature, only: gauss_legendre_unit, brent_root
   implicit none
@@ -95,6 +96,8 @@ module sheath_model_rarefaction
   ! temperature, beta = B(kappa - 1/2, 1/2) and floor_flux, its flux through wall_v at unit normalization
   ! over sqrt(2 e / m_e). The secondaries pass wall_v as a half Maxwellian of density secondary_half.
   type :: electron_state
+    type(emission_source) :: source = DEFAULT_EMISSION
+    real(dp) :: electron_mass_kg = electron_mass
     real(dp), allocatable :: density(:), temperature(:), flux_speed(:), kappa(:), spread(:), beta(:)
     real(dp), allocatable :: floor_flux(:)
     real(dp), allocatable :: emitted_edges(:), emitted_bins(:), wall_bin_term(:), wall_boltzmann(:)
@@ -118,13 +121,13 @@ contains
   !! the potential at once and a quasineutral wave that depends on height / elapsed time only. With a normal
   !! Mach number of one or more no wave forms and the unperturbed ions enter the sheath directly. The state
   !! in which the potential rises monotonically from the wall is taken when it exists. Otherwise, with
-  !! Maxwellian emission or secondaries, the space-charge-limited state is returned: the potential minimum in
+  !! positive emission or secondaries, the space-charge-limited state is returned: the potential minimum in
   !! front of the wall has zero field and the wall sits above it by the barrier that returns the excess
   !! emitted electrons. That state assumes that nothing fills the minimum with cold ions.
   !! SHEATH_NO_PHYSICAL_SOLUTION is returned when neither state exists: the wall would not be below the plasma
   !! or the sheath edge, the ions do not reach the sound speed above the wall, the wave steepens (electron
-  !! components of very different temperatures), the emitted electrons outweigh the wind, or the minimum
-  !! would form in front of a wall whose emission is given in energy bins. A solution does
+  !! components of very different temperatures), the emitted electrons outweigh the wind, or the field between
+  !! the wall and the minimum is not real. A solution does
   !! not establish that the wave is stable, and other floating potentials can exist above the one returned.
   !! With monotone the space-charge-limited state is not looked for.
   subroutine solve_rarefaction_sheath(input, result, status, message, monotone)
@@ -136,7 +139,7 @@ contains
     type(rarefaction_input) :: base
     type(rarefaction_sheath) :: start
     real(dp), allocatable :: edges(:), flux(:)
-    real(dp) :: emitted, temperature, reference
+    real(dp) :: emitted, temperature, reference, top_ev
     logical :: binned, limit, secondaries
 
     call clear(result)
@@ -149,7 +152,7 @@ contains
     if (.not. secondaries) then
       call floating_state(input, 0.0_dp, result, status, message)
       if (status /= SHEATH_NO_PHYSICAL_SOLUTION .or. .not. limit) return
-      if (binned .or. .not. emitted > 0.0_dp) return
+      if (.not. emitted > 0.0_dp) return
     end if
 
     ! The emission that a barrier can return is switched on from zero. The wall without it has a state
@@ -158,35 +161,54 @@ contains
     base = input
     base%secondaries%peak_yield = 0.0_dp
     reference = 0.0_dp
+    top_ev = 0.0_dp
     if (secondaries) reference = input%secondaries%temperature_ev
-    if (emitted > 0.0_dp .and. .not. binned) then
+    if (emitted > 0.0_dp) then
       base%emission = DEFAULT_EMISSION
+      if (binned) then
+        temperature = input%emission%mean_normal_energy()
+        top_ev = edges(size(edges))
+      end if
       reference = max(reference, temperature)
     end if
     call floating_state(base, 0.0_dp, start, status, message)
     if (status /= SHEATH_OK) return
-    if (binned .and. emitted > 0.0_dp) limit = .false.
-    call follow_emission(input, base, reference, start%minimum_potential_v, limit, result, status, message)
+    call follow_emission(input, base, reference, top_ev, binned .and. .not. secondaries, &
+        start%minimum_potential_v, limit, result, status, message)
   end subroutine solve_rarefaction_sheath
 
+  ! Map the continuation factor in (0, 1] to the wall-to-minimum potential barrier [V].
+  ! For bounded binned emission without secondaries, map (0, 1] onto [0, top_ev) smoothly without underflow.
+  pure real(dp) function trial_barrier(bounded_bins, reference, top_ev, factor) result(barrier)
+    logical, intent(in) :: bounded_bins
+    real(dp), intent(in) :: reference, top_ev, factor
+    real(dp) :: u
+    if (.not. bounded_bins) then
+      barrier = -reference*log(factor)
+    else
+      u = reference*(1.0_dp/sqrt(factor) - 1.0_dp)
+      barrier = top_ev*u/(top_ev + u)
+    end if
+  end function trial_barrier
+
   ! From the floating wall of base, without the returnable emission, to the state of input. The escape factor
-  ! exp(-barrier / reference) goes from zero to one in steps; at each the lowest potential that floats is
-  ! found from the last one. If the field there stays real up to one, the wall is the lowest potential.
-  ! Otherwise the field vanishes at a smaller factor, the space-charge-limited state, which the two conditions
-  ! together then fix.
-  subroutine follow_emission(input, base, reference, start_v, limit, result, status, message)
+  ! goes from zero to one in steps; at each the lowest potential that floats is found from the last one. If
+  ! the field there stays real up to one, the wall is the lowest potential. Otherwise the field vanishes at a
+  ! smaller factor, the space-charge-limited state, which the two conditions together then fix.
+  subroutine follow_emission(input, base, reference, top_ev, bounded_bins, start_v, limit, result, status, message)
     type(rarefaction_input), intent(in) :: input, base
-    real(dp), intent(in) :: reference, start_v
-    logical, intent(in) :: limit
+    real(dp), intent(in) :: reference, top_ev, start_v
+    logical, intent(in) :: bounded_bins, limit
     type(rarefaction_sheath), intent(out) :: result
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
-    real(dp) :: factor, floor_v, field, trial, next_v, next_field, step, rate, x(2)
+    real(dp) :: factor, floor_v, field, trial, next_v, next_field, step, rate, x(2), high_factor, min_step
     logical :: found
     integer :: i
 
     call clear(result)
     factor = 0.0_dp
+    high_factor = 1.0_dp
     floor_v = start_v
     field = huge(1.0_dp)
     rate = 0.0_dp
@@ -194,7 +216,8 @@ contains
     do i = 1, 400
       if (factor >= 1.0_dp) exit
       trial = min(factor + step, 1.0_dp)
-      call floating_floor(input, base, reference, trial, floor_v + rate*(trial - factor), next_v, next_field, found)
+      call floating_floor(input, base, reference, top_ev, bounded_bins, trial, &
+          floor_v + rate*(trial - factor), next_v, next_field, found)
       if (found) found = next_field > 0.0_dp
       if (found) then
         rate = (next_v - floor_v)/(trial - factor)
@@ -203,9 +226,11 @@ contains
         field = next_field
         step = min(2.0_dp*step, 0.125_dp)
       else
+        high_factor = min(high_factor, trial)
         step = 0.5_dp*step
+        min_step = merge(1.0e-6_dp, 1.0e-12_dp, factor > 0.0_dp)
         ! Close enough to the vanishing field for the refinement, or no further progress.
-        if (step < 1.0e-6_dp .or. (field < 0.05_dp .and. step < 1.0e-2_dp)) exit
+        if (step < min_step .or. (field < 0.05_dp .and. step < 1.0e-2_dp)) exit
       end if
     end do
     if (factor >= 1.0_dp) then
@@ -217,15 +242,18 @@ contains
         'front of the wall.'
     if (.not. limit .or. .not. factor > 0.0_dp) return
     message = 'The space-charge-limited state was not found.'
-    call polish_limited(input, base, reference, floor_v, factor, x, found)
+    call polish_limited(input, base, reference, top_ev, bounded_bins, floor_v, factor, x, found)
+    if (.not. found) call brent_limited(input, base, reference, top_ev, bounded_bins, floor_v, &
+        factor, high_factor, x, found)
     if (.not. found) return
-    call state_at_wall(input, x(1), -reference*log(x(2)), result, status, message)
+    call state_at_wall(input, x(1), trial_barrier(bounded_bins, reference, top_ev, x(2)), result, status, message)
   end subroutine follow_emission
 
   ! Lowest potential that floats at the escape factor, by the secant method from guess, and the field there.
-  subroutine floating_floor(input, base, reference, factor, guess, floor_v, field, found)
+  subroutine floating_floor(input, base, reference, top_ev, bounded_bins, factor, guess, floor_v, field, found)
     type(rarefaction_input), intent(in) :: input, base
-    real(dp), intent(in) :: reference, factor, guess
+    real(dp), intent(in) :: reference, top_ev, factor, guess
+    logical, intent(in) :: bounded_bins
     real(dp), intent(out) :: floor_v, field
     logical, intent(out) :: found
     real(dp) :: a, b, ra(2), rb(2), rn(2), next, change
@@ -236,10 +264,10 @@ contains
     floor_v = guess
     field = 0.0_dp
     a = guess
-    call limited_residual(input, base, reference, a, factor, ra, valid)
+    call limited_residual(input, base, reference, top_ev, bounded_bins, a, factor, ra, valid)
     if (.not. valid) return
     b = a + 1.0e-4_dp*max(1.0_dp, abs(a))
-    call limited_residual(input, base, reference, b, factor, rb, valid)
+    call limited_residual(input, base, reference, top_ev, bounded_bins, b, factor, rb, valid)
     if (.not. valid) return
     do i = 1, 40
       if (abs(rb(1)) <= 1.0e-12_dp) then
@@ -252,7 +280,7 @@ contains
       change = -rb(1)*(b - a)/(rb(1) - ra(1))
       do k = 1, 8
         next = b + change
-        call limited_residual(input, base, reference, next, factor, rn, valid)
+        call limited_residual(input, base, reference, top_ev, bounded_bins, next, factor, rn, valid)
         if (valid) exit
         ! Outside the model (no sonic point, or above the edge): a shorter step from the last valid point.
         change = 0.5_dp*change
@@ -268,9 +296,10 @@ contains
   ! Space-charge-limited state from a nearby valid one: the lowest potential and the escape factor that make
   ! the wall float and leave the field at the minimum at limit_field of its scale, by Newton steps on the two
   ! conditions together. Each evaluation traces one wave.
-  subroutine polish_limited(input, base, reference, floor_v, factor, x, found)
+  subroutine polish_limited(input, base, reference, top_ev, bounded_bins, floor_v, factor, x, found)
     type(rarefaction_input), intent(in) :: input, base
-    real(dp), intent(in) :: reference, floor_v, factor
+    real(dp), intent(in) :: reference, top_ev, floor_v, factor
+    logical, intent(in) :: bounded_bins
     real(dp), intent(out) :: x(2)
     logical, intent(out) :: found
     real(dp) :: trial(2), r(2), ra(2), rb(2), rt(2), h(2), jacobian(2, 2), step(2), determinant, damping
@@ -279,15 +308,15 @@ contains
 
     found = .false.
     x = [floor_v, factor]
-    call limited_residual(input, base, reference, x(1), x(2), r, valid)
+    call limited_residual(input, base, reference, top_ev, bounded_bins, x(1), x(2), r, valid)
     if (.not. valid) return
     do iteration = 1, 40
       found = abs(r(1)) <= 1.0e-12_dp .and. abs(r(2)) <= 1.0e-2_dp*limit_field
       if (found) return
       h = 1.0e-6_dp*[max(1.0_dp, abs(x(1))), -x(2)]
-      call limited_residual(input, base, reference, x(1) + h(1), x(2), ra, valid)
+      call limited_residual(input, base, reference, top_ev, bounded_bins, x(1) + h(1), x(2), ra, valid)
       if (.not. valid) return
-      call limited_residual(input, base, reference, x(1), x(2) + h(2), rb, valid)
+      call limited_residual(input, base, reference, top_ev, bounded_bins, x(1), x(2) + h(2), rb, valid)
       if (.not. valid) return
       jacobian(:, 1) = (ra - r)/h(1)
       jacobian(:, 2) = (rb - r)/h(2)
@@ -297,7 +326,7 @@ contains
       damping = 1.0_dp
       do k = 1, 12
         trial = x + damping*step
-        call limited_residual(input, base, reference, trial(1), trial(2), rt, valid)
+        call limited_residual(input, base, reference, top_ev, bounded_bins, trial(1), trial(2), rt, valid)
         if (valid) valid = sum(rt**2) < sum(r**2)
         if (valid) exit
         damping = 0.5_dp*damping
@@ -308,13 +337,75 @@ contains
     end do
   end subroutine polish_limited
 
-  ! Floating condition and field at the lowest potential floor_v for the escape factor
-  ! exp(-barrier / reference): the logarithm of the collected electron flux over the ion and escaping emitted
+  ! Bracketed 1D fallback when the vanishing-field root crosses a sharp bin edge where the finite-difference
+  ! Jacobian jumps.
+  subroutine brent_limited(input, base, reference, top_ev, bounded_bins, start_v, low_in, high_in, x, found)
+    type(rarefaction_input), intent(in) :: input, base
+    real(dp), intent(in) :: reference, top_ev, start_v, low_in, high_in
+    logical, intent(in) :: bounded_bins
+    real(dp), intent(out) :: x(2)
+    logical, intent(out) :: found
+    real(dp) :: lo, hi, mid, v_lo, v_hi, v_mid, fld, root_f, r(2)
+    logical :: ok, valid
+    integer :: k
+
+    found = .false.
+    x = [start_v, low_in]
+    lo = low_in
+    v_lo = start_v
+    do k = 1, 24
+      call floating_floor(input, base, reference, top_ev, bounded_bins, lo, v_lo, v_mid, fld, ok)
+      if (ok .and. fld > limit_field) then
+        v_lo = v_mid
+        exit
+      end if
+      lo = 0.5_dp*lo
+    end do
+    if (.not. (ok .and. fld > limit_field)) return
+    hi = max(high_in, min(1.0_dp, lo*1.0625_dp))
+    do k = 1, 40
+      call floating_floor(input, base, reference, top_ev, bounded_bins, hi, v_lo, v_hi, fld, ok)
+      if (ok .and. fld <= limit_field) exit
+      mid = 0.5_dp*(lo + hi)
+      call floating_floor(input, base, reference, top_ev, bounded_bins, mid, v_lo, v_mid, fld, ok)
+      if (ok .and. fld > limit_field) then
+        lo = mid
+        v_lo = v_mid
+      else
+        hi = mid
+      end if
+    end do
+    if (.not. (ok .and. fld <= limit_field)) return
+    call brent_root(field_gap, lo, hi, 1.0e-14_dp*max(lo, 1.0e-12_dp), root_f, found)
+    if (.not. found) return
+    call floating_floor(input, base, reference, top_ev, bounded_bins, root_f, v_lo, v_mid, fld, found)
+    if (.not. found) return
+    call limited_residual(input, base, reference, top_ev, bounded_bins, v_mid, root_f, r, valid)
+    found = valid .and. abs(r(1)) <= 1.0e-11_dp .and. abs(r(2)) <= 5.0e-2_dp*limit_field
+    if (found) x = [v_mid, root_f]
+  contains
+    real(dp) function field_gap(trial_f) result(gap)
+      real(dp), intent(in) :: trial_f
+      real(dp) :: v_f, f_f
+      logical :: ok_f
+      call floating_floor(input, base, reference, top_ev, bounded_bins, trial_f, v_lo, v_f, f_f, ok_f)
+      if (ok_f) then
+        v_lo = v_f
+        gap = f_f - limit_field
+      else
+        gap = -limit_field
+      end if
+    end function field_gap
+  end subroutine brent_limited
+
+  ! Floating condition and field at the lowest potential floor_v for the escape factor:
+  ! the logarithm of the collected electron flux over the ion and escaping emitted
   ! flux, and the field squared over 2 e n (edge - floor) / eps0 at the edge density, less limit_field.
   ! At factor zero nothing returnable escapes and base stands for input.
-  subroutine limited_residual(input, base, reference, floor_v, factor, residual, valid)
+  subroutine limited_residual(input, base, reference, top_ev, bounded_bins, floor_v, factor, residual, valid)
     type(rarefaction_input), intent(in) :: input, base
-    real(dp), intent(in) :: reference, floor_v, factor
+    real(dp), intent(in) :: reference, top_ev, floor_v, factor
+    logical, intent(in) :: bounded_bins
     real(dp), intent(out) :: residual(2)
     logical, intent(out) :: valid
     type(electron_state) :: e
@@ -328,7 +419,7 @@ contains
     residual = 0.0_dp
     if (.not. (factor >= 0.0_dp .and. factor <= 1.0_dp .and. floor_v < 0.0_dp)) return
     if (factor > 0.0_dp) then
-      call make_electrons(input, floor_v, -reference*log(factor), e, status, message)
+      call make_electrons(input, floor_v, trial_barrier(bounded_bins, reference, top_ev, factor), e, status, message)
     else
       call make_electrons(base, floor_v, 0.0_dp, e, status, message)
     end if
@@ -471,7 +562,17 @@ contains
     result%net_current_a_m2 = qe*(result%electron_flux_m2_s - edge%flux - result%escaping_flux_m2_s)
     result%electron_normalization = e%scale
     result%wall_field_v_m = -sqrt(wall_field_squared)
-    if (barrier > 0.0_dp) result%wall_field_v_m = sqrt(max(inner_field_squared(e, edge, barrier), 0.0_dp))
+    if (barrier > 0.0_dp) then
+      do j = 1, 32
+        field_squared = inner_field_squared(e, edge, barrier*(j/32.0_dp)**2)
+        if (.not. field_squared > 0.0_dp) then
+          status = SHEATH_NO_PHYSICAL_SOLUTION
+          message = 'The field is not real between the wall and the minimum.'
+          return
+        end if
+      end do
+      result%wall_field_v_m = sqrt(field_squared)
+    end if
     result%ion_wall_energy_ev = input%ion_mass_kg*(edge%flux/wall_density)**2/(2.0_dp*qe)
     call electron_response(e, edge%potential_v, density, slope)
     result%edge_debye_length_m = sqrt(eps0/(qe*slope))
@@ -655,8 +756,10 @@ contains
     type(electron_state), intent(out) :: e
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
-    real(dp), allocatable :: flux(:)
-    integer :: i
+    real(dp), allocatable :: edges(:), flux(:)
+    integer :: i, first, n
+    e%source = input%emission
+    e%electron_mass_kg = input%electron_mass_kg
     e%density = input%electrons%density_m3
     e%temperature = input%electrons%temperature_ev
     e%kappa = input%electrons%kappa
@@ -672,12 +775,41 @@ contains
           (2.0_dp*(e%kappa(i) - 1.0_dp)*e%beta(i))
     end do
     call emission_definition(input%emission, input%electron_mass_kg, e%binned, e%emitted_flux, &
-        e%emitted_temperature, e%emitted_edges, flux)
+        e%emitted_temperature, edges, flux)
     e%barrier = barrier
     e%wall_emitted_flux = e%emitted_flux
-    if (barrier > 0.0_dp .and. .not. e%binned) e%emitted_flux = e%emitted_flux*exp(-barrier/e%emitted_temperature)
-    e%emitted_half = e%emitted_flux*sqrt(pi*input%electron_mass_kg/(2.0_dp*qe*e%emitted_temperature))
-    e%emitted_bins = flux/sqrt(2.0_dp*qe/input%electron_mass_kg)
+    if (.not. e%binned) then
+      if (barrier > 0.0_dp) e%emitted_flux = e%emitted_flux*exp(-barrier/e%emitted_temperature)
+      e%emitted_half = e%emitted_flux*sqrt(pi*input%electron_mass_kg/(2.0_dp*qe*e%emitted_temperature))
+      allocate (e%emitted_edges(0), e%emitted_bins(0))
+    else
+      e%emitted_half = 0.0_dp
+      if (barrier <= 0.0_dp) then
+        e%emitted_edges = edges
+        e%emitted_bins = flux/e%speed_unit
+      else
+        n = size(flux)
+        first = 1
+        do while (first <= n)
+          if (edges(first + 1) > barrier) exit
+          first = first + 1
+        end do
+        if (first > n) then
+          e%emitted_flux = 0.0_dp
+          allocate (e%emitted_edges(1), e%emitted_bins(0))
+          e%emitted_edges(1) = 0.0_dp
+        else
+          allocate (e%emitted_edges(n - first + 2), e%emitted_bins(n - first + 1))
+          e%emitted_edges(1) = max(edges(first) - barrier, 0.0_dp)
+          e%emitted_edges(2:) = edges(first + 1:) - barrier
+          e%emitted_bins(1) = flux(first)*(edges(first + 1) - max(edges(first), barrier))/ &
+              (edges(first + 1) - edges(first))
+          if (first < n) e%emitted_bins(2:) = flux(first + 1:)
+          e%emitted_flux = sum(e%emitted_bins)
+          e%emitted_bins = e%emitted_bins/e%speed_unit
+        end if
+      end if
+    end if
     e%peak_yield = input%secondaries%peak_yield
     e%peak_energy = input%secondaries%peak_energy_ev
     e%secondary_temperature = input%secondaries%temperature_ev
@@ -778,9 +910,7 @@ contains
   pure real(dp) function yield_at(e, energy_ev) result(value)
     type(electron_state), intent(in) :: e
     real(dp), intent(in) :: energy_ev
-    real(dp) :: ratio
-    ratio = energy_ev/e%peak_energy
-    value = 7.4_dp*e%peak_yield*ratio*exp(-2.0_dp*sqrt(ratio))
+    value = sternglass_yield(energy_ev, e%peak_yield, e%peak_energy)
   end function yield_at
 
   ! Regularized incomplete beta function I_x(a, 1/2). B(a, 1/2) is constant along the wave.
@@ -1036,8 +1166,8 @@ contains
     end do
   end function electron_wall_flux
 
-  ! Wind electrons that pass the minimum and both the escaping and returning emitted populations.
-  pure real(dp) function inner_electrons(e, gain) result(electrons)
+  ! Smooth populations (wind, thermal primary emission and secondaries) inside the return layer.
+  pure real(dp) function inner_smooth_electrons(e, gain) result(electrons)
     type(electron_state), intent(in) :: e
     real(dp), intent(in) :: gain
     real(dp) :: potential_v, reach, x, complement
@@ -1061,6 +1191,19 @@ contains
         (1.0_dp + erf(sqrt(gain/e%emitted_temperature)))
     if (e%secondary_half > 0.0_dp) electrons = electrons + e%secondary_half* &
         exp(gain/e%secondary_temperature)*(1.0_dp + erf(sqrt(gain/e%secondary_temperature)))
+  end function inner_smooth_electrons
+
+  ! Wind electrons that pass the minimum and both the escaping and returning emitted populations.
+  pure real(dp) function inner_electrons(e, gain) result(electrons)
+    type(electron_state), intent(in) :: e
+    real(dp), intent(in) :: gain
+    real(dp) :: free, captured
+    electrons = inner_smooth_electrons(e, gain)
+    if (e%binned .and. e%wall_emitted_flux > 0.0_dp) then
+      call emitted_density(e%source, e%electron_mass_kg, e%wall_v + e%barrier, e%wall_v, e%wall_v + gain, &
+          .true., free, captured)
+      electrons = electrons + free + captured
+    end if
   end function inner_electrons
 
   ! Poisson first integral from the potential minimum toward the wall.
@@ -1074,8 +1217,12 @@ contains
     do k = 1, size(e%nodes)
       gain = rise*e%nodes(k)**2
       value = value + e%weights(k)*2.0_dp*rise*e%nodes(k)* &
-          (inner_electrons(e, gain) - edge%density*ion_ratio(edge, e%wall_v + gain))
+          (inner_smooth_electrons(e, gain) - edge%density*ion_ratio(edge, e%wall_v + gain))
     end do
+    if (e%binned .and. e%wall_emitted_flux > 0.0_dp) then
+      value = value + emitted_density_integral(e%source, e%electron_mass_kg, e%wall_v + e%barrier, e%wall_v, &
+          e%wall_v, e%wall_v + rise, .true.)
+    end if
     value = 2.0_dp*qe/eps0*value
   end function inner_field_squared
 

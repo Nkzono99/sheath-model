@@ -33,7 +33,7 @@ from .projected import (
     ExteriorPlane, ProjectionWeights, CrossflowProfile, CrossflowSheath,
     disk_projection_weights, solve_crossflow_disk, solve_crossflow_sphere, sphere_projection_weights,
 )
-from .valley import InnerLayer, similarity_drop_lower_bound, solve_crossflow_layer
+from .valley import CrossflowSecondaries, InnerLayer, similarity_drop_lower_bound, solve_crossflow_layer
 from .steady_exterior import CrossflowExterior, solve_crossflow_exterior, solve_crossflow_exteriors
 from .frozen import CrossflowWallState, edge_inward_table, solve_crossflow_at_wall
 
@@ -43,6 +43,12 @@ from .rarefaction import (
     solve_rarefaction_sheath,
 )
 
+from .wake import (
+    ArrivalEvolution, evolve_arrival_wake,
+    ArrivalWake, KineticLine, WakeBeamModes, WakeBeamVlasov, WakeIonFans, WakeResponse, WakeTrace,
+    solve_arrival_wake, solve_kinetic_line, solve_wake_beam_modes, solve_wake_beam_vlasov,
+    solve_wake_response, trace_wake_electrons, wake_continuity_flux, wake_ion_fans,
+)
 from .field_line import (
     FieldLineContact, FieldLineFan, FieldLineHistory, FieldLineProfile, FieldLineSlice, FieldLineWind,
     prepare_field_line, solve_field_line_contact, solve_field_line_contacts,
@@ -95,7 +101,7 @@ __all__ = [
     "EmissionSpectrum", "MaxwellianEmission", "BinnedEmission", "lambertian_emission",
     # Cross-flow model
     "CROSSFLOW_DEFAULT_RADIUS_M", "CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS", "CROSSFLOW_DEFAULT_SOLAR_COSINE",
-    "solve_crossflow_layer", "InnerLayer",
+    "solve_crossflow_layer", "InnerLayer", "CrossflowSecondaries",
     "solve_crossflow_sphere", "solve_crossflow_disk", "CrossflowSheath", "CrossflowProfile", "ExteriorPlane",
     "solve_crossflow_exterior", "solve_crossflow_exteriors", "CrossflowExterior",
     "ProjectionWeights", "disk_projection_weights", "sphere_projection_weights",
@@ -105,6 +111,10 @@ __all__ = [
     "RarefactionWind", "RarefactionSecondaries", "solve_rarefaction_sheath", "solve_rarefaction_at_wall",
     "RarefactionSheath",
     "RarefactionProfile",
+    "WakeBeamModes", "WakeBeamVlasov", "solve_wake_beam_modes", "solve_wake_beam_vlasov", "wake_continuity_flux",
+    "ArrivalEvolution", "evolve_arrival_wake",
+    "ArrivalWake", "solve_arrival_wake", "WakeTrace", "trace_wake_electrons",
+    "KineticLine", "WakeResponse", "WakeIonFans", "solve_kinetic_line", "solve_wake_response", "wake_ion_fans",
     "FieldLineContact", "FieldLineFan", "FieldLineHistory", "FieldLineProfile", "FieldLineSlice", "FieldLineWind",
     "prepare_field_line", "solve_field_line_contact", "solve_field_line_contacts",
     "DiurnalBoundary", "DiurnalExterior", "DiurnalSheath", "DiurnalWind", "solve_diurnal_cycle", "solve_diurnal_sheath",

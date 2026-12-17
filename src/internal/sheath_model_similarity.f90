@@ -12,7 +12,7 @@
 module sheath_model_similarity
   use sheath_model_constants, only: dp, pi
   use sheath_model_quadrature, only: dawson
-  use sheath_model_fixed_emission, only: fixed_emission
+  use sheath_model_crossflow_emission, only: crossflow_emission
   implicit none
   private
   public :: excludes_minimum
@@ -26,7 +26,7 @@ contains
 
   logical function excludes_minimum(fraction, mean, sigma, source, temp, u, weight, initial, f, q, flux, a, b)
     real(dp), intent(in) :: fraction(:), mean(:), sigma(:), temp, u(:), weight(:), initial(:), f(:), q(:), flux(:), a, b
-    type(fixed_emission), intent(in) :: source
+    type(crossflow_emission), intent(in) :: source
     real(dp) :: c, mirror, incident, current, first, last
     integer :: k
     excludes_minimum = .false.
@@ -182,7 +182,7 @@ contains
         end do
       else
         ! A single Gaussian whose ratio to L grows suffices.
-        tau = source%temperature/temp
+        tau = source%tail_temperature()/temp
         do i = 1, size(fraction)
           d = mean(i)
           s = sigma(i)

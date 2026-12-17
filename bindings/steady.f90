@@ -79,9 +79,10 @@ contains
   subroutine send_layer(a, send)
     type(inner_layer), intent(in) :: a
     procedure(sink) :: send
-    call send('layer'//c_null_char, 10, [real(iachar(a%branch), dp), a%edge_potential_v, a%minimum_potential_v, &
+    call send('layer'//c_null_char, 12, [real(iachar(a%branch), dp), a%edge_potential_v, a%minimum_potential_v, &
         a%wall_potential_v, a%minimum_height_m, a%escaping_flux_m2_s, a%returned_flux_m2_s, a%returned_speed_mps, &
-        a%ion_density_change, merge(1.0_dp, 0.0_dp, a%similarity_minimum_excluded)])
+        a%ion_density_change, merge(1.0_dp, 0.0_dp, a%similarity_minimum_excluded), &
+        a%secondary_flux_m2_s, a%secondary_yield])
     call send('inward_speed_mps'//c_null_char, size(a%inward_speed_mps), a%inward_speed_mps)
     call send('speed_weights_mps'//c_null_char, size(a%speed_weights_mps), a%speed_weights_mps)
     call send('inward_vdf_s_m4'//c_null_char, size(a%inward_vdf_s_m4), a%inward_vdf_s_m4)
@@ -102,7 +103,9 @@ contains
     call send('exterior_v'//c_null_char, size(e%potential_v), e%potential_v)
   end subroutine
 
-  subroutine sm_solve(error, params, ne, electrons, nb, energy, flux, kind, linear, radius, flow, mu, send, owner) bind(c)
+  subroutine sm_solve(error, params, ne, electrons, nb, energy, flux, kind, linear, radius, flow, mu, sec, send, owner) bind(c)
+    real(c_double), intent(in) :: sec(4)
+    type(crossflow_secondaries) :: law
     type(error_info), intent(out) :: error
     integer(c_int), value :: ne, nb
     real(c_double), intent(in) :: params(6), electrons(4, ne), energy(*), flux(*)
@@ -119,15 +122,16 @@ contains
     character(256) :: message
     character(9) :: condition
 
+    law = crossflow_secondaries(sec(1), sec(2), sec(3), sec(4))
     owner = c_null_ptr
     call wind(input, params, electrons, nb, energy, flux)
     condition = merge('linear   ', 'nonlinear', linear)
     select case (kind)
     case ('L')
-      call solve_crossflow_layer(input, layer, status, message, condition)
+      call solve_crossflow_layer(input, layer, status, message, condition, law)
       if (status == SHEATH_OK) call send_layer(layer, send)
     case ('E')
-      call solve_crossflow_exterior(input, exterior, status, message)
+      call solve_crossflow_exterior(input, exterior, status, message, law)
       if (status == SHEATH_OK) then
         call send_layer(exterior%layer, send)
         call send_exterior(exterior, send)
@@ -135,9 +139,9 @@ contains
     case ('D', 'S')
       allocate (s)
       if (kind == 'D') then
-        call solve_crossflow_disk(input, s, status, message, radius, flow, condition)
+        call solve_crossflow_disk(input, s, status, message, radius, flow, condition, law)
       else
-        call solve_crossflow_sphere(input, s, status, message, radius, flow, mu, condition)
+        call solve_crossflow_sphere(input, s, status, message, radius, flow, mu, condition, law)
       end if
       call send_projection(s, status, send, owner)
     case default
@@ -193,9 +197,8 @@ contains
   ! params(:, i): six wind scalars, component count and bin count.
   ! Append one temperature and flux for Maxwellians (nb=0), otherwise
   ! nb+1 energy edges and nb fluxes in the same order as the cases.
-  ! A distinct symbol prevents mixing this layout with the former
-  ! thermal-only entry point in a stale editable installation.
-  subroutine sm_crossflow_exteriors_packed(error, n, params, electrons, energy, flux, send) bind(c)
+  subroutine sm_crossflow_exteriors_packed(error, n, params, electrons, energy, flux, sec, send) bind(c)
+    real(c_double), intent(in) :: sec(4)
     type(error_info), intent(out) :: error
     integer(c_int), value :: n
     real(c_double), intent(in) :: params(8, n), electrons(4, *), energy(*), flux(*)
@@ -219,7 +222,7 @@ contains
       ig = ig + max(1, nb)
       first = last + 1
     end do
-    call solve_crossflow_exteriors(inputs, results, statuses, messages)
+    call solve_crossflow_exteriors(inputs, results, statuses, messages, crossflow_secondaries(sec(1), sec(2), sec(3), sec(4)))
     do i = 1, n
       if (statuses(i) /= SHEATH_OK) then
         write (prefix, '(a,i0,a)') 'cases[', i - 1, ']'

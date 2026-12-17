@@ -87,10 +87,140 @@ contains
 
   !> Surface-rest Maxwellian crossing a point moving at b thermal
   !! speeds. Integrate u exp(-(u+b)^2/2) from threshold z to infinity.
+  !! Use the positive Stieltjes continued fraction for Mill's ratio at
+  !! large z + b to avoid catastrophic cancellation near zenith.
   pure elemental real(dp) function tail_flux(b, z) result(g)
     real(dp), intent(in) :: b, z
-    g = max(0._dp, exp(-0.5_dp*(z + b)**2) - b*sqrt(pi/2)*erfc((z + b)/sqrt(2._dp)))
+    real(dp) :: x, d
+    integer :: k
+    x = z + b
+    if (x >= 3.5_dp .and. b >= 0._dp .and. z >= 0._dp) then
+      d = 0._dp
+      do k = 28, 1, -1
+        d = real(k, dp)/(x + d)
+      end do
+      g = exp(-0.5_dp*x*x)*(d + z)/(x + d)
+    else
+      g = max(0._dp, exp(-0.5_dp*x*x) - b*sqrt(pi/2)*erfc(x/sqrt(2._dp)))
+    end if
   end function
+
+  !> Stretched finite-Debye Poisson background on [Y0, Ymax] for all -1 < X < 1.
+  !! Clusters quadratically near Y0 to resolve the sqrt(Y - Y0) tangent slope
+  !! and finite Debye screening even in deep night where lambda_D / L_n >= 1.
+  subroutine solve_poisson_fan(input, x_r, fan, status, message, cells)
+    type(field_line_input), intent(in) :: input
+    real(dp), intent(in) :: x_r
+    type(field_line_fan), intent(out) :: fan
+    integer(i32), intent(out) :: status
+    character(*), intent(out) :: message
+    integer, intent(in), optional :: cells
+    integer :: n, i, iter
+    real(dp) :: cs, mach, s, head_r, lambda_0, span_r, frac, h_r, norm, factor
+    real(dp), allocatable :: y_m(:), ln_ni(:), ni_norm(:), psi(:), electric(:)
+    real(dp), allocatable :: dz(:), vol(:), lower(:), diag(:), upper(:), rhs(:)
+
+    n = 384
+    if (present(cells)) n = cells
+    cs = sqrt(qe*input%electron_temperature_ev/input%ion_mass_kg)
+    mach = input%speed_mps/cs
+    s = sqrt((1._dp - x_r)*(1._dp + x_r))
+    lambda_0 = sqrt(eps0*input%electron_temperature_ev/(qe*input%density_m3))
+    head_r = max(0._dp, sqrt(1._dp + 1._dp/mach**2) + x_r/mach - s)
+    if (head_r <= 0._dp) then
+      allocate (fan%height_m(0:0), fan%potential_v(0:0), fan%field_v_m(0:0), fan%ion_density_m3(0:0), &
+          fan%electron_density_m3(0:0), fan%ion_velocity_mps(0:0), fan%tangent_log_density(0:0))
+      fan%iterations = 0
+      fan%gauss_error = 0._dp
+      fan%height_m = 0._dp
+      fan%potential_v = 0._dp
+      fan%field_v_m = 0._dp
+      fan%tangent_log_density = 0._dp
+      fan%ion_density_m3 = input%density_m3
+      fan%electron_density_m3 = input%density_m3
+      fan%ion_velocity_mps = 0._dp
+      status = SHEATH_OK
+      message = ''
+      return
+    end if
+    span_r = max(head_r + 24._dp*lambda_0/input%radius_m, 40._dp*lambda_0/input%radius_m)
+
+    allocate (y_m(0:n), ln_ni(0:n), ni_norm(0:n), psi(0:n), electric(0:n))
+    allocate (dz(n), vol(0:n), lower(0:n), diag(0:n), upper(0:n), rhs(0:n))
+    y_m(0) = 0._dp
+    do i = 1, n
+      frac = real(i, dp)/real(n, dp)
+      h_r = span_r*frac**2/(frac**2 + (1._dp - frac)**2)
+      y_m(i) = h_r*input%radius_m
+    end do
+    do i = 0, n
+      ln_ni(i) = log_density(mach, x_r, s + y_m(i)/input%radius_m)
+      ni_norm(i) = exp(max(-700._dp, ln_ni(i)))
+    end do
+    dz = (y_m(1:n) - y_m(0:n - 1))/lambda_0
+    vol(0) = 0.5_dp*dz(1)
+    vol(1:n - 1) = 0.5_dp*(dz(1:n - 1) + dz(2:n))
+    vol(n) = 0.5_dp*dz(n)
+    psi = max(-25._dp, ln_ni)
+    psi(n) = 0._dp
+
+    status = SHEATH_NUMERICAL_FAILURE
+    message = 'Stretched finite-Debye fan Poisson solver did not converge.'
+    do iter = 1, 100
+      lower = 0._dp
+      upper = 0._dp
+      diag(0) = 1._dp/dz(1) + vol(0)*exp(psi(0))
+      upper(0) = -1._dp/dz(1)
+      rhs(0) = (psi(1) - psi(0))/dz(1) - vol(0)*(exp(psi(0)) - ni_norm(0))
+      do i = 1, n - 1
+        lower(i) = -1._dp/dz(i)
+        upper(i) = -1._dp/dz(i + 1)
+        diag(i) = 1._dp/dz(i) + 1._dp/dz(i + 1) + vol(i)*exp(psi(i))
+        rhs(i) = (psi(i + 1) - psi(i))/dz(i + 1) - (psi(i) - psi(i - 1))/dz(i) - &
+            vol(i)*(exp(psi(i)) - ni_norm(i))
+      end do
+      diag(n) = 1._dp
+      rhs(n) = -psi(n)
+
+      do i = 1, n
+        factor = lower(i)/diag(i - 1)
+        diag(i) = diag(i) - factor*upper(i - 1)
+        rhs(i) = rhs(i) - factor*rhs(i - 1)
+      end do
+      rhs(n) = rhs(n)/diag(n)
+      do i = n - 1, 0, -1
+        rhs(i) = (rhs(i) - upper(i)*rhs(i + 1))/diag(i)
+      end do
+      if (.not. all(ieee_is_finite(rhs))) return
+      norm = maxval(abs(rhs))
+      psi = psi + rhs/max(1._dp, 0.5_dp*norm)
+      psi(n) = 0._dp
+      if (norm < 1.e-11_dp) exit
+    end do
+    if (norm >= 1.e-11_dp) return
+
+    electric(0) = -(input%electron_temperature_ev/lambda_0)*(psi(1) - psi(0))/dz(1)
+    do i = 1, n - 1
+      electric(i) = -(input%electron_temperature_ev/lambda_0)*0.5_dp* &
+          ((psi(i + 1) - psi(i))/dz(i + 1) + (psi(i) - psi(i - 1))/dz(i))
+    end do
+    electric(n) = -(input%electron_temperature_ev/lambda_0)*(psi(n) - psi(n - 1))/dz(n)
+
+    ! Zero-based arrays match field_line_fan so node 0 is the layer entrance.
+    allocate (fan%height_m(0:n), fan%potential_v(0:n), fan%field_v_m(0:n), fan%ion_density_m3(0:n), &
+        fan%electron_density_m3(0:n), fan%ion_velocity_mps(0:n), fan%tangent_log_density(0:n))
+    fan%iterations = iter
+    fan%gauss_error = norm
+    fan%height_m = y_m
+    fan%potential_v = input%electron_temperature_ev*psi
+    fan%field_v_m = electric
+    fan%tangent_log_density = ln_ni
+    fan%ion_density_m3 = input%density_m3*ni_norm
+    fan%electron_density_m3 = input%density_m3*exp(psi)
+    fan%ion_velocity_mps = cs*ln_ni
+    status = SHEATH_OK
+    message = ''
+  end subroutine
 
   subroutine contact_geometry(input, x, p, status, message, transition, outer)
     type(field_line_fan), optional, intent(out) :: outer
@@ -127,16 +257,34 @@ contains
     p%relative_speed_mps = max(cs, w)
     p%ion_flux_m2_s = p%density_m3*p%relative_speed_mps*s
     if (present(transition)) then
-      message = 'Expected a curvature, fan or frozen transition.'
-      if (transition /= 'curvature' .and. transition /= 'fan' .and. transition /= 'frozen') return
+      message = 'Expected a curvature, fan, frozen or poisson transition.'
+      if (transition /= 'curvature' .and. transition /= 'fan' .and. transition /= 'frozen' .and. &
+          transition /= 'poisson') return
       p%transition = transition
     end if
     sigma = sqrt(qe*input%photo_temperature_ev/input%electron_mass_kg)
     p%source_flux_m2_s = s*input%zenith_photo_flux_m2_s*max(0._dp, -x)*tail_flux(max(0._dp, w/sigma), 0._dp)
+    lambda_r = sqrt(eps0*input%electron_temperature_ev/(qe*input%density_m3))/input%radius_m
+    if (p%transition == 'poisson') then
+      call solve_poisson_fan(input, x, fan, status, message)
+      if (status /= SHEATH_OK) return
+      p%background_v = fan%potential_v(0)
+      p%density_m3 = max(fan%electron_density_m3(0), input%density_m3*1.e-30_dp)
+      p%ion_flux_m2_s = p%density_m3*p%relative_speed_mps*s
+      p%debye_to_gradient = debye_ratio(x, s, input%speed_mps/cs, lambda_r/sqrt(p%density_m3/input%density_m3))
+      lambda_m = lambda_r*input%radius_m/sqrt(p%density_m3/input%density_m3)
+      chi = (cs/p%relative_speed_mps)**2
+      p%curvature = 2*(input%speed_mps/p%relative_speed_mps)**2*lambda_m/(s**3*input%radius_m)
+      p%thin = p%debye_to_gradient < 1 .and. p%curvature < 1
+      p%edge_field_v_m = -sonic_field(min(1._dp, p%curvature), chi)*input%electron_temperature_ev/lambda_m
+      if (present(outer)) outer = fan
+      status = SHEATH_OK
+      message = ''
+      return
+    end if
     status = SHEATH_NO_PHYSICAL_SOLUTION
     message = 'No thin-layer scale separation on the rarefaction fan.'
     if (ln <= log(tiny(1._dp))) return
-    lambda_r = sqrt(eps0*input%electron_temperature_ev/(qe*input%density_m3))/input%radius_m
     p%debye_to_gradient = debye_ratio(x, s, input%speed_mps/cs, lambda_r/sqrt(p%density_m3/input%density_m3))
     p%thin = p%debye_to_gradient < 1
     if (.not. p%thin) return
@@ -175,7 +323,8 @@ contains
     if (p%transition == 'frozen') return
     field_unit = sqrt(qe*p%density_m3*input%electron_temperature_ev/eps0)
     p%layer_to_curvature = p%curvature*(field_unit/input%electron_temperature_ev)*height_m
-    p%thin = p%layer_to_curvature < 1
+    p%thin = p%thin .and. p%layer_to_curvature < 1
+    if (p%transition == 'poisson') return
     if (.not. p%thin) then
       status = SHEATH_NO_PHYSICAL_SOLUTION
       message = 'Resolved layer exceeds the local curvature length.'
@@ -192,7 +341,7 @@ contains
     character(*), intent(out) :: message
     type(fixed_reservoir_input) :: v
     real(dp), allocatable :: z(:), tail(:), flux(:)
-    real(dp) :: b, d, cut, field_unit
+    real(dp) :: b, d, cut, field_unit, z_top
     integer :: j
     d = p%relative_speed_mps
     b = d/sqrt(qe*input%electron_temperature_ev/input%electron_mass_kg)
@@ -200,6 +349,38 @@ contains
     ! voltage when both counter-fluxes are below one ulp of the beam.
     if (tail_flux(b, 0._dp) <= sqrt(2*pi)*b*epsilon(1._dp) .and. &
         p%source_flux_m2_s <= epsilon(1._dp)*p%ion_flux_m2_s) then
+      if (p%transition == 'poisson') then
+        allocate (o%outward_speed_mps(1), o%outward_weights_mps(1), o%outward_vdf_s_m4(1), o%mode_voltage_v(1))
+        o%outward_speed_mps = [sqrt(qe*input%electron_temperature_ev/input%electron_mass_kg)]
+        o%outward_weights_mps = 2._dp*o%outward_speed_mps
+        o%outward_vdf_s_m4 = [0._dp]
+        o%mode_voltage_v = [0._dp]
+        allocate (o%layer%z_m(2), o%layer%potential_v(2), o%layer%electric_field_v_m(2), &
+            o%layer%electron_density_m3(2), o%layer%emitted_electron_density_m3(2))
+        o%layer%z_m = [0._dp, sqrt(eps0*input%electron_temperature_ev/(qe*p%density_m3))]
+        o%layer%potential_v = [0._dp, 0._dp]
+        o%layer%electric_field_v_m = [0._dp, 0._dp]
+        o%layer%electron_density_m3 = [p%density_m3, p%density_m3]
+        o%layer%emitted_electron_density_m3 = [0._dp, 0._dp]
+        o%layer%edge_potential_v = 0._dp
+        o%layer%minimum_potential_v = 0._dp
+        o%layer%wall_potential_v = 0._dp
+        o%layer%escaping_flux_m2_s = 0._dp
+        p%layer_height_m = o%layer%z_m(2)
+        p%layer_to_curvature = 0._dp
+        p%electron_flux_m2_s = p%ion_flux_m2_s
+        p%escaping_flux_m2_s = 0._dp
+        p%edge_v = p%background_v
+        p%minimum_v = p%background_v
+        p%wall_v = p%background_v
+        p%parallel_field_v_m = 0._dp
+        p%ion_density_change = 0._dp
+        p%branch = 'C'
+        p%resolved = .true.
+        status = SHEATH_OK
+        message = ''
+        return
+      end if
       status = SHEATH_NUMERICAL_FAILURE
       message = 'Unresolvable return current at the leading tangent.'
       return
@@ -211,7 +392,8 @@ contains
     v%ion_entry_speed_mps = d
     if (p%source_flux_m2_s > 0) then
       b = -input%speed_mps*p%x_r/(p%y_r*sqrt(qe*input%photo_temperature_ev/input%electron_mass_kg))
-      z = [(8._dp*j/bins, j=0, bins)]
+      z_top = min(8._dp, max(0.5_dp, 28._dp/max(1._dp, b)))
+      z = [(z_top*j/bins, j=0, bins)]
       tail = -p%x_r*input%zenith_photo_flux_m2_s*tail_flux(b, z)
       flux = max(0._dp, tail(:bins) - tail(2:))
       v%emission = binned_emission(input%photo_temperature_ev*z**2/2, flux)
@@ -603,17 +785,19 @@ contains
   !> Evaluate a single cross section in any order without time steps.
   !! The arc source is constant at its midpoint. Use the chord up to
   !! the evaluation point, so that even partial arcs end at the surface.
-  subroutine sample_field_line(history, x_r, dy_r, cells, result, status, message)
+  subroutine sample_field_line(history, x_r, dy_r, cells, result, status, message, wall_coupled)
     type(field_line_history), intent(in) :: history
     real(dp), intent(in) :: x_r, dy_r
     integer, intent(in) :: cells
     type(field_line_slice), intent(out) :: result
     integer(i32), intent(out) :: status
     character(*), intent(out) :: message
+    logical, intent(in), optional :: wall_coupled
+    type(field_line_fan) :: wall_fan
     real(dp), allocatable :: psi(:), density(:), acc(:, :), column(:, :)
-    real(dp) :: m, cs, lambda_r, ln, lp, nu, nl, xa, xb, ya, yb, rate, h0, ymin, dt, scale
-    integer :: i, j, n, k
-    logical :: ok
+    real(dp) :: m, cs, lambda_r, ln, lp, nu, nl, xa, xb, ya, yb, rate, h0, ymin, dt, scale, y_m, frac
+    integer :: i, j, n, k, kf
+    logical :: ok, coupled
     status = SHEATH_INVALID_ARGUMENT
     message = 'Expected a prepared field line and a positive grid starting at the wall or axis.'
     if (.not. history%ready) return
@@ -645,8 +829,29 @@ contains
         result%opposite_density_m3(j) = nl*w%density_m3
         result%parallel_flux_m2_s(j) = w%density_m3*cs*(nu*ln - nl*lp)
       end do
+      coupled = .false.
+      if (present(wall_coupled)) coupled = wall_coupled
       psi = 0
-      call boltzmann(density, lambda_r/dy_r, psi, ok)
+      if (coupled .and. abs(x_r) < 1._dp) then
+        call solve_poisson_fan(w, x_r, wall_fan, status, message, cells=512)
+        if (status /= SHEATH_OK) return
+        kf = 0
+        do j = 1, n
+          y_m = (result%y_r(j) - result%y0_r)*w%radius_m
+          if (y_m >= wall_fan%height_m(ubound(wall_fan%height_m, 1))) then
+            psi(j) = 0._dp
+          else
+            do while (kf < ubound(wall_fan%height_m, 1) - 1 .and. wall_fan%height_m(kf + 1) < y_m)
+              kf = kf + 1
+            end do
+            frac = (y_m - wall_fan%height_m(kf))/max(wall_fan%height_m(kf + 1) - wall_fan%height_m(kf), tiny(1._dp))
+            psi(j) = ((1._dp - frac)*wall_fan%potential_v(kf) + frac*wall_fan%potential_v(kf + 1))/w%electron_temperature_ev
+          end if
+        end do
+        ok = .true.
+      else
+        call boltzmann(density, lambda_r/dy_r, psi, ok)
+      end if
       status = SHEATH_NUMERICAL_FAILURE
       message = 'The characteristic background potential did not converge.'
       if (.not. ok) return

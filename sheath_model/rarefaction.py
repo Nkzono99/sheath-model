@@ -159,23 +159,29 @@ class RarefactionSheath:
     wave_density_m3: np.ndarray
     wave_ion_speed_mps: np.ndarray
 
-    def profile(self, points: int = 200, closest: float = 1.e-3) -> RarefactionProfile:
-        """Sheath from the lowest potential to within closest of the voltage span up to the edge.
+    def profile(self, points: int = 200, closest: float = 1.e-3, wall_points: int = 0) -> RarefactionProfile:
+        """Sheath from the lowest potential (or the wall) to within closest of the voltage span up to the edge.
 
         The lowest potential is the wall, except in the space-charge-limited
-        state, where heights are measured from the potential minimum and the
-        thin layer between the wall and the minimum is not returned. The
-        approach to a sonic edge is algebraic, so the edge has no finite
-        height and the last point is not a fitted edge location.
+        state. With wall_points == 0 (default), heights are measured from the
+        potential minimum and the thin layer between the wall and the minimum
+        is not returned. With wall_points > 0, that many points in the return
+        layer before the potential minimum are prepended and heights are
+        measured from the wall. The approach to a sonic edge is algebraic, so
+        the edge has no finite height and the last point is not a fitted edge
+        location.
         """
-        if not isinstance(points, int) or points < 2 or not 0 < closest < 1:
-            raise ValueError("require at least two points and 0 < closest < 1")
+        if (not isinstance(points, int) or points < 2 or not 0 < closest < 1
+                or not isinstance(wall_points, int) or wall_points < 0):
+            raise ValueError("require at least two points, 0 < closest < 1 and wall_points >= 0")
         state = np.array([self.wall_potential_v, self.minimum_potential_v, self.edge_potential_v,
                           self.edge_density_m3, self.edge_speed_mps])
-        columns = [np.empty(points) for _ in range(5)]
+        total = points + wall_points if (wall_points > 0 and self.minimum_potential_v < self.wall_potential_v) else points
+        columns = [np.empty(total) for _ in range(5)]
         error = _Error()
-        fn = bind("sm_rarefaction_profile", error_ptr, *_INPUT, vec, ct.c_int, ct.c_double, *[vec] * 5)
-        fn(ct.byref(error), *_pack(self.wind, self.emission, self.secondaries), state, points, closest, *columns)
+        fn = bind("sm_rarefaction_profile", error_ptr, *_INPUT, vec, ct.c_int, ct.c_double, ct.c_int, *[vec] * 5)
+        fn(ct.byref(error), *_pack(self.wind, self.emission, self.secondaries), state, points, closest,
+           wall_points, *columns)
         error.check()
         return RarefactionProfile(*columns)
 
@@ -235,7 +241,7 @@ def solve_rarefaction_sheath(wind: RarefactionWind,
     enter the sheath directly.
 
     The state in which the potential rises monotonically from the wall is
-    taken when it exists. Otherwise, with Maxwellian emission or secondaries,
+    taken when it exists. Otherwise, with positive emission or secondaries,
     the space-charge-limited state is returned: the potential minimum in front
     of the wall has zero field and the wall sits above it by the barrier that
     returns the excess emitted electrons. That state assumes that nothing
@@ -245,8 +251,8 @@ def solve_rarefaction_sheath(wind: RarefactionWind,
     neither state exists: the wall would not be below the plasma, the ions do
     not reach the sound speed above the wall, the wave steepens (electron
     components of very different temperatures), the emitted electrons outweigh
-    the wind, or the minimum would form in front of a wall with a binned
-    emission. A solution does not establish that the wave is stable, and
+    the wind, or the field between the wall and the minimum is not real.
+    A solution does not establish that the wave is stable, and
     other floating potentials can exist above the one returned.
     """
     return _solve(wind, emission, secondaries, False, 0., monotone)

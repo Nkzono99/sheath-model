@@ -15,6 +15,8 @@
  *                      distance (a toggle).
  *   type-explorer      Type over emission current and electron temperature, with the whole potential
  *                      profile (data-model="fixed" or "zhao"; examples/branch_explorer_data.py).
+ *   diurnal-explorer   Day-night switch: the solved plane at each solar elevation, laid around the Moon
+ *                      (examples/diurnal_explorer_data.py).
  *
  * Velocities inside the physics functions are in sqrt(eV) (v = w * sqrt(2e/m_e)) and
  * distributions are per sqrt(eV), as in sheath_model.branch. Node can load this file to test them.
@@ -584,8 +586,39 @@
     return 2 / Math.PI * (Math.acos(x) - x * Math.sqrt(1 - x * x));
   }
 
+  /**
+   * Plane solutions over solar elevation (examples/diurnal_explorer_data.py). The sheath is tabulated in height and
+   * the exterior in height / elapsed time; a point is the exterior value plus the sheath's departure from the edge.
+   */
+  function makeDiurnal(data) {
+    const wind = data.inputs.density_cm3;
+    const cases = data.cases;
+    const angles = cases.map((c) => c.a);
+    function nearest(angle) {
+      let lo = 0;
+      let hi = angles.length - 1;
+      while (hi - lo > 1) {
+        const mid = (lo + hi) >> 1;
+        if (angles[mid] <= angle) lo = mid;
+        else hi = mid;
+      }
+      return angle - angles[lo] < angles[hi] - angle ? lo : hi;
+    }
+    function value(c, inner, outer, far, height, time) {
+      if (!c.s.length) return height <= c.z[c.z.length - 1] ? interp(height, c.z, inner) : far;
+      const outside = interp(height / time, c.s, outer);
+      return height > c.z[c.z.length - 1] ? outside : outside + interp(height, c.z, inner) - outer[0];
+    }
+    return {
+      cases, nearest,
+      potential: (c, height, time) => value(c, c.v, c.sv, 0, height, time),
+      electrons: (c, height, time) => value(c, c.ne, c.sn, wind, height, time),
+      ions: (c, height, time) => value(c, c.ni, c.sn, wind, height, time),
+    };
+  }
+
   const physics = {
-    diskOverlap,
+    diskOverlap, makeDiurnal,
     erfcx, erfc, ionDensityRatio, makeReservoir, classifyBranch, makeReplacement, zhaoParts, makeSteadyLayer, UNIT,
     cutCurve, compositeCurve, cLimit, fixedSegments, zhaoLimits, zhaoSegments, nearestC,
   };
@@ -719,11 +752,13 @@
       this.drawAxes();
     }
 
+    /** Options xLog and yLog give logarithmic axes; yAsinh is the linear half-width of an asinh axis. */
     tx(v) {
       return this.o.xLog ? Math.log10(Math.max(v, this.xd[0] * 1e-3)) : v;
     }
 
     ty(v) {
+      if (this.o.yAsinh) return Math.asinh(v / this.o.yAsinh);
       return this.o.yLog ? Math.log10(Math.max(v, this.yd[0] * 1e-3)) : v;
     }
 
@@ -758,13 +793,14 @@
       g.replaceChildren();
       const { x0, x1, y0, y1 } = this.inner;
       const o = this.o;
-      const yTicks = o.yLog ? logTicks(this.yd[0], this.yd[1]) : niceTicks(this.yd[0], this.yd[1], o.yTicks || 5);
+      const yTicks = o.yAsinh ? [-300, -100, -30, -10, -3, 0].filter((t) => t >= this.yd[0] && t <= this.yd[1])
+        : o.yLog ? logTicks(this.yd[0], this.yd[1]) : niceTicks(this.yd[0], this.yd[1], o.yTicks || 5);
       for (const t of yTicks) {
         svgEl("line", { x1: x0, x2: x1, y1: this.y(t), y2: this.y(t), class: "sm-grid" }, g);
         svgEl("text", { x: x0 - 7, y: this.y(t) + 4, class: "sm-tick", "text-anchor": "end" }, g,
           o.yLog ? fmtPower(t) : fmtTick(t));
       }
-      const xTicks = o.xLog ? logTicks(this.xd[0], this.xd[1]) : niceTicks(this.xd[0], this.xd[1], o.xTicks || 6);
+      const xTicks = o.xValues || (o.xLog ? logTicks(this.xd[0], this.xd[1]) : niceTicks(this.xd[0], this.xd[1], o.xTicks || 6));
       for (const t of xTicks) {
         if (o.xLog && o.xGrid) svgEl("line", { x1: this.x(t), x2: this.x(t), y1: y0, y2: y1, class: "sm-grid" }, g);
         svgEl("line", { x1: this.x(t), x2: this.x(t), y1: y0, y2: y0 + 5, class: "sm-axis" }, g);
@@ -2078,11 +2114,357 @@
     root.classList.add("sm-ready");
   }
 
+  // ----------------------------------------------- widget: solar elevation and the Moon
+
+  const DIURNAL_MAPS = {
+    potential: {
+      label: "電位", unit: "V", ticks: [-490, -100, -30, -10, -3, 0],
+      stops: ["#0b1f4b", "#1b4b8f", "#3d7fc1", "#86b6df", "#cfe2f2", "#ffffff"],
+      scale: (v) => 1 - Math.asinh(Math.min(v, 0) / 3) / Math.asinh(-490 / 3),
+    },
+    electrons: {
+      label: "電子密度", unit: "cm⁻³", ticks: [0.0003, 0.003, 0.03, 0.3, 8.7],
+      stops: ["#2b1150", "#59308c", "#8f69b8", "#c0a6d8", "#e6dcf0", "#ffffff"],
+      scale: (n) => Math.log(n / 0.0003) / Math.log(8.7 / 0.0003),
+    },
+  };
+
+  function colorTable(stops, size) {
+    const rgb = stops.map((s) => [1, 3, 5].map((i) => parseInt(s.slice(i, i + 2), 16)));
+    const table = new Uint8ClampedArray(size * 3);
+    for (let i = 0; i < size; i++) {
+      const t = (i / (size - 1)) * (rgb.length - 1);
+      const k = Math.min(Math.floor(t), rgb.length - 2);
+      for (let c = 0; c < 3; c++) table[3 * i + c] = rgb[k][c] + (t - k) * (rgb[k + 1][c] - rgb[k][c]);
+    }
+    return table;
+  }
+
+  function fmtHeight(m) {
+    return m >= 1e3 ? `${fmtSig(m / 1e3, m >= 1e6 ? 4 : 3)} km` : `${fmtSig(m, m >= 100 ? 3 : 2)} m`;
+  }
+
+  async function diurnalExplorer(root) {
+    const data = JSON.parse(await fetchText("figures/data/diurnal_explorer.json"));
+    const model = makeDiurnal(data);
+    const R = data.radius_m / 1e3;
+    const X = [-3700, 4200];
+    const Y = [-3350, 3350];
+    const state = { index: model.nearest(-45), side: 1, height: 1e5, time: data.elapsed_s, map: "potential", chart: "voltage", zoom: false };
+    const panel = document.createDocumentFragment(); // the Markdown illustration stays until the widget is ready
+    const head = el("div", { class: "sm-head" }, panel);
+    el("div", { class: "sm-title" }, head, "太陽高度を変えて、シースと月の周りの分布を見る");
+
+    const controls = el("div", { class: "sm-controls" }, panel);
+    const play = el("button", { type: "button", class: "sm-button" }, controls, "再生");
+    buttons(controls, [["真夜中 −90°", -90], ["明暗境界 0°", 0], ["切り替え直前 4°", 4], ["直後 4.25°", 4.25], ["正午 90°", 90]]
+      .map(([label, a]) => ({ label, a })), (item) => { stop(); select(model.nearest(item.a)); }, "sm-compact sm-momentary");
+    const angle = slider(el("div", { class: "sm-controls" }, panel),
+      { label: "太陽高度 α", min: -90, max: 90, step: 0.25, value: model.cases[state.index].a, unit: "°", digits: 2 });
+
+    // ---- map
+    const top = el("div", { class: "sm-explorer" }, panel);
+    const left = el("div", {}, top);
+    const mapTabs = buttons(left, Object.entries(DIURNAL_MAPS).map(([key, m]) => ({ key, label: m.label })), (item) => {
+      state.map = item.key;
+      paint();
+    }, "sm-compact");
+    const stage = el("div", { class: "sm-moon" }, left);
+    const canvas = el("canvas", { width: 474, height: 402, "aria-hidden": "true" }, stage);
+    const svg = svgEl("svg", { viewBox: `${X[0]} ${Y[0]} ${X[1] - X[0]} ${Y[1] - Y[0]}`, role: "img",
+      "aria-label": "月の断面。左から太陽光と太陽風。選んだ太陽高度の方向を線で示す" }, stage);
+    const switchAngle = data.switch_deg * Math.PI / 180;
+    const rim = (from, to, color) => { // angles from the top of the limb, positive toward the Sun
+      const p = (a) => `${-(R - 75) * Math.sin(a)} ${-(R - 75) * Math.cos(a)}`;
+      for (const flip of ["", "scale(1 -1)"]) {
+        svgEl("path", { d: `M${p(from)}A${R - 75} ${R - 75} 0 0 0 ${p(to)}`, fill: "none", stroke: color, "stroke-width": 150, transform: flip }, svg);
+      }
+    };
+    svgEl("circle", { r: R, fill: "#3c4853" }, svg);
+    svgEl("path", { d: `M0 ${-R}A${R} ${R} 0 0 0 0 ${R}Z`, fill: "#dde2e6" }, svg);
+    rim(switchAngle, Math.PI / 2, "#e08a4a");
+    rim(-Math.PI / 2, switchAngle, "#5fa3d6");
+    svgEl("path", { d: "M-3500 -2750H-2420M-2620 -2860L-2420 -2750L-2620 -2640", fill: "none", stroke: "#b87900", "stroke-width": 50 }, svg);
+    for (const [x, y, text, color, anchor] of [[-3500, -2930, "太陽光・太陽風", "#7a5200", "start"], [-800, 90, "昼", "#202f3c", "middle"], [800, 90, "夜", "#fff", "middle"],
+      [-1380, 640, "横流れ", "#8a4310", "start"], [1380, 640, "希薄波", "#b9dcf5", "end"]]) {
+      svgEl("text", { x, y, fill: color, "text-anchor": anchor, class: "sm-moon-text" }, svg, text);
+    }
+    const halo = svgEl("line", { stroke: "#fff", "stroke-width": 130, "stroke-opacity": 0.75 }, svg);
+    const ray = svgEl("line", { stroke: "#d8442a", "stroke-width": 55 }, svg);
+    const spot = svgEl("circle", { r: 95, fill: "#d8442a", stroke: "#fff", "stroke-width": 40 }, svg);
+    const bar = el("div", { class: "sm-colorbar" }, left);
+    const time = slider(left, { label: "外側の経過時間（既定は 月半径 ÷ 風速）", min: 1, max: 8, step: 0.01, value: state.time, unit: "秒", digits: 2 });
+
+    // ---- boundary values against elevation
+    const right = el("div", {}, top);
+    const tabs = el("div", { class: "sm-controls" }, right);
+    const chartTabs = buttons(tabs, [{ key: "voltage", label: "電位" }, { key: "flux", label: "壁の流束" }], (item) => {
+      state.chart = item.key;
+      drawScan();
+      drawCursor();
+    }, "sm-compact");
+    const zoomTabs = buttons(tabs, [{ zoom: false, label: "全体" }, { zoom: true, label: "−5〜20°" }], (item) => {
+      state.zoom = item.zoom;
+      drawScan();
+      drawCursor();
+    }, "sm-compact sm-apart");
+    const scan = new Chart(right, { height: 300, xLabel: "太陽高度 α [度]", yLabel: "電位 [V]", label: "太陽高度に対する壁・谷・端の電位、または壁での流束" });
+    const scanLegend = el("div", {}, right);
+
+    // ---- profiles
+    const bottom = el("div", { class: "sm-explorer" }, panel);
+    const heightRange = { xLog: true, height: 230, xLabel: "月面からの高さ [m]", xTicks: 8 };
+    const voltage = new Chart(el("div", {}, bottom), Object.assign({ yLabel: "電位 [V]", label: "選んだ太陽高度の電位の高さ分布" }, heightRange));
+    const density = new Chart(el("div", {}, bottom), Object.assign({ yLog: true, yLabel: "密度 [cm⁻³]", label: "選んだ太陽高度の電子とイオンの密度" }, heightRange));
+    legend(panel, [{ cls: "sm-c-bg-in", label: "電子密度" }, { cls: "sm-c-ion", label: "イオン密度" }, { cls: "sm-c-sheath", label: "シース（端との電位差の 95 % が戻る高さまで）" }]);
+    const readout = el("div", { class: "sm-readout sm-diurnal-readout", "aria-live": "off" }, panel);
+    el("p", { class: "sm-hint" }, panel, "月の図では方向と高さ、太陽高度のグラフでは太陽高度、高さのグラフでは高さを、指した位置で選べます。各方向の解は互いに独立で、方向の間の粒子や電位のやりとりは含みません。");
+
+    const current = () => model.cases[state.index];
+    const volts = (v, digits) => `${v > 0 ? "+" : ""}${fmt(v, digits)} V`;
+    const HEIGHTS = linspace(-2, 7, 361).map((e) => Math.pow(10, e));
+
+    // Pixels outside the Moon with their direction and height, once.
+    const pixels = { at: [], column: [], height: [] };
+    for (let j = 0; j < canvas.height; j++) {
+      for (let i = 0; i < canvas.width; i++) {
+        const x = X[0] + ((i + 0.5) / canvas.width) * (X[1] - X[0]);
+        const y = Y[0] + ((j + 0.5) / canvas.height) * (Y[1] - Y[0]);
+        const h = Math.hypot(x, y) - R;
+        if (h < -40) continue; // the disc drawn on top covers the pixels that straddle the limb
+        pixels.at.push(4 * (j * canvas.width + i));
+        pixels.column.push(model.nearest(Math.atan2(-x, Math.abs(y)) * 180 / Math.PI));
+        pixels.height.push(Math.max(h, 0) * 1e3);
+      }
+    }
+    const tables = Object.fromEntries(Object.entries(DIURNAL_MAPS).map(([k, m]) => [k, colorTable(m.stops, 512)]));
+
+    function paint() {
+      const m = DIURNAL_MAPS[state.map];
+      const table = tables[state.map];
+      const context = canvas.getContext("2d");
+      const image = context.createImageData(canvas.width, canvas.height);
+      const field = model[state.map];
+      for (let p = 0; p < pixels.at.length; p++) {
+        const v = field(model.cases[pixels.column[p]], pixels.height[p], state.time);
+        const k = 3 * Math.round(511 * Math.min(1, Math.max(0, m.scale(v))));
+        const q = pixels.at[p];
+        image.data[q] = table[k];
+        image.data[q + 1] = table[k + 1];
+        image.data[q + 2] = table[k + 2];
+        image.data[q + 3] = 255;
+      }
+      context.putImageData(image, 0, 0);
+      bar.replaceChildren();
+      el("div", { class: "sm-colorbar-strip", style: `background:linear-gradient(to right,${m.stops.join(",")})` }, bar);
+      for (const t of m.ticks) el("span", { style: `left:${100 * m.scale(t)}%` }, bar, String(t).replace("-", MINUS));
+      el("div", { class: "sm-colorbar-unit" }, bar, `${m.label} [${m.unit}]`);
+    }
+
+    function drawScan() {
+      const flux = state.chart === "flux";
+      const range = state.zoom ? [-5, 20] : [-90, 90];
+      scan.o.yAsinh = flux ? 0 : 3;
+      scan.o.yLog = flux;
+      scan.o.xValues = state.zoom ? null : linspace(-90, 90, 7);
+      scan.o.yLabel = flux ? "流束 [m⁻² s⁻¹]" : "電位 [V]";
+      const cases = model.cases.filter((c) => c.a >= range[0] && c.a <= range[1]);
+      scan.domain(range, flux ? (state.zoom ? [1e10, 1e13] : [2e7, 2e13]) : [state.zoom ? -120 : -1200, 6]);
+      scan.clear("curves");
+      const lines = flux
+        ? [[5, "sm-l-electron", "sm-c-bg-in", "入射する風の電子"], [7, "sm-l-emission", "sm-c-em-out", "逃げる放出電子"], [4, "sm-l-ion", "sm-c-ion", "入射するイオン"]]
+        : [[1, "sm-l-edge", "sm-c-edge", "シースの端"], [0, "sm-curve", "sm-c-wall", "壁"], [2, "sm-l-valley", "sm-c-em-out", "最低電位"]];
+      const x = scan.x(data.switch_deg);
+      svgEl("line", { x1: x, x2: x, y1: scan.inner.y0, y2: scan.inner.y1, class: "sm-zero" }, scan.layer("curves"));
+      for (const name of ["rarefaction", "crossflow"]) {
+        const part = cases.filter((c) => c.model === name);
+        for (const [k, cls] of lines) scan.line("curves", part.map((c) => c.a), part.map((c) => c.selected[k]), cls);
+        const other = cases.filter((c) => c.model !== name && c.other);
+        if (!flux && other.length) scan.line("curves", other.map((c) => c.a), other.map((c) => c.other[0]), "sm-ref-curve");
+      }
+      svgEl("text", { x: x - 5, y: scan.inner.y1 + 9, "text-anchor": "end", class: "sm-annot sm-muted-text" }, scan.layer("curves"), "希薄波");
+      svgEl("text", { x: x + 5, y: scan.inner.y1 + 9, class: "sm-annot sm-muted-text" }, scan.layer("curves"), "横流れ");
+      scanLegend.replaceChildren();
+      legend(scanLegend, lines.map(([, , cls, label]) => ({ cls, label }))
+        .concat(flux ? [] : [{ cls: "sm-c-ref", label: "選ばなかったモデルの壁" }]));
+    }
+
+    function drawCursor() {
+      const c = current();
+      const g = scan.clear("cursor");
+      if (c.a < scan.xd[0] || c.a > scan.xd[1]) return;
+      const x = scan.x(c.a);
+      svgEl("line", { x1: x, x2: x, y1: scan.inner.y0, y2: scan.inner.y1, class: "sm-cursor" }, g);
+      const k = state.chart === "flux" ? 5 : 0;
+      const y = scan.y(c.selected[k]);
+      svgEl("circle", { cx: x, cy: y, r: 4.5, class: "sm-cursor-dot" }, g);
+      if (k) return;
+      const before = x > (scan.inner.x0 + scan.inner.x1) / 2;
+      svgEl("text", { x: x + (before ? -9 : 9), y: y + (before ? (state.zoom ? -22 : -9) : 18), class: "sm-annot sm-strong", "text-anchor": before ? "end" : "start" }, g, `壁 ${volts(c.selected[0], 1)}`);
+    }
+
+    function drawProfiles() {
+      const c = current();
+      const edge = c.thickness; // height where 95 % of the lowest-to-edge potential has been recovered
+      const v = HEIGHTS.map((h) => model.potential(c, h, state.time));
+      const ne = HEIGHTS.map((h) => model.electrons(c, h, state.time));
+      const ni = HEIGHTS.map((h) => model.ions(c, h, state.time));
+      const low = Math.min(...v);
+      const high = Math.max(0, ...v);
+      const pad = 0.12 * (high - low);
+      voltage.domain([HEIGHTS[0], HEIGHTS[360]], [low - pad, high + pad]);
+      density.domain([HEIGHTS[0], HEIGHTS[360]], [Math.min(...ne, ...ni) / 1.6, Math.max(...ne, ...ni) * 1.6]);
+      for (const chart of [voltage, density]) {
+        const g = chart.clear("curve");
+        const { x0, y0, y1 } = chart.inner;
+        svgEl("rect", { x: x0, y: y1, width: chart.x(edge) - x0, height: y0 - y1, class: "sm-sheath" }, g);
+      }
+      svgEl("text", { x: voltage.inner.x0 + 6, y: voltage.inner.y1 + 13, class: "sm-annot" }, voltage.layer("curve"), `シース 約 ${fmtHeight(edge)}`);
+      const zero = voltage.y(0);
+      svgEl("line", { x1: voltage.inner.x0, x2: voltage.inner.x1, y1: zero, y2: zero, class: "sm-zero" }, voltage.layer("curve"));
+      voltage.line("curve", HEIGHTS, v, "sm-curve");
+      density.line("curve", HEIGHTS, ni, "sm-l-ion");
+      density.line("curve", HEIGHTS, ne, "sm-l-electron");
+    }
+
+    function drawHeight() {
+      const c = current();
+      const h = state.height;
+      const values = [[voltage, [model.potential(c, h, state.time)]], [density, [model.electrons(c, h, state.time), model.ions(c, h, state.time)]]];
+      for (const [chart, ys] of values) {
+        const g = chart.clear("cursor");
+        const x = chart.x(Math.min(Math.max(h, HEIGHTS[0]), HEIGHTS[360]));
+        svgEl("line", { x1: x, x2: x, y1: chart.inner.y0, y2: chart.inner.y1, class: "sm-cursor" }, g);
+        for (const y of ys) svgEl("circle", { cx: x, cy: chart.y(y), r: 4, class: "sm-cursor-dot" }, g);
+      }
+      const a = c.a * Math.PI / 180;
+      const n = [-Math.sin(a), -state.side * Math.cos(a)];
+      const r = R + Math.min(h / 1e3, 6000);
+      for (const line of [halo, ray]) {
+        for (const [k, v] of Object.entries({ x1: n[0] * R, y1: n[1] * R, x2: n[0] * 8000, y2: n[1] * 8000 })) line.setAttribute(k, v);
+      }
+      spot.setAttribute("cx", n[0] * r);
+      spot.setAttribute("cy", n[1] * r);
+      drawReadout();
+    }
+
+    function drawReadout() {
+      const c = current();
+      const [wall, edge, valley, , ions, electrons, , escaping] = c.selected;
+      readout.replaceChildren();
+      const share = (x) => `${fmt(100 * x / electrons, 0)} %`;
+      const source = c.a > 0 ? (c.model === "crossflow" ? "光電子" : "光電子と二次電子") : "二次電子";
+      el("div", { class: "sm-readout-title" }, readout,
+        `α = ${fmt(c.a, 2)}°：${c.model === "crossflow" ? `横流れモデル（外側は${c.linear ? "線形" : "非線形"}）` : "希薄波モデル"}、${{
+          A: "Type A（壁の前に電位の谷）", B: "Type B（壁から端へ下がる）", C: "Type C（壁が最低電位）" }[c.type]}`);
+      el("p", {}, readout, `壁に入る風の電子のうち ${share(escaping)} を逃げる${source}が、${share(ions)} をイオンが打ち消し、正味の電流が 0 になる。`);
+      const columns = el("div", { class: "sm-readout-columns" }, readout);
+      const table = (rows) => {
+        const t = el("table", { class: "sm-factor-table" }, columns);
+        for (const [k, v] of rows) {
+          const tr = el("tr", {}, t);
+          el("th", {}, tr, k);
+          el("td", {}, tr, v);
+        }
+      };
+      table([["壁の電位", volts(wall, 2)], ["最低電位", volts(valley, 2)], ["シースの端の電位", volts(edge, 2)], ["法線マッハ数 M", fmt(c.mach, 2)]]);
+      const h = state.height;
+      table([["選んだ高さ", fmtHeight(h)], ["電位", volts(model.potential(c, h, state.time), 2)],
+        ["電子密度", `${fmtSig(model.electrons(c, h, state.time), 3)} cm⁻³`], ["イオン密度", `${fmtSig(model.ions(c, h, state.time), 3)} cm⁻³`]]);
+    }
+
+    function select(index) {
+      state.index = index;
+      angle.set(current().a);
+      angle.input.setAttribute("aria-valuetext", `太陽高度 ${fmt(current().a, 2)} 度、壁 ${fmt(current().selected[0], 1)} V`);
+      drawCursor();
+      drawProfiles();
+      drawHeight();
+    }
+
+    // ---- input
+    let frame = 0;
+    const later = (f) => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(f);
+    };
+    let timer = 0;
+    function stop() {
+      clearInterval(timer);
+      timer = 0;
+      play.textContent = "再生";
+    }
+    play.addEventListener("click", () => {
+      if (timer) return stop();
+      if (state.index === model.cases.length - 1) select(0);
+      play.textContent = "一時停止";
+      timer = setInterval(() => {
+        if (!root.isConnected || state.index === model.cases.length - 1) return stop();
+        select(state.index + 1);
+      }, 45);
+    });
+    angle.input.addEventListener("input", () => {
+      stop();
+      const index = model.nearest(angle.read());
+      later(() => select(index));
+    });
+    time.input.addEventListener("input", () => {
+      state.time = time.read();
+      time.show();
+      later(() => {
+        paint();
+        drawProfiles();
+        drawHeight();
+      });
+    });
+    function drag(target, pick) {
+      target.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        target.setPointerCapture(e.pointerId);
+        stop();
+        pick(e);
+      });
+      target.addEventListener("pointermove", (e) => {
+        if (e.buttons || (e.pointerType === "mouse" && target !== scan.svg && target !== svg)) pick(e);
+      });
+    }
+    drag(svg, (e) => {
+      const box = svg.getBoundingClientRect();
+      const x = X[0] + ((e.clientX - box.left) / box.width) * (X[1] - X[0]);
+      const y = Y[0] + ((e.clientY - box.top) / box.height) * (Y[1] - Y[0]);
+      state.side = y > 0 ? -1 : 1;
+      state.height = Math.max((Math.hypot(x, y) - R) * 1e3, HEIGHTS[0]);
+      select(model.nearest(Math.atan2(-x, Math.abs(y)) * 180 / Math.PI));
+    });
+    drag(scan.svg, (e) => {
+      const a = scan.invertX(e.clientX - scan.svg.getBoundingClientRect().left);
+      select(model.nearest(Math.min(90, Math.max(-90, a))));
+    });
+    for (const chart of [voltage, density]) {
+      drag(chart.svg, (e) => {
+        state.height = Math.min(HEIGHTS[360], Math.max(HEIGHTS[0], chart.invertX(e.clientX - chart.svg.getBoundingClientRect().left)));
+        drawHeight();
+      });
+    }
+
+    root.replaceChildren(panel);
+    root.classList.add("sm-ready");
+    mapTabs.nodes[0].classList.add("sm-active");
+    chartTabs.nodes[0].classList.add("sm-active");
+    zoomTabs.nodes[0].classList.add("sm-active");
+    paint();
+    responsive(root, [scan, voltage, density], () => {
+      drawScan();
+      select(state.index);
+    });
+  }
+
   // ------------------------------------------------------------------ mount
 
   const WIDGETS = {
     "zhao-populations": zhaoPopulations, "steady-populations": steadyPopulations, "branch-ratio": branchRatio,
     "outer-replacement": outerReplacement, "type-explorer": typeExplorer, "steady-projection": steadyProjection,
+    "diurnal-explorer": diurnalExplorer,
   };
 
   function mountAll() {

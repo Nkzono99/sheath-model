@@ -143,3 +143,37 @@ class FieldLineTest(unittest.TestCase):
                 prepare_field_line(w, 3, allow_partial=True)
         with self.assertRaises(ValueError):
             prepare_field_line(WIND, -1)
+
+    def test_high_sun_and_full_poisson_circle(self):
+        # High solar elevation (+86 deg and +87.5 deg) previously cancelled in tail_flux and hit y > -6.
+        for deg in (86.0, 87.5):
+            x_high = -np.sin(np.radians(deg))
+            c_high = solve_field_line_contact(WIND, float(x_high))
+            self.assertTrue(c_high.resolved)
+            self.assertGreater(c_high.source_flux_m2_s, 0.)
+            self.assertAlmostEqual(
+                (c_high.ion_flux_m2_s + c_high.escaping_flux_m2_s) / c_high.electron_flux_m2_s,
+                1.0, delta=1.e-6,
+            )
+
+        # Stretched finite-Debye 'poisson' closure resolves every contact across the full circle.
+        h_full = prepare_field_line(WIND, 24, bins=16, transition="poisson")
+        self.assertEqual((h_full.missed_day, h_full.missed_night), (0, 0))
+        self.assertTrue(all(c.resolved for c in h_full.contacts))
+        deep = solve_field_line_contact(WIND, 0.85, transition="poisson", with_profile=True)
+        self.assertTrue(deep.resolved)
+        self.assertFalse(deep.thin)
+        self.assertIsNotNone(deep.profile.fan)
+        self.assertGreater(deep.wall_v, -320.0)
+        batch_deep = solve_field_line_contacts(WIND, [0.0, 0.85], transition="poisson")[1]
+        self.assertAlmostEqual(batch_deep.wall_v, deep.wall_v, places=7)
+
+        # Finite-Debye 'poisson' contact and wall-coupled slice agree to < 0.05 V at X = 0.
+        c_curv = solve_field_line_contact(WIND, 0.0, transition="curvature")
+        c0 = solve_field_line_contact(WIND, 0.0, transition="poisson")
+        s_legacy = h_full.sample(0.0, dy_r=5.e-6, cells=1000, wall_coupled=False)
+        s_coupled = h_full.sample(0.0, dy_r=5.e-6, cells=1000, wall_coupled=True)
+        err_legacy = abs(s_legacy.background_v[0] - c_curv.background_v)
+        err_coupled = abs(s_coupled.background_v[0] - c0.background_v)
+        self.assertGreater(err_legacy, 0.5)
+        self.assertLess(err_coupled, 0.05)

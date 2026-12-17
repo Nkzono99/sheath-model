@@ -6,18 +6,21 @@ module sheath_model_diurnal
   use sheath_model_constants, only: dp, i32, pi, qe, electron_mass, proton_mass
   use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT
   use sheath_model_emission, only: emission_source, maxwellian_emission
-  use sheath_model_reservoir, only: maxwellian_electrons, kappa_electrons, fixed_reservoir_input
+  use sheath_model_ions, only: ion_density_ratio
+  use sheath_model_quadrature, only: gauss_legendre_unit
+  use sheath_model_reservoir, only: reservoir_electrons, maxwellian_electrons, kappa_electrons, fixed_reservoir_input
   use sheath_model_rarefaction, only: rarefaction_input, rarefaction_secondaries, rarefaction_sheath, &
       solve_rarefaction_sheath, rarefaction_profile, rarefaction_sheath_profile
-  use sheath_model_valley, only: inner_layer, valley_model, fit_valley
+  use sheath_model_valley, only: inner_layer, valley_model, fit_valley, crossflow_secondaries
   use sheath_model_steady_exterior, only: crossflow_exterior, exterior_of_layer
   use sheath_model_projected, only: crossflow_sheath, solve_crossflow_disk
   implicit none
   private
   public :: diurnal_input, diurnal_boundary, diurnal_sheath, solve_diurnal_sheath, solve_diurnal_cycle
 
-  !> Upstream kinetic temperatures in eV. The cross-flow wind is a drifting Maxwellian. Only the
-  !! rarefaction model supports a kappa tail (zero for Maxwellian) and secondary emission.
+  !> Upstream kinetic temperatures in eV. The cross-flow wind defaults to a drifting Maxwellian with
+  !! frozen sheath ions; crossflow_kappa represents a drifting kappa distribution by a scale mixture of
+  !! Maxwellians, and crossflow_mobile_ions enables cold-ion acceleration in the cross-flow Debye layer.
   type :: diurnal_input
     real(dp) :: density_m3 = 0.0_dp, electron_temperature_ev = 0.0_dp, speed_mps = 0.0_dp
     real(dp) :: zenith_photo_flux_m2_s = 0.0_dp, photo_temperature_ev = 2.2_dp
@@ -26,6 +29,9 @@ module sheath_model_diurnal
     real(dp) :: rarefaction_kappa = 0.0_dp
     type(rarefaction_secondaries) :: rarefaction_secondaries
     real(dp) :: mach_half_width = 0.25_dp
+    type(crossflow_secondaries) :: crossflow_secondaries
+    logical :: crossflow_kappa = .false.
+    logical :: crossflow_mobile_ions = .false.
   end type diurnal_input
 
   !> Voltages relative to the undisturbed wind, field positive outward. Fluxes count absorbed ions,
@@ -88,10 +94,14 @@ contains
       message = 'Require positive wind and source scales, nonnegative ion temperature, photo flux and yield.'
       if (minval(positive) <= 0 .or. min(w%zenith_photo_flux_m2_s, w%ion_temperature_ev, s%peak_yield) < 0) return
     end associate
+    message = 'Invalid cross-flow secondary yield, peak energy or temperature.'
+    if (.not. w%crossflow_secondaries%valid()) return
     message = 'rarefaction_kappa must be zero or above 1.5.'
     if (w%rarefaction_kappa /= 0 .and. w%rarefaction_kappa <= 1.5_dp) return
     message = 'mach_half_width must lie in [0, 1).'
     if (w%mach_half_width < 0 .or. w%mach_half_width >= 1) return
+    message = 'crossflow_mobile_ions requires zero ion_temperature_ev.'
+    if (w%crossflow_mobile_ions .and. w%ion_temperature_ev /= 0) return
     status = SHEATH_OK
     message = ''
   end subroutine validate
@@ -165,7 +175,8 @@ contains
       call exterior_of_layer(valley, outer, result%exterior_status, cross_message)
       if (result%exterior_status /= SHEATH_OK) then
         ! Recompute the layer too. A linear exterior cannot be attached to a nonlinear layer.
-        call linear_profile(reservoir, outer, result%linear_exterior)
+        call linear_profile(reservoir, input%crossflow_secondaries, input%crossflow_mobile_ions, outer, &
+            result%linear_exterior)
         if (result%linear_exterior) then
           result%exterior_status = SHEATH_OK
           cross_branch = outer%layer%branch
@@ -204,6 +215,11 @@ contains
         call move_alloc(layer%electric_field_v_m, p%electric_field_v_m)
         call move_alloc(layer%electron_density_m3, p%electron_density_m3)
         allocate (p%ion_density_m3(size(p%height_m)), source=input%density_m3)
+        if (input%crossflow_mobile_ions) then
+          p%ion_density_m3 = input%density_m3/sqrt(max(1.0_dp - &
+              2.0_dp*qe*(p%potential_v - layer%edge_potential_v)/(input%ion_mass_kg*result%ion_speed_mps**2), &
+              tiny(1.0_dp)))
+        end if
       end associate
     else
       call rarefaction_sheath_profile(wind, root, result%profile, status, message, points=321, wall_points=64)
@@ -247,6 +263,27 @@ contains
         root%escaping_flux_m2_s)
   end subroutine rarefaction_point
 
+  pure function drifting_kappa_mixture(density_m3, kinetic_temperature_ev, kappa, speed) result(components)
+    real(dp), intent(in) :: density_m3, kinetic_temperature_ev, kappa, speed
+    integer, parameter :: m = 10
+    type(reservoir_electrons) :: components(m)
+    real(dp), parameter :: u_min = -log(80.0_dp), u_max = log(4.0_dp)
+    real(dp) :: x(m), wt(m), weights(m), core_ev, s, u
+    integer :: j
+    core_ev = kinetic_temperature_ev*(1.0_dp - 1.5_dp/kappa)
+    call gauss_legendre_unit(m, x, wt)
+    do j = 1, m
+      u = u_min + (u_max - u_min)*x(j)
+      s = kappa*exp(u)
+      weights(j) = wt(j)*exp((kappa - 0.5_dp)*log(s) - s)
+      components(j) = maxwellian_electrons(1.0_dp, kappa*core_ev/s, speed)
+    end do
+    weights = weights/sum(weights)
+    do j = 1, m
+      components(j)%density_m3 = density_m3*weights(j)
+    end do
+  end function drifting_kappa_mixture
+
   subroutine crossflow_point(w, photo, speed, emitted, point, branch, status, message, layer, valley, wind)
     type(diurnal_input), intent(in) :: w
     type(emission_source), intent(in) :: photo
@@ -259,7 +296,11 @@ contains
     type(valley_model), intent(out) :: valley
     type(fixed_reservoir_input), intent(out) :: wind
 
-    wind%electrons = [maxwellian_electrons(w%density_m3, w%electron_temperature_ev, speed)]
+    if (w%crossflow_kappa .and. w%rarefaction_kappa > 0) then
+      wind%electrons = drifting_kappa_mixture(w%density_m3, w%electron_temperature_ev, w%rarefaction_kappa, speed)
+    else
+      wind%electrons = [maxwellian_electrons(w%density_m3, w%electron_temperature_ev, speed)]
+    end if
     wind%emission = photo
     wind%ion_density_m3 = w%density_m3
     wind%ion_entry_speed_mps = speed
@@ -267,7 +308,8 @@ contains
     wind%ion_pressure_factor = w%ion_pressure_factor
     wind%ion_mass_kg = w%ion_mass_kg
     wind%electron_mass_kg = w%electron_mass_kg
-    call fit_valley(wind, .false., valley, layer, status, message)
+    call fit_valley(wind, .false., valley, layer, status, message, secondaries=w%crossflow_secondaries, &
+        mobile_ions=w%crossflow_mobile_ions)
     if (status /= SHEATH_OK) return
     branch = layer%branch
     call layer_boundary(wind, layer, emitted, point)
@@ -285,13 +327,16 @@ contains
     absorbed = sum(layer%inward_speed_mps*layer%inward_vdf_s_m4*layer%speed_weights_mps, &
         mask=layer%inward_speed_mps**2 >= threshold) - layer%returned_flux_m2_s
     point = diurnal_boundary(layer%wall_potential_v, layer%edge_potential_v, layer%minimum_potential_v, &
-        layer%electric_field_v_m(1), wind%ion_density_m3*wind%ion_entry_speed_mps, absorbed, emitted, &
+        layer%electric_field_v_m(1), wind%ion_density_m3*wind%ion_entry_speed_mps, absorbed, &
+        emitted + layer%secondary_flux_m2_s, &
         layer%escaping_flux_m2_s - layer%returned_flux_m2_s)
   end subroutine layer_boundary
 
   ! Use the planar phase speeds and mode voltages before the disk area projection. At z/t only
   ! faster modes have arrived. Sum their voltages at midpoints between quadrature nodes.
-  subroutine linear_profile(wind, outer, found)
+  subroutine linear_profile(wind, secondaries, mobile_ions, outer, found)
+    type(crossflow_secondaries), intent(in) :: secondaries
+    logical, intent(in) :: mobile_ions
     type(fixed_reservoir_input), intent(in) :: wind
     type(crossflow_exterior), intent(inout) :: outer
     logical, intent(out) :: found
@@ -299,7 +344,8 @@ contains
     integer(i32) :: status
     integer :: n, j
     character(256) :: message
-    call solve_crossflow_disk(wind, linear, status, message, exterior='linear')
+    call solve_crossflow_disk(wind, linear, status, message, exterior='linear', secondaries=secondaries, &
+        mobile_ions=mobile_ions)
     found = status == SHEATH_OK
     if (.not. found) return
     outer%layer = linear%layer

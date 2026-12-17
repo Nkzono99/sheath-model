@@ -10,7 +10,7 @@ module sheath_model_valley
   use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT, SHEATH_NUMERICAL_FAILURE, &
       SHEATH_NO_PHYSICAL_SOLUTION
   use sheath_model_reservoir, only: fixed_reservoir_input, validate_connection_wind
-  use sheath_model_fixed_emission, only: fixed_emission
+  use sheath_model_crossflow_emission, only: crossflow_emission, crossflow_secondaries, impact_flux
   use sheath_model_similarity, only: excludes_minimum
   use sheath_model_ions, only: ion_density_ratio
   use sheath_model_quadrature, only: gauss_legendre_unit, dawson
@@ -18,7 +18,7 @@ module sheath_model_valley
   implicit none
   private
   public :: dark_action, resample_dark_layer
-  public :: inner_layer, solve_crossflow_layer, similarity_drop_lower_bound
+  public :: inner_layer, crossflow_secondaries, solve_crossflow_layer, similarity_drop_lower_bound
   ! Shared internally with the projected steady sheath.
   public :: valley_model, fit_valley, incident, panels
   ! Shared internally with the exterior of the nonlinear edge condition.
@@ -63,6 +63,8 @@ module sheath_model_valley
     character(len=1) :: branch = ''
     real(dp) :: edge_potential_v, minimum_potential_v, wall_potential_v, minimum_height_m
     real(dp) :: escaping_flux_m2_s, ion_density_change
+    ! Gross secondary source before recapture, and its ratio to absorbed wind flux.
+    real(dp) :: secondary_flux_m2_s = 0.0_dp, secondary_yield = 0.0_dp
     real(dp) :: returned_flux_m2_s = 0.0_dp, returned_speed_mps = 0.0_dp
     real(dp), allocatable :: inward_speed_mps(:), speed_weights_mps(:), inward_vdf_s_m4(:), wind_inward_speed_mps(:)
     logical :: similarity_minimum_excluded = .false.
@@ -83,7 +85,7 @@ module sheath_model_valley
     real(dp), allocatable :: inner(:)
     real(dp) :: n0, v0, temp, drift, far_stress
     real(dp), allocatable :: fraction(:), mean(:), sigma(:), tail(:)
-    type(fixed_emission) :: source
+    type(crossflow_emission) :: source
   end type valley_model
 
   type :: trial
@@ -214,12 +216,13 @@ contains
   !! incoming modes, on which solve_crossflow_sphere and solve_crossflow_disk
   !! build their exterior. A root cannot establish existence of the
   !! exterior profile or its stability.
-  subroutine solve_crossflow_layer(input, result, status, message, exterior)
+  subroutine solve_crossflow_layer(input, result, status, message, exterior, secondaries)
     type(fixed_reservoir_input), intent(in) :: input
     type(inner_layer), intent(out) :: result
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
     character(len=*), intent(in), optional :: exterior
+    type(crossflow_secondaries), intent(in), optional :: secondaries
     type(valley_model) :: m
     logical :: linear
     linear = .false.
@@ -229,12 +232,14 @@ contains
       if (trim(exterior) /= 'nonlinear' .and. trim(exterior) /= 'linear') return
       linear = trim(exterior) == 'linear'
     end if
-    call fit_valley(input, linear, m, result, status, message)
+    call fit_valley(input, linear, m, result, status, message, secondaries)
   end subroutine solve_crossflow_layer
 
-  subroutine fit_valley(input, linear_exterior, m, result, status, message, line_mobile_ions, line_field, actions)
+  subroutine fit_valley(input, linear_exterior, m, result, status, message, secondaries, line_mobile_ions, line_field, &
+      actions, mobile_ions)
+    type(crossflow_secondaries), intent(in), optional :: secondaries
     type(dark_action), optional, intent(out) :: actions(2)
-    logical, intent(in), optional :: line_mobile_ions
+    logical, intent(in), optional :: line_mobile_ions, mobile_ions
     real(dp), intent(in), optional :: line_field
     type(fixed_reservoir_input), intent(in) :: input
     logical, intent(in) :: linear_exterior
@@ -266,6 +271,16 @@ contains
         m%ion_response = qe*m%temp/(input%ion_mass_kg*input%ion_entry_speed_mps**2)
       end if
     end if
+    if (present(mobile_ions)) then
+      if (mobile_ions) then
+        if (input%ion_temperature_ev /= 0) then
+          status = SHEATH_INVALID_ARGUMENT
+          message = 'Cold-ion acceleration in the cross-flow layer requires zero ion temperature.'
+          return
+        end if
+        m%ion_response = qe*m%temp/(input%ion_mass_kg*input%ion_entry_speed_mps**2)
+      end if
+    end if
     if (present(line_field)) then
       status = SHEATH_INVALID_ARGUMENT
       message = 'The imposed field must be a finite magnitude on a moving cold-ion contact.'
@@ -287,13 +302,24 @@ contains
     m%far_stress = dot_product(m%fraction, m%mean**2 + m%sigma**2)
     call m%source%initialize(input%emission, input%electron_mass_kg, m%n0*m%v0)
     status = SHEATH_INVALID_ARGUMENT
-    message = 'A steady layer requires positive emission.'
-    if (m%source%total <= 0) then
-      ! The experimental field-line limit has no emitted population
-      ! after sunset. The linear C equations remain regular there.
-      if (.not. m%line_contact .or. .not. linear_exterior .or. m%source%binned) return
-      if (m%source%temperature <= 0 .or. m%source%total < 0) return
-    end if
+    if (present(secondaries)) m%source%law = secondaries
+    associate (law => m%source%law)
+      message = 'Invalid cross-flow secondary yield, peak energy or temperature.'
+      if (.not. law%valid()) return
+      if (law%peak_yield > 0) then
+        message = 'Cross-flow secondaries require a Maxwellian primary emission.'
+        if (m%source%binned) return
+        if (law%perpendicular_temperature_ev == 0 .and. all(input%electrons%temperature_ev == m%temp)) then
+          law%perpendicular_temperature_ev = m%temp
+        end if
+      else if (m%source%total <= 0) then
+        message = 'A steady layer requires positive emission.'
+        ! The experimental field-line limit has no emitted population
+        ! after sunset. The linear C equations remain regular there.
+        if (.not. m%line_contact .or. .not. linear_exterior .or. m%source%binned) return
+        if (m%source%temperature <= 0 .or. m%source%total < 0) return
+      end if
+    end associate
     cutoff = maxval(m%mean + 8.5_dp*m%sigma)
     m%tail = [0.0003_dp, 0.01_dp, 0.08_dp, 0.25_dp, 0.75_dp, 1.5_dp, 3.0_dp, 5.0_dp, 8.0_dp]
     do while (m%tail(size(m%tail)) < cutoff)
@@ -392,6 +418,7 @@ contains
       if (status /= SHEATH_OK) return
       coarse = layers(1)
       result = layers(2)
+      m%source%secondary = models(2)%source%secondary
       call compare_layers()
       ! An A/C transition can be unresolved in height when the wall
       ! and minimum coincide to the absolute voltage tolerance. Keep
@@ -404,6 +431,7 @@ contains
         call at_order(models(2), marginal, layers(1), codes(1), texts(1), saved(2))
         if (codes(1) /= SHEATH_OK) return
         m%order = models(2)%order
+        m%source%secondary = models(2)%source%secondary
         coarse = result
         result = layers(1)
         status = SHEATH_OK
@@ -422,6 +450,7 @@ contains
       end if
       if (.not. (abs(coarse%edge_potential_v - result%edge_potential_v) <= 1.e-5_dp &
           + 5.e-4_dp*abs(result%edge_potential_v) .and. &
+          abs(coarse%secondary_yield - result%secondary_yield) <= 1.e-7_dp + 5.e-4_dp*result%secondary_yield .and. &
           agree(coarse%potential_v, result%potential_v, 1.e-5_dp) .and. agree(coarse%z_m, result%z_m, 1.e-5_dp) .and. &
           agree(coarse%electric_field_v_m, result%electric_field_v_m, 5.e-4_dp*field_unit) .and. &
           agree(coarse%electron_density_m3, result%electron_density_m3, 5.e-4_dp*m%n0) .and. &
@@ -435,18 +464,91 @@ contains
   !> The layer at the quadrature order of m: the root search, or the marginal layer.
   subroutine at_order(m, marginal, result, status, message, action)
     type(dark_action), intent(out) :: action
-    type(valley_model), intent(in) :: m
+    type(valley_model), intent(inout) :: m
     logical, intent(in) :: marginal
     type(inner_layer), intent(out) :: result
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
-    if (m%reduced_wind) then
-      call drifting_minimum(m, result, status, message)
-    else if (marginal) then
-      call marginal_layer(m, result, status, message)
-    else
-      call solve(m, result, status, message, action)
-    end if
+    real(dp), allocatable :: energy(:), flux(:), comp(:, :), total_comp(:), u_base(:), u_shift(:), y_comp(:)
+    real(dp) :: barrier, cut, target, previous, residual, last_residual, candidate_flux, gain, part
+    integer :: k, first, j, nc
+
+    ! Close the gross secondary flux separately at each quadrature order. For each
+    ! trial solve the full layer, including the two spectra on both sides of the minimum.
+    associate (source => m%source, law => m%source%law)
+      source%secondary = 0
+      if (source%total == 0 .and. .not. m%line_contact) source%secondary = m%drift*min(law%peak_yield, 0.5_dp)
+      previous = 0
+      last_residual = 0
+      do k = 1, 20
+        if (m%reduced_wind) then
+          call drifting_minimum(m, result, status, message)
+        else if (marginal) then
+          call marginal_layer(m, result, status, message)
+        else
+          call solve(m, result, status, message, action)
+        end if
+        if (status /= SHEATH_OK .or. law%peak_yield == 0) return
+        ! Only wind electrons passing the minimum strike the wall. In B the
+        ! separate low-speed band returning from outside is not incident wind.
+        barrier = result%wall_potential_v - result%minimum_potential_v
+        cut = result%edge_potential_v - result%minimum_potential_v
+        associate (v => result%inward_speed_mps, w => result%speed_weights_mps, f => result%inward_vdf_s_m4, &
+            v_inf => result%wind_inward_speed_mps)
+          first = count(v <= max(result%returned_speed_mps, m%v0*sqrt(2*cut/m%temp))) + 1
+          energy = max(0.0_dp, 0.5_dp*m%temp*(v(first:)/m%v0)**2 - cut) + barrier
+          flux = v(first:)*w(first:)*f(first:)/(m%n0*m%v0)
+          if (law%perpendicular_temperature_ev > 0) then
+            call impact_flux(law, energy, flux, target)
+          else
+            nc = size(m%mean)
+            if (allocated(comp)) deallocate (comp, total_comp)
+            allocate (comp(size(flux), nc), total_comp(size(flux)))
+            if (m%linear_exterior) then
+              u_base = v(first:)/m%v0
+              u_shift = (v_inf(first:) - v(first:))/m%v0
+              do j = 1, nc
+                y_comp = (u_base - m%mean(j))/m%sigma(j)
+                comp(:, j) = max(0.0_dp, m%fraction(j)/m%sigma(j)*exp(-0.5_dp*y_comp**2)*(1.0_dp - y_comp*u_shift/m%sigma(j)))
+              end do
+            else
+              u_base = v_inf(first:)/m%v0
+              do j = 1, nc
+                y_comp = (u_base - m%mean(j))/m%sigma(j)
+                comp(:, j) = m%fraction(j)/m%sigma(j)*exp(-0.5_dp*y_comp**2)
+              end do
+            end if
+            total_comp = sum(comp, dim=2)
+            target = 0
+            do j = 1, nc
+              call impact_flux(law, energy, merge(flux*comp(:, j)/max(total_comp, tiny(1.0_dp)), flux*m%fraction(j), &
+                  total_comp > 0), part, perpendicular_ev=m%temp*m%sigma(j)**2)
+              target = target + part
+            end do
+          end if
+        end associate
+        if (.not. ieee_is_finite(target) .or. sum(flux) <= 0) exit
+        residual = target - source%secondary
+        if (abs(residual) <= 1.e-9_dp*max(target, tiny(1.0_dp))) then
+          result%secondary_flux_m2_s = source%secondary*m%n0*m%v0
+          result%secondary_yield = source%secondary/sum(flux)
+          return
+        end if
+        ! First predict the feedback from floating current at fixed barrier.
+        ! Then use the secant of the fully recomputed residual.
+        gain = target/sum(flux)*exp(-barrier/law%temperature_ev)
+        candidate_flux = source%secondary + residual/max(0.5_dp, 1 - gain)
+        if (k > 1 .and. residual /= last_residual) then
+          candidate_flux = source%secondary - residual*(source%secondary - previous)/(residual - last_residual)
+        end if
+        if (candidate_flux <= 0 .or. .not. ieee_is_finite(candidate_flux)) candidate_flux = target
+        previous = source%secondary
+        last_residual = residual
+        source%secondary = candidate_flux
+      end do
+    end associate
+    status = SHEATH_NUMERICAL_FAILURE
+    message = 'Cross-flow secondary emission did not converge.'
   end subroutine at_order
 
   pure logical function agree(coarse, fine, atol)
@@ -566,6 +668,7 @@ contains
     type(valley_model), intent(in) :: m
     real(dp), intent(in) :: a
     real(dp), allocatable, intent(out) :: q(:), flux(:)
+    real(dp), parameter :: thermal(*) = [0.0_dp, 0.1_dp, 0.5_dp, 1.5_dp, 3.0_dp, 6.0_dp, 10.0_dp]
     real(dp), parameter :: cuts(*) = [0.006_dp, 0.02_dp, 0.06_dp, 0.15_dp, 0.33_dp, 0.72_dp, 1.5_dp, 3.0_dp]
     real(dp), allocatable :: edges(:)
     integer :: i, j
@@ -584,7 +687,8 @@ contains
       end do
       call panels(edges, m%order/2, q, flux)
     else
-      edges = [0.0_dp, 0.1_dp, 0.5_dp, 1.5_dp, 3.0_dp, 6.0_dp, 10.0_dp]*sqrt(m%source%temperature/m%temp)
+      edges = thermal*sqrt(m%source%temperature/m%temp)
+      if (m%source%secondary > 0) edges = merged(edges, thermal*sqrt(m%source%law%temperature_ev/m%temp))
       call panels(edges, m%order, q, flux)
     end if
     do j = 1, size(q)
@@ -1116,11 +1220,11 @@ contains
     message = 'Unresolved drifting contact.'
     n = (size(m%inner) + size(m%tail) - 1)*m%order + 1
     allocate (r(n + 1), rp(n + 1), x(n), xp(n))
-    y = max(log(0.0025_dp), log(0.55_dp) - 0.375_dp*m%drift**2)
+    y = max(-34._dp, log(0.55_dp) - 0.375_dp*m%drift**2)
     call projected_wind(m, y, r, x, ok)
     if (.not. ok) return
     best = norm2(r)
-    do iter = 1, 12
+    do iter = 1, 20
       if (iter > 1 .and. best < 1.e-11_dp) exit
       call projected_wind(m, y + delta, rp, xp, ok)
       if (.not. ok) return
@@ -1129,9 +1233,9 @@ contains
       step = -dot_product(r, g)/dot_product(g, g)
       if (.not. ieee_is_finite(step)) return
       if (abs(step) < 1.e-7_dp) exit
-      step = max(-0.7_dp, min(0.7_dp, step))
+      step = max(-1.5_dp, min(1.5_dp, step))
       do j = 1, 6
-        if (y + step > -6 .and. y + step < 2) then
+        if (y + step > -36 .and. y + step < 2) then
           call projected_wind(m, y + step, rp, xp, ok)
           if (.not. ok) return
           value = norm2(rp)
@@ -1141,7 +1245,7 @@ contains
       end do
       if (j > 6) then
         ! A minimum pinned to the search bound does not determine b.
-        if (y + 2*step <= -6 .or. y + 2*step >= 2 .or. iter == 1) return
+        if (y + 2*step <= -36 .or. y + 2*step >= 2 .or. iter == 1) return
         exit
       end if
       best = value
@@ -1404,7 +1508,7 @@ contains
     left = 0
     do i = 1, n + 1
       if (.not. m%source%binned) then
-        right = min(h, 12*sqrt(m%source%temperature/m%temp))
+        right = min(h, 12*sqrt(m%source%tail_temperature()/m%temp))
       else if (i > n) then
         right = h
       else
@@ -2163,8 +2267,12 @@ contains
       else
         call returning(m, speed, max(0.0_dp, e%a - y), e%a, x32, w32, number, rise)
       end if
+      if (1 - 2*m%ion_response*y <= 0) then
+        first_integral = -1.0_dp
+        return
+      end if
       emitted_density = emitted_density + number
-      first_integral = first_integral + rise/y - 1
+      first_integral = first_integral + rise/y - 2/(1 + sqrt(1 - 2*m%ion_response*y))
     end subroutine moments
   end subroutine returned_profile
 

@@ -82,10 +82,10 @@ contains
   end subroutine
 
   ! state: wall potential, lowest potential, edge potential, edge density and edge speed of the solution.
-  subroutine sm_rarefaction_profile(error, params, ne, electrons, nb, energy, flux, state, points, closest, height, &
-      potential, field, electron, ion) bind(c)
+  subroutine sm_rarefaction_profile(error, params, ne, electrons, nb, energy, flux, state, points, closest, &
+      wall_points, height, potential, field, electron, ion) bind(c)
     type(error_info), intent(out) :: error
-    integer(c_int), value :: ne, nb, points
+    integer(c_int), value :: ne, nb, points, wall_points
     real(c_double), intent(in) :: params(8), electrons(3, ne), energy(*), flux(*), state(5)
     real(c_double), value :: closest
     real(c_double), intent(out) :: height(*), potential(*), field(*), electron(*), ion(*)
@@ -93,6 +93,7 @@ contains
     type(rarefaction_sheath) :: sheath
     type(rarefaction_profile) :: profile
     integer(i32) :: status
+    integer :: total
     character(256) :: message
     call unpack(input, params, electrons, nb, energy, flux)
     sheath%wall_potential_v = state(1)
@@ -100,14 +101,16 @@ contains
     sheath%edge_potential_v = state(3)
     sheath%edge_density_m3 = state(4)
     sheath%edge_speed_mps = state(5)
-    call rarefaction_sheath_profile(input, sheath, profile, status, message, points=int(points), closest=closest)
+    call rarefaction_sheath_profile(input, sheath, profile, status, message, points=int(points), closest=closest, &
+        wall_points=int(wall_points))
     call finish(error, status, message)
     if (status /= SHEATH_OK) return
-    height(:points) = profile%height_m
-    potential(:points) = profile%potential_v
-    field(:points) = profile%electric_field_v_m
-    electron(:points) = profile%electron_density_m3
-    ion(:points) = profile%ion_density_m3
+    total = size(profile%height_m)
+    height(:total) = profile%height_m
+    potential(:total) = profile%potential_v
+    field(:total) = profile%electric_field_v_m
+    electron(:total) = profile%electron_density_m3
+    ion(:total) = profile%ion_density_m3
   end subroutine
 
 end module rarefaction_bindings

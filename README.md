@@ -10,10 +10,10 @@
 
 | 用途 | モデルと境界条件 | 得られるもの | 対応言語 | 詳細 |
 | --- | --- | --- | --- | --- |
-| **月の昼側のシースを太陽風までつなぐ**（既定） | **横流れモデル**：遠方の太陽風（電流 0 の Maxwell 分布と高マッハのイオン）を固定し、壁から準中性の端までの内層と、磁化された準中性の外側を、日照面の幾何（球の昼側・円板）でつなぐ | 半 Maxwell 源または法線エネルギーの bin 源による Type A / B / C の零電流解、壁・谷・端の電位、端から風までの外側の電位、壁から月半径の程度の高さまでの電位、端の電子分布 | **Fortran**・**Python**：全機能 | [横流れモデル](docs/model/steady/index.md#steady-connection) |
-| **太陽が低い面・夜側の面の電位を求める** | **希薄波モデル**：イオンの法線速さが音速より遅い、または負の面。負に帯電した壁がイオンを吸い込んでできる希薄波で、未擾乱のプラズマとシースをつなぐ | 壁電位、シースの端の電位・密度、壁に届くイオンの流束、希薄波とシースの電位。<br>・零電流（浮いた壁）<br>・壁電位指定（壁電流が出力）<br>・Maxwell・κ 電子、二次電子と光電子、空間電荷制限 | **Fortran**・**Python**：全機能 | [希薄波モデル](docs/model/rarefaction/index.md#rarefaction-model) |
-| **地方太陽時に沿って昼夜を解く** | 法線マッハ数と光電子の有無で横流れ・希薄波を選択 | 各時刻の浮遊解、両モデルの比較、壁からの分布と外側の自己相似解 | **Fortran**・**Python** | [昼夜の切り替え](docs/model/diurnal.md) |
-| **昼側から夜側、後流まで同じ磁力線を追う** | **磁力線移流（試験モデル）**。風に垂直な磁場と円形断面を仮定し、移動する交点の近くでイオンの流入と光電子放出を計算 | 解けた位置の内層、運ばれた電子による電位、後流の密度。未解の位置は明示し、全周の連続解は仮定しない | **Fortran**・**Python** | [磁力線移流](docs/model/field-line.md) |
+| **月の昼側のシースを太陽風までつなぐ**（既定） | **横流れモデル**：遠方の太陽風（電流 0 の Maxwell 分布と高マッハのイオン）を固定し、壁から準中性の端までの内層と、磁化された準中性の外側を、日照面の幾何（球の昼側・円板）でつなぐ | 半 Maxwell 源または法線エネルギーの bin 源（二次電子放出も指定可）による Type A / B / C の零電流解、壁・谷・端の電位、端から風までの外側の電位、壁から月半径の程度の高さまでの電位、端の電子分布 | **Fortran**・**Python**：全機能 | [横流れモデル](docs/model/steady/index.md#steady-connection) |
+| **太陽が低い面・夜側の面の電位を求める** | **希薄波モデル**：イオンの法線速さが音速より遅い、または負の面。負に帯電した壁がイオンを吸い込んでできる希薄波で、未擾乱のプラズマとシースをつなぐ | 壁電位、シースの端の電位・密度、壁に届くイオンの流束、希薄波とシースの電位。<br>・零電流（浮いた壁）<br>・壁電位指定（壁電流が出力）<br>・Maxwell・κ 電子、二次電子、半 Maxwell 源・bin 源での空間電荷制限解（Type A） | **Fortran**・**Python**：全機能 | [希薄波モデル](docs/model/rarefaction/index.md#rarefaction-model) |
+| **地方太陽時に沿って昼夜を解く** | 法線マッハ数と光電子の有無で横流れ・希薄波を選択（重なり帯での比較と `estimate` 補間、両側の二次電子・κ・冷イオン加速の対称化設定付き） | 各時刻の浮遊解、両モデルの比較と補間境界量、壁からの分布と外側の自己相似解 | **Fortran**・**Python** | [昼夜の切り替え](docs/model/diurnal.md) |
+| **昼側から夜側、後流まで同じ磁力線を追う** | **磁力線移流と後流（試験モデル）**。風に垂直な磁場と円形断面を仮定し、移動する交点でのシース（全周有限デバイ閉包 `poisson` 対応）、後流の運動論的移流、対向イオンビーム分散と 1D Vlasov ズームインを計算 | 交点の内層と輸送モード断面、運動論的磁力線断面、後流での電子到達閉包と冷イオンシート発展、対向流の不安定モードと非線形飽和 | **Fortran**・**Python** | [磁力線移流](docs/model/field-line.md) · [後流](docs/model/wake.md) |
 | **準中性の上流へつなぐ標準シースを解く** | **Zhao モデル**：上流（$`z \to \infty`$）で $`\phi = 0`$、$`E = 0`$ の準中性域を仮定し、背景電子の規格化 $`N_e`$ を未知数として解く | Type A / B / C の平衡解・プロファイル・流束・解マップ。<br>・零電流（$`J_z = 0`$）<br>・境界電場指定（$`E_H`$ 指定）<br>・任意電位での静的評価 | **Fortran**：全機能（bin 放出スペクトル含む）<br>**Python**：$`J_z = 0`$（Maxwell 源・VDF 評価含む） | [物理モデル](docs/model/index.md) |
 | **遠方の電子分布を固定して調べる** | **遠方固定モデル**：遠方 0 V の電子分布（複数 Maxwell・$`\kappa`$ 分布）の密度をそのまま固定する | 谷底での分岐判定（Type A / B の境界）、上端 0 V の有限箱解、電子が遠方の分布へ入れ替わる準中性の外側領域付きプロファイル（入れ替わり方は滞在時間比例・距離比例・数を保存する置換から選択、Maxwell・bin 放出源、枝の省略可）。<br>・零電流<br>・壁電位指定（壁電流が出力） | **Fortran**：全機能<br>**Python**：零電流 | [遠方固定モデル](docs/model/fixed/index.md#fixed-reservoir) |
 | **PIC 等の粒子シミュレータと結合する** | **Matching Plane 結合**：計算領域の上端面（$`z = 0`$）を外側のシース（横流れモデル（既定）、希薄波モデル、Zhao モデル、遠方固定モデル）に接続する | 面の電位・電場・粒子注入／反射条件、流出電子スペクトルからの放出源構築、零電流反復・電場電流の候補選択・checkpoint | **Fortran** | [シミュレータ結合](docs/coupling.md) |
@@ -75,7 +75,7 @@ print(f"wall {sheath.wall_potential_v:.2f} V, edge {sheath.edge_potential_v:.2f}
 
 昼夜を通して求める場合は、[地方太陽時を指定する例](docs/python-api.md#diurnal)の `solve_diurnal_cycle` を使います。各時刻の解は独立で、[OpenMP を有効にしたビルド](docs/getting-started.md#crossflow-openmp)では異なる太陽高度を並列に解けます。太陽高度を直接指定する場合は `solve_diurnal_sheath` を使います。
 
-円のそばを通る磁力線を追う [磁力線移流の例](examples/field_line.py) では、`solve_field_line_contacts` が各交点の解と成否を返します。`prepare_field_line` で作った履歴から、同じ磁力線の複数の断面を求められます。[未解の位置と後流の近似](docs/model/field-line.md)を確認して使ってください。
+円のそばを通る磁力線を追う [磁力線移流の例](examples/field_line.py) では、`solve_field_line_contacts` が各交点の解と成否を返します。`transition="poisson"` で夜側の希薄域まで有限デバイ背景で閉じ、`prepare_field_line` の履歴から外側の断面を求められます。円の背後で両側から流入するイオンビームと電子の運動論は [後流の運動論と対向流](docs/model/wake.md) にまとめています。
 
 > **v0.8.0 での変更**　浮遊電位の計算では、光電子の放出が強いと壁の前に電位の谷ができ、一部の電子が戻る解も返します。従来どおり単調解だけを求めるには、`solve_rarefaction_sheath` に Python では `monotone=True`、Fortran では `monotone=.true.` を指定します。
 
@@ -108,7 +108,7 @@ fpm run --example fixed_entry        # Zhao モデル
 
 ```toml
 [dependencies]
-sheath-model = { git = "https://github.com/Nkzono99/sheath-model.git", tag = "v0.11.0" }
+sheath-model = { git = "https://github.com/Nkzono99/sheath-model.git", tag = "v0.12.0" }
 ```
 
 > [!TIP]

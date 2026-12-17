@@ -96,6 +96,67 @@ program test_fixed_matching
   call check(trim(after%branch) == 'B_out', 'update continues B_out')
   call plane_checks(after, 'updated B_out')
   call round_trip(iteration, 'B_out')
+
+  ! Twilight rarefaction matching from a wall above a matching plane, then updated with observed binned outflow
+  ! spectra in Type A (valley) and across C <-> A transitions without falling back to the wall Maxwellian.
+  block
+    type(fixed_reservoir_input) :: twilight
+    type(fixed_reservoir_solver) :: rar_solver
+    type(fixed_reservoir_matching_iteration) :: rar_iter
+    type(fixed_reservoir_matching_conditions) :: c0, c1, c2, c3
+    type(emission_source) :: binned_a, binned_c
+    real(dp) :: plane_z, total_pe
+    real(dp), allocatable :: e_edges(:), f_a(:), f_c(:)
+
+    twilight%electrons = [maxwellian_electrons(5.e6_dp, 10.0_dp, 0.0_dp)]
+    twilight%ion_density_m3 = 5.e6_dp
+    twilight%ion_entry_speed_mps = 400.e3_dp*sin(2.5_dp*pi/180.0_dp)
+    twilight%ion_temperature_ev = 10.0_dp
+    total_pe = (4.5e-6_dp/qe)*sin(2.5_dp*pi/180.0_dp)
+    twilight%emission = maxwellian_flux(total_pe, 2.2_dp)
+    rar_solver%closure = 'rarefaction'
+    plane_z = 1.484924e-4_dp
+    call rar_iter%initialize_from_wall(twilight, rar_solver, plane_z, status, message)
+    call ok('rarefaction initialize_from_wall')
+    c0 = rar_iter%conditions()
+    call check(trim(c0%branch) == 'A', 'twilight starts in Type A')
+    call check(c0%electron_path_minimum_v < c0%plane_potential_v, 'twilight plane sits above outer valley')
+    call plane_checks(c0, 'rarefaction wall init')
+
+    e_edges = log_energy_edges()
+    f_a = c0%emitted_outward_flux_m2_s*(0.85_dp*(exp(-e_edges(:size(e_edges) - 1)/2.0_dp) - exp(-e_edges(2:)/2.0_dp)) &
+        + 0.15_dp*(exp(-e_edges(:size(e_edges) - 1)/4.5_dp) - exp(-e_edges(2:)/4.5_dp)))
+    call observed_outflow_source(e_edges, f_a, binned_a, status, message)
+    call ok('binned Type A source')
+    call rar_iter%update(binned_a, status, message)
+    call ok('rarefaction binned Type A update')
+    c1 = rar_iter%conditions()
+    call check(trim(c1%branch) == 'A', 'binned twilight update stays in Type A')
+    call check(c1%electron_path_minimum_v < c1%plane_potential_v, 'binned twilight keeps outer valley')
+    call plane_checks(c1, 'rarefaction binned A')
+    kept = rar_iter%source()
+    call check(kept%is_binned(), 'rarefaction kept binned Type A source')
+
+    f_c = 0.05_dp*f_a
+    call observed_outflow_source(e_edges, f_c, binned_c, status, message)
+    call ok('binned Type C source')
+    call rar_iter%update(binned_c, status, message)
+    call ok('rarefaction A -> C transition')
+    c2 = rar_iter%conditions()
+    call check(trim(c2%branch) == 'C', 'weak binned twilight source switches to Type C')
+    call plane_checks(c2, 'rarefaction binned C')
+
+    call rar_iter%update(binned_a, status, message)
+    call ok('rarefaction C -> A transition')
+    c3 = rar_iter%conditions()
+    call check(trim(c3%branch) == 'A', 'restored binned twilight source returns to Type A')
+    call near(c3%plane_potential_v, c1%plane_potential_v, 1.e-6_dp, 'C -> A recovers same Type A potential')
+    call plane_checks(c3, 'rarefaction binned C -> A')
+    reservoir = twilight
+    solver = rar_solver
+    call round_trip(rar_iter, 'rarefaction binned A')
+  end block
+
   print *, 'Fixed-reservoir matching conditions and iteration checks passed.'
 
 contains

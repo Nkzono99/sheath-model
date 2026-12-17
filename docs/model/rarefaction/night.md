@@ -73,9 +73,9 @@ x=\frac{\phi-\phi_m}{S-\phi_m}.
 \Gamma_e=\Gamma_i+\Gamma_{\rm esc}
 ```
 
-とします。`escaping_flux_m2_s` は $`\Gamma_{\rm esc}`$ です。単調解では $`b=0`$ で全ての放出電子が脱出します。空間電荷制限解では、谷で電場がゼロになる条件も満たすように $`\phi_m`$ と $`b`$ を求めます。谷より上の[シース](sheath.md)と[希薄波](wave.md)には脱出した電子だけが寄与します。
+とします。法線エネルギーの bin 源（`BinnedEmission` / `binned_emission`）の場合は、障壁 $`b`$ より上の各エネルギー区間の流束（障壁が横切る区間はエネルギーについて一様として按分）を足し合わせ、障壁で減速した後のスペクトルを谷より上のシースと波に渡します。`escaping_flux_m2_s` は $`\Gamma_{\rm esc}`$ です。単調解では $`b=0`$ で全ての放出電子が脱出します。空間電荷制限解では、谷で電場がゼロになる条件も満たすように $`\phi_m`$ と $`b`$ を求めます。谷より上の[シース](sheath.md)と[希薄波](wave.md)には脱出した電子だけが寄与します。
 
-- 浮いた壁で単調解だけを求める場合は `monotone=True`（Fortran は `monotone=.true.`）とします。壁電位を指定する場合と、正の流束を持つ bin 放出源では単調解だけを扱います。[粒子シミュレータとの結合](../../coupling.md#rarefaction-coupling)でも、半 Maxwell 放出で零電流を課す場合は谷を扱えます。
-- 既定のプロファイルは最低電位を高さ 0 とします。[昼夜の切り替え](../diurnal.md)や Fortran の `wall_points` 指定では、壁を高さ 0 として壁と谷の間も求められます。`wall_field_v_m` は壁面の値です。
+- 浮いた壁で単調解だけを求める場合は `monotone=True`（Fortran は `monotone=.true.`）とします。壁電位を指定する場合（`solve_rarefaction_at_wall`）は単調解だけを扱います。[粒子シミュレータとの結合](../../coupling.md#rarefaction-coupling)でも、半 Maxwell 放出と観測した bin 放出源（`observed_outflow_source`）のどちらでも、零電流（方式 A）を課す場合は空間電荷制限解（Type A）を扱えます。
+- 既定のプロファイルは最低電位を高さ 0 とします。[昼夜の切り替え](../diurnal.md)や `wall_points` 指定（Python の `sheath.profile(..., wall_points=...)`、Fortran の `rarefaction_sheath_profile(..., wall_points=...)`）では、半 Maxwell 源・bin 源ともに壁を高さ 0 として壁と谷の間の戻り層も求められます。`wall_field_v_m` は壁面の値です。
 - 解法は放出のない壁につながる解を追います。別の根の有無や安定性を判定するものではありません。谷への冷たいイオンの蓄積や逆シースは扱いません。
 - この平面一次元モデルは、ウェイクへの両側からの流入、磁場、地形を含みません。壁とシース端の電位差を衛星高度での観測と比べるには、シース端と観測位置の間の電位差も必要です。

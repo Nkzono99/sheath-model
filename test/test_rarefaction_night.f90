@@ -166,6 +166,49 @@ program test_rarefaction_night
   if (abs(s%escaping_flux_m2_s/(5.4e12_dp*exp(-barrier/2.2_dp)) - 1) > 1.e-10_dp) error stop 'returned photoelectrons'
   if (abs(s%net_current_a_m2) > 1.e-9_dp*qe*s%ion_flux_m2_s) error stop 'photoemission floating current'
 
+  ! Binned photoelectrons in a twilight rarefaction wave (normal Mach < 1, Type A valley):
+  ! agree with the smooth Maxwellian and obey Poisson's equation across both the return layer and the outer sheath.
+  block
+    real(dp) :: edges(146), bin_flux(145), total_flux
+    integer :: k
+    edges(1) = 0.0_dp
+    do k = 1, 145
+      edges(k + 1) = 1.e-3_dp*(2.e5_dp)**(real(k - 1, dp)/144.0_dp)
+    end do
+    total_flux = (4.5e-6_dp/qe)*sin(2.5_dp*pi/180.0_dp)
+    bin_flux = total_flux*(exp(-edges(:145)/2.2_dp) - exp(-edges(2:)/2.2_dp))
+    wind = rarefaction_input(electrons=[maxwellian_electrons(5.e6_dp, 10.0_dp)], &
+        ion_speed_mps=400.e3_dp*sin(2.5_dp*pi/180.0_dp), ion_temperature_ev=10.0_dp)
+    source = maxwellian_emission(1.0_dp, 2.2_dp)
+    wind%emission = source%with_outward_flux(total_flux, electron_mass)
+    call solve_rarefaction_sheath(wind, other, status, message)
+    call ok()
+    wind%emission = binned_emission(edges, bin_flux)
+    call solve_rarefaction_sheath(wind, s, status, message)
+    call ok()
+    barrier = s%wall_potential_v - s%minimum_potential_v
+    if (.not. (s%normal_mach < 1.0_dp .and. barrier > 0.0_dp)) error stop 'twilight binned limited state'
+    call near(s%minimum_potential_v, other%minimum_potential_v, 2.e-3_dp, 'binned twilight minimum')
+    call near(s%wall_potential_v, other%wall_potential_v, 3.e-3_dp, 'binned twilight wall')
+    call near(s%wall_field_v_m, other%wall_field_v_m, 1.e-3_dp*abs(other%wall_field_v_m), 'binned twilight wall field')
+    if (abs(s%net_current_a_m2) > 1.e-9_dp*qe*s%ion_flux_m2_s) error stop 'binned twilight floating current'
+    call rarefaction_sheath_profile(wind, s, p, status, message, points=1201, closest=1.e-2_dp, wall_points=400)
+    call ok()
+    if (size(p%height_m) /= 1601 .or. p%height_m(1) /= 0.0_dp) error stop 'binned inner+outer profile size'
+    if (abs(p%potential_v(1) - s%wall_potential_v) > 1.e-12_dp) error stop 'binned profile starts at wall'
+    if (abs(p%potential_v(401) - s%minimum_potential_v) > 1.e-12_dp) error stop 'binned profile reaches minimum'
+    do i = 50, 350, 75
+      charge = qe*(p%ion_density_m3(i) - p%electron_density_m3(i))
+      change = (p%electric_field_v_m(i + 1)**2 - p%electric_field_v_m(i - 1)**2)/(p%potential_v(i + 1) - p%potential_v(i - 1))
+      if (abs(change/(-2*charge/eps0) - 1) > 1.e-2_dp) error stop 'Poisson equation inside binned return layer'
+    end do
+    do i = 600, 1400, 200
+      charge = qe*(p%ion_density_m3(i) - p%electron_density_m3(i))
+      change = (p%electric_field_v_m(i + 1)**2 - p%electric_field_v_m(i - 1)**2)/(p%potential_v(i + 1) - p%potential_v(i - 1))
+      if (abs(change/(-2*charge/eps0) - 1) > 3.e-3_dp) error stop 'Poisson equation above binned minimum'
+    end do
+  end block
+
   ! Inputs outside the model.
   wind = rarefaction_input(electrons=[kappa_electrons(density, 12.0_dp, 1.4_dp)])
   call solve_rarefaction_sheath(wind, s, status, message)
