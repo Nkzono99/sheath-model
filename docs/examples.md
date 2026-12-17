@@ -369,6 +369,7 @@ python examples/branch_explorer_data.py --workers 8
 | [太陽高度と壁電位](figures/rarefaction_elevation.png) | 夜側 60° から太陽高度 30° までの、希薄波モデルの単調解と横流れモデルの内層の壁電位。データは [rarefaction_elevation.csv](figures/data/rarefaction_elevation.csv) | [横流れモデルとの使い分け](model/rarefaction/index.md#rarefaction-day-night) | `plot_model_rarefaction.py --only elevation`（約 30 秒） |
 | <a id="diurnal-figures"></a>[太陽高度ごとの電位と流束](figures/diurnal_elevation.png) | 月面の例で太陽高度を −90° から 90° まで変えたときの壁・谷・端の電位と、壁での流束。データは [diurnal_explorer.json](figures/data/diurnal_explorer.json)（`diurnal_explorer_data.py`、2 コアで約 3 分） | [太陽高度で変わるもの](model/diurnal.md#diurnal-elevation) | `plot_diurnal.py --only elevation` |
 | [月の周りの電位の作り方](figures/diurnal_map.png) | 同じデータから、方向ごとの一次元の解を高さに直して月の周りに並べる 4 段階（16:9） | [月の周りの分布の作り方](model/diurnal.md#diurnal-map) | `plot_diurnal.py --only map` |
+| [磁場の向きを固定した昼側](figures/diurnal_oblique.png) | 太陽風と 45° の IMF の下で、地点ごとの磁場の傾きが変える 2 つの量、壁の電位（平面の近似 2 通りと運動論）、外側を磁力線に沿って並べた地図（16:9）。データは [diurnal_oblique.json](figures/data/diurnal_oblique.json)（`diurnal_oblique_data.py`、2 コアで約 2 分）と [diurnal_oblique_kinetic.json](figures/data/diurnal_oblique_kinetic.json)（`diurnal_oblique_kinetic.py`、11 コアで約 40 分） | [磁場の向きを固定したときの昼側](model/diurnal.md#diurnal-oblique) | `plot_diurnal.py --only oblique` |
 | [粒子集団の密度](figures/model_zhao_populations.png) | 60°・無ドリフトの Type A の電位と、5 つの粒子集団の密度 | [Zhao モデル](model/zhao/index.md#zhao-モデル) | `plot_model_zhao.py --only populations` |
 | [背景電子の法線速度分布](figures/model_zhao_electron_vdf.png) | ドリフトのある Type A の境界・極小・上流での分布（自由・反射、分離形） | [背景電子](model/zhao/background-electrons.md#背景電子) | `plot_model_zhao.py --only electron_vdf` |
 | [背景電子の密度](figures/model_zhao_electron_density.png) | 電位に沿った自由・反射の密度（無ドリフトとドリフトあり、分離形） | [背景電子](model/zhao/background-electrons.md#背景電子) | `plot_model_zhao.py --only electron_density` |
@@ -463,7 +464,9 @@ python examples/plot_model_outer.py --only wall_scan --wall-scan build/wall_scan
 | [wake_beams.py](../examples/wake_beams.py) | 後流中心（$`X = 4`$）での対向陽子ビームの線形成長率とビーム温度に対する安定化感度の計算 | [対向イオンビームと 1D Vlasov ズームイン](model/wake.md#wake-beam-vlasov) · [Python API](python-api.md#wake-api) |
 | [diurnal_cycle.py](../examples/diurnal_cycle.py) | Fortran の `diurnal_cycle` と同じ | [昼夜の切り替え](model/diurnal.md) |
 | [diurnal_explorer_data.py](../examples/diurnal_explorer_data.py) | 月面の例を太陽高度 401 点で解き、昼夜の切り替えの対話図と `plot_diurnal.py` が読むデータ（JSON）を生成 | [太陽高度で変わるもの](model/diurnal.md#diurnal-elevation) |
-| [plot_diurnal.py](../examples/plot_diurnal.py) | 昼夜の切り替えの頁の図（太陽高度ごとの電位と流束、月の周りの電位の作り方）を生成 | [物理モデルの頁の図](#diurnal-figures) |
+| [diurnal_oblique_data.py](../examples/diurnal_oblique_data.py) | 太陽風と 45° の IMF の下で、赤道の昼側の地点ごとに磁場の傾きを入れた平面の内層と外側を解き、`plot_diurnal.py` が読むデータ（JSON）を生成 | [磁場の向きを固定したときの昼側](model/diurnal.md#diurnal-oblique) |
+| [diurnal_oblique_kinetic.py](../examples/diurnal_oblique_kinetic.py) | 同じ地点を `solve_magnetized_connection` で電子の旋回まで解き、平面の近似と比べる壁の電位（JSON）を生成 | [磁場の向きを固定したときの昼側](model/diurnal.md#diurnal-oblique) |
+| [plot_diurnal.py](../examples/plot_diurnal.py) | 昼夜の切り替えの頁の図（太陽高度ごとの電位と流束、月の周りの電位の作り方、磁場の向きを固定した昼側）を生成 | [物理モデルの頁の図](#diurnal-figures) |
 | [rarefaction_wall.py](../examples/rarefaction_wall.py) | Fortran の `rarefaction_wall` と同じ | [希薄波モデル](model/rarefaction/index.md#rarefaction-example) · [Python API](python-api.md#rarefaction-model) |
 | [plot_model_rarefaction.py](../examples/plot_model_rarefaction.py) | 希薄波モデルの頁の図（シースと波の構造、太陽高度と壁電位、夜側の二次電子）と、太陽高度ごとの壁電位のデータ（CSV）を生成 | [物理モデルの頁の図](#rarefaction-figures) |
 | [apollo_side.py](../examples/apollo_side.py) | Fortran の `apollo_side` と同じ。データの出典と前提は docstring | [定常平面の必要条件](python-api.md#steady-tools) · [端の条件](model/steady/inner-layer.md#steady-edge-condition) |
