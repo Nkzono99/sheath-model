@@ -6,17 +6,18 @@ module sheath_model_reservoir
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   use sheath_model_constants, only: dp, i32, pi, qe, electron_mass, proton_mass
   use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT
-  use sheath_model_emission, only: emission_source, validate_emission, DEFAULT_EMISSION
+  use sheath_model_emission, only: emission_source, validate_emission, DEFAULT_EMISSION, rarefaction_secondaries
   use sheath_model_ions, only: ion_critical_potential
   use sheath_model_quadrature, only: gauss_legendre_unit
   implicit none
   private
-  public :: reservoir_electrons, maxwellian_electrons, kappa_electrons
+  public :: reservoir_electrons, maxwellian_electrons, kappa_electrons, expand_kappa_mixture
   public :: kinetic_wind_input, validate_kinetic_wind
   public :: fixed_reservoir_input, validate_fixed_reservoir, validate_connection_wind
   public :: reservoir_phase, reservoir_inward_flux, reservoir_passing_density, reservoir_speed_unit
   !> One upstream electron component. kappa = 0 is a Maxwellian with normal drift drift_mps (positive toward the
-  !! wall); kappa > 1 is a centered kappa distribution with core temperature temperature_ev and zero drift.
+  !! wall); kappa > 1 is a kappa distribution with core temperature temperature_ev and optional normal drift
+  !! drift_mps (non-crossflow fixed-reservoir solvers require zero drift).
   type :: reservoir_electrons
     real(dp) :: density_m3 = 0.0_dp
     real(dp) :: temperature_ev = 0.0_dp
@@ -36,7 +37,8 @@ module sheath_model_reservoir
   end type kinetic_wind_input
 
   !> Far reservoir at 0 V and the emitted source at the boundary. SI units except temperatures [eV].
-  !! Ion fields have the same meaning and defaults as plasma_input.
+  !! Ion fields have the same meaning and defaults as plasma_input. Optional surface secondary emission
+  !! (peak_yield = 0 disables) is used by the cross-flow and rarefaction matching closures at the wall.
   type :: fixed_reservoir_input
     type(reservoir_electrons), allocatable :: electrons(:)
     real(dp) :: ion_density_m3 = 8.7e6_dp
@@ -46,6 +48,7 @@ module sheath_model_reservoir
     real(dp) :: ion_mass_kg = proton_mass
     real(dp) :: electron_mass_kg = electron_mass
     type(emission_source) :: emission = DEFAULT_EMISSION
+    type(rarefaction_secondaries) :: secondaries
   end type fixed_reservoir_input
 
 contains
@@ -60,14 +63,39 @@ contains
     if (present(drift_mps)) component%drift_mps = drift_mps
   end function maxwellian_electrons
 
-  !> Centered kappa component, proportional to (1 + u^2/(kappa T_core))^(-kappa); finite flux needs kappa > 1.
-  pure function kappa_electrons(density_m3, core_temperature_ev, kappa) result(component)
+  !> Kappa component, proportional to (1 + (u - u_d)^2/(kappa T_core))^(-kappa); finite flux needs kappa > 1,
+  !! finite kinetic temperature needs kappa > 1.5. Optional normal drift_mps defaults to zero.
+  pure function kappa_electrons(density_m3, core_temperature_ev, kappa, drift_mps) result(component)
     real(dp), intent(in) :: density_m3, core_temperature_ev, kappa
+    real(dp), intent(in), optional :: drift_mps
     type(reservoir_electrons) :: component
     component%density_m3 = density_m3
     component%temperature_ev = core_temperature_ev
+    if (present(drift_mps)) component%drift_mps = drift_mps
     component%kappa = kappa
   end function kappa_electrons
+
+  !> Represent a 3D drifting kappa component (kappa > 1.5) as a 10-component Gauss-Legendre scale mixture of
+  !! drifting Maxwellians sharing the same density, core temperature scale and normal drift.
+  pure function expand_kappa_mixture(density_m3, core_temperature_ev, kappa, drift_mps) result(components)
+    real(dp), intent(in) :: density_m3, core_temperature_ev, kappa, drift_mps
+    integer, parameter :: m = 10
+    type(reservoir_electrons) :: components(m)
+    real(dp), parameter :: u_min = -log(80.0_dp), u_max = log(4.0_dp)
+    real(dp) :: x(m), wt(m), weights(m), s, u
+    integer :: j
+    call gauss_legendre_unit(m, x, wt)
+    do j = 1, m
+      u = u_min + (u_max - u_min)*x(j)
+      s = kappa*exp(u)
+      weights(j) = wt(j)*exp((kappa - 0.5_dp)*log(s) - s)
+      components(j) = maxwellian_electrons(1.0_dp, kappa*core_temperature_ev/s, drift_mps)
+    end do
+    weights = weights/sum(weights)
+    do j = 1, m
+      components(j)%density_m3 = density_m3*weights(j)
+    end do
+  end function expand_kappa_mixture
 
   !> Validate components, ion inlet, masses and emitted source. The ion entry must be above the ion sound speed.
   subroutine validate_fixed_reservoir(input, status, message)
@@ -95,6 +123,11 @@ contains
         input%electron_mass_kg) <= 0.0_dp .or. input%ion_temperature_ev < 0.0_dp) return
     if (.not. ieee_is_finite(ion_critical_potential(0.5_dp*input%ion_mass_kg*input%ion_entry_speed_mps**2/qe, &
         input%ion_pressure_factor*input%ion_temperature_ev))) return
+    message = 'Secondaries require a finite nonnegative peak yield and positive peak energy and temperature.'
+    associate (sec => input%secondaries)
+      if (.not. all(ieee_is_finite([sec%peak_yield, sec%peak_energy_ev, sec%temperature_ev]))) return
+      if (sec%peak_yield < 0.0_dp .or. min(sec%peak_energy_ev, sec%temperature_ev) <= 0.0_dp) return
+    end associate
     call validate_emission(input%emission, status, message)
   end subroutine validate_fixed_reservoir
 

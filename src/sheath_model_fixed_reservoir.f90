@@ -300,6 +300,8 @@ contains
     call validate_fixed_reservoir(input, status, message)
     if (status /= SHEATH_OK) return
     status = SHEATH_INVALID_ARGUMENT
+    message = 'Finite-column solver does not support surface secondary emission.'
+    if (input%secondaries%peak_yield > 0.0_dp) return
     message = 'Use a positive finite height, at least 129 points, quadrature order >= 24 and positive emission.'
     if (.not. (ieee_is_finite(self%height_m) .and. self%height_m > 0.0_dp)) return
     if (self%column_points < 129 .or. self%column_order < 24 .or. .not. positive_emission(input)) return
@@ -321,6 +323,8 @@ contains
     call validate_fixed_reservoir(input, status, message)
     if (status /= SHEATH_OK) return
     status = SHEATH_INVALID_ARGUMENT
+    message = 'The presheath solver does not support surface secondary emission.'
+    if (input%secondaries%peak_yield > 0.0_dp) return
     message = 'The presheath solver requires positive emission.'
     if (.not. positive_emission(input)) return
     message = 'The prescribed far reservoir must be neutral.'

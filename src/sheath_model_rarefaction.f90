@@ -21,7 +21,7 @@ module sheath_model_rarefaction
       SHEATH_NUMERICAL_FAILURE
   use sheath_model_reservoir, only: reservoir_electrons
   use sheath_model_emission, only: emission_source, DEFAULT_EMISSION, validate_emission, emission_definition, &
-      emitted_density, emitted_density_integral, sternglass_yield
+      emitted_density, emitted_density_integral, rarefaction_secondaries, sternglass_yield
   use sheath_model_ions, only: ion_density_ratio
   use sheath_model_quadrature, only: gauss_legendre_unit, brent_root
   implicit none
@@ -34,17 +34,6 @@ module sheath_model_rarefaction
   ! Field squared left at the potential minimum of a space-charge-limited state, over 2 e n (edge - minimum)
   ! / eps0 at the edge density: small, and positive so that the sheath above the minimum stays real.
   real(dp), parameter :: limit_field = 1.0e-9_dp
-
-  !> Secondary electrons per absorbed electron of energy E at the wall, the Sternglass form
-  !! 7.4 peak_yield (E / peak_energy_ev) exp(-2 sqrt(E / peak_energy_ev)), which reaches peak_yield at
-  !! peak_energy_ev. peak_yield is the value for the incident angles of the wind (for isotropic incidence about
-  !! twice the yield at normal incidence); zero turns the secondaries off. They leave the wall as a half
-  !! Maxwellian of temperature_ev.
-  type :: rarefaction_secondaries
-    real(dp) :: peak_yield = 0.0_dp
-    real(dp) :: peak_energy_ev = 350.0_dp
-    real(dp) :: temperature_ev = 3.0_dp
-  end type rarefaction_secondaries
 
   !> Plasma above an absorbing wall and the electrons the wall emits (none by default). The ion density is
   !! the sum of the electron densities. ion_speed_mps is the normal speed of the unperturbed ions, positive
@@ -460,7 +449,9 @@ contains
       if (status /= SHEATH_OK) return
       call trace_wave(input, e, .false., edge, head, wave, status, message, starved)
       ! A first trial above the sonic point of the wave (ions that recede fast, or a kappa tail): start lower.
-      if (starved .and. .not. traced .and. wall > -1.0e4_dp*hottest) then
+      ! With binned emission (e.g., turning electrons at a matching plane), approaching a subsonic wall can
+      ! also flip the electron density slope near the wall before the sonic point is reached.
+      if ((starved .or. status == SHEATH_NO_PHYSICAL_SOLUTION) .and. .not. traced .and. wall > -1.0e4_dp*hottest) then
         wall = 2.0_dp*wall
         cycle
       end if
