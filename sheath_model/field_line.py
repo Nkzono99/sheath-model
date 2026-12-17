@@ -131,10 +131,10 @@ class FieldLineHistory:
     missing_source_bound_m2: float
     _spectrum: _Spectrum = field(repr=False, compare=False)
 
-    def sample(self, x_r: float, *, dy_r: float, cells: int) -> FieldLineSlice:
+    def sample(self, x_r: float, *, dy_r: float, cells: int, wall_coupled: bool = False) -> FieldLineSlice:
         """Evaluate one outer slice at X >= -1. Extend the grid beyond the fan head."""
-        fn = bind("sm_sample_field_line", error_ptr, ct.c_void_p, ct.c_double, ct.c_double, ct.c_int, _Sink)
-        data = _collect(fn, self._spectrum.ptr, x_r, dy_r, _count(cells))
+        fn = bind("sm_sample_field_line", error_ptr, ct.c_void_p, ct.c_double, ct.c_double, ct.c_int, ct.c_bool, _Sink)
+        data = _collect(fn, self._spectrum.ptr, x_r, dy_r, _count(cells), bool(wall_coupled))
         x, t, y0, dy, day, night, launched, bound = data.pop("slice").tolist()
         return FieldLineSlice(x, t, y0, dy, int(day), int(night), launched, bound, **data)
 
@@ -148,9 +148,9 @@ def _count(n):
 
 def _mode(transition):
     try:
-        return ("curvature", "fan", "frozen").index(transition) + 1
+        return ("curvature", "fan", "frozen", "poisson").index(transition) + 1
     except ValueError:
-        raise ValueError("Expected 'curvature', 'fan' or 'frozen'") from None
+        raise ValueError("Expected 'curvature', 'fan', 'frozen' or 'poisson'") from None
 
 
 def _params(wind):

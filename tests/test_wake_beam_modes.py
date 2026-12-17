@@ -7,7 +7,7 @@ import numpy as np
 from scipy.integrate import quad
 from scipy.special import wofz
 
-from sheath_model import FieldLineWind, solve_wake_beam_modes
+from sheath_model import FieldLineWind, solve_wake_beam_modes, solve_wake_beam_vlasov
 from sheath_model._constants import QE
 
 
@@ -103,3 +103,25 @@ class BeamTests(unittest.TestCase):
                               (N, 2*CS, 0., [[.1]]), (N, 2*CS, 0., [np.inf])]:
             with self.assertRaises(ValueError):
                 solve_wake_beam_modes(W, n, v, temp, k)
+
+    def test_vlasov_zoom_linear_growth_and_trapping_saturation(self):
+        speed = 146.22e3
+        k = 0.73
+        disp = solve_wake_beam_modes(W, N, speed, 0.10, [k])
+        vp = solve_wake_beam_vlasov(W, N, speed, 0.10, k, 0.58, seed_amplitude=1.e-4,
+                                    cells=64, velocity_nodes=256, snapshots=121)
+        self.assertLess(vp.mass_error, 1.e-10)
+        self.assertAlmostEqual(vp.wavelength_m, disp.wavelength_m[0], places=9)
+        self.assertAlmostEqual(vp.fitted_growth_rate_per_s / disp.growth_rate_per_s[0], 1.0, delta=0.08)
+        self.assertAlmostEqual(vp.fitted_frequency_rad_s / disp.frequency_rad_s[0], 1.0, delta=0.05)
+
+        # Without electron Landau resonance (Boltzmann electrons), supersonic beams do not grow.
+        boltz = solve_wake_beam_vlasov(W, N, speed, 0.10, k, 0.40, seed_amplitude=1.e-4,
+                                       cells=64, velocity_nodes=256, snapshots=81, kinetic_electrons=False)
+        self.assertLess(boltz.fitted_growth_rate_per_s, 0.25)
+
+        # Nonlinear run saturates at a finite electrostatic trapping potential span.
+        sat = solve_wake_beam_vlasov(W, N, speed, 0.10, k, 1.15, seed_amplitude=6.e-3,
+                                     cells=64, velocity_nodes=256, snapshots=141)
+        self.assertGreater(sat.max_potential_span_v, 0.5)
+        self.assertLess(sat.max_potential_span_v, 18.0)

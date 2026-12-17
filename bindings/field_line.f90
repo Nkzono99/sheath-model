@@ -6,7 +6,7 @@ module field_line_bindings
   use steady_bindings, only: error_info, finish, sink
   implicit none
   private
-  character(9), parameter :: closures(3) = [character(9) :: 'curvature', 'fan', 'frozen']
+  character(9), parameter :: closures(4) = [character(9) :: 'curvature', 'fan', 'frozen', 'poisson']
 
 contains
 
@@ -121,11 +121,12 @@ contains
     end do
   end subroutine
 
-  subroutine sm_sample_field_line(error, owner, x, dy, n, send) bind(c)
+  subroutine sm_sample_field_line(error, owner, x, dy, n, coupled, send) bind(c)
     type(error_info), intent(out) :: error
     type(c_ptr), value :: owner
     real(c_double), value :: x, dy
     integer(c_int), value :: n
+    logical(c_bool), value :: coupled
     procedure(sink) :: send
     type(field_line_history), pointer :: h
     type(field_line_slice) :: s
@@ -136,7 +137,7 @@ contains
       return
     end if
     call c_f_pointer(owner, h)
-    call sample_field_line(h, x, dy, n, s, status, message)
+    call sample_field_line(h, x, dy, n, s, status, message, logical(coupled))
     call finish(error, status, message)
     if (status /= SHEATH_OK) return
     call send('slice'//c_null_char, 8, [s%x_r, s%time_s, s%y0_r, s%dy_r, real(s%missed_day, dp), &
@@ -314,6 +315,36 @@ contains
     call send('frequency_rad_s'//c_null_char, n, r%frequency_rad_s)
     call send('growth_rate_per_s'//c_null_char, n, r%growth_rate_per_s)
     call send('residual'//c_null_char, n, r%residual)
+  end subroutine
+
+  subroutine sm_wake_beam_vlasov(error, p, density, speed, temp, k_val, end_t, seed, ny, nv, nw, nsnap, kinetic, send) bind(c)
+    type(error_info), intent(out) :: error
+    real(c_double), intent(in) :: p(8)
+    real(c_double), value :: density, speed, temp, k_val, end_t, seed
+    integer(c_int), value :: ny, nv, nw, nsnap
+    logical(c_bool), value :: kinetic
+    procedure(sink) :: send
+    type(wake_beam_vlasov) :: r
+    integer(i32) :: status
+    character(256) :: message
+    call solve_wake_beam_vlasov(wind(p), density, speed, temp, k_val, end_t, r, status, message, &
+        seed_amplitude=seed, cells=ny, velocity_nodes=nv, wavelengths=nw, snapshots=nsnap, &
+        kinetic_electrons=logical(kinetic))
+    call finish(error, status, message)
+    if (status /= SHEATH_OK) return
+    call send('scalars'//c_null_char, 6, [r%wavelength_m, r%box_length_m, r%fitted_growth_rate_per_s, &
+        r%fitted_frequency_rad_s, r%max_potential_span_v, r%mass_error])
+    call send('time_s'//c_null_char, size(r%time_s), r%time_s)
+    call send('mode_amplitude_v'//c_null_char, size(r%mode_amplitude_v), r%mode_amplitude_v)
+    call send('mode_phase_rad'//c_null_char, size(r%mode_phase_rad), r%mode_phase_rad)
+    call send('potential_span_v'//c_null_char, size(r%potential_span_v), r%potential_span_v)
+    call send('field_energy_j_m3'//c_null_char, size(r%field_energy_j_m3), r%field_energy_j_m3)
+    call send('y_m'//c_null_char, size(r%y_m), r%y_m)
+    call send('velocity_mps'//c_null_char, size(r%velocity_mps), r%velocity_mps)
+    call send('final_potential_v'//c_null_char, size(r%final_potential_v), r%final_potential_v)
+    call send('final_ion_density_m3'//c_null_char, size(r%final_ion_density_m3), r%final_ion_density_m3)
+    call send('final_electron_density_m3'//c_null_char, size(r%final_electron_density_m3), r%final_electron_density_m3)
+    call send('final_ion_vdf_s_m4'//c_null_char, size(r%final_ion_vdf_s_m4), r%final_ion_vdf_s_m4)
   end subroutine
 
   subroutine sm_kinetic_line(error, p, n, x, bins, opts, sonic, moving, send) bind(c)

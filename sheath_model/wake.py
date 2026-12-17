@@ -343,6 +343,47 @@ def solve_wake_beam_modes(wind: FieldLineWind, local_density_m3: float, beam_spe
 
 
 @dataclass(frozen=True)
+class WakeBeamVlasov:
+    """Periodic 1D Vlasov-Poisson zoom-in history and final ion phase space."""
+
+    wavelength_m: float
+    box_length_m: float
+    fitted_growth_rate_per_s: float
+    fitted_frequency_rad_s: float
+    max_potential_span_v: float
+    mass_error: float
+    time_s: np.ndarray
+    mode_amplitude_v: np.ndarray
+    mode_phase_rad: np.ndarray
+    potential_span_v: np.ndarray
+    field_energy_j_m3: np.ndarray
+    y_m: np.ndarray
+    velocity_mps: np.ndarray
+    final_potential_v: np.ndarray
+    final_ion_density_m3: np.ndarray
+    final_electron_density_m3: np.ndarray
+    final_ion_vdf_s_m4: np.ndarray
+
+
+def solve_wake_beam_vlasov(wind: FieldLineWind, local_density_m3: float, beam_speed_mps: float,
+                           ion_temperature_ev: float, k_lambda: float, end_time_s: float, *,
+                           seed_amplitude: float = 1.e-4, cells: int = 64, velocity_nodes: int = 256,
+                           wavelengths: int = 1, snapshots: int = 161,
+                           kinetic_electrons: bool = True) -> WakeBeamVlasov:
+    """Evolve two equal counterstreaming warm ion beams on a periodic Debye-resolving domain."""
+    ny, nv, nw, ns = map(_count, (cells, velocity_nodes, wavelengths, snapshots))
+    fn = bind("sm_wake_beam_vlasov", error_ptr, vec, ct.c_double, ct.c_double, ct.c_double,
+              ct.c_double, ct.c_double, ct.c_double, ct.c_int, ct.c_int, ct.c_int, ct.c_int, ct.c_bool, _Sink)
+    data = _collect(fn, _params(wind), float(local_density_m3), float(beam_speed_mps),
+                    float(ion_temperature_ev), float(k_lambda), float(end_time_s), float(seed_amplitude),
+                    ny, nv, nw, ns, bool(kinetic_electrons))
+    wl, box_l, gamma, omega, max_span, mass_err = data.pop("scalars").tolist()
+    # Fortran column-major (ny, nv) arrives in order="F"; reshape carefully.
+    data["final_ion_vdf_s_m4"] = data["final_ion_vdf_s_m4"].reshape((ny, data["velocity_mps"].size), order="F")
+    return WakeBeamVlasov(wl, box_l, gamma, omega, max_span, mass_err, **data)
+
+
+@dataclass(frozen=True)
 class KineticLine:
     """Profiles indexed by X, then Y, then velocity. Bins contain densities.
 
