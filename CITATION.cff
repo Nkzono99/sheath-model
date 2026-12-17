@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below, and state the version you used."
+type: software
+title: "sheath-model"
+abstract: >-
+  A Fortran library and Python package that solve cross-flow, rarefaction,
+  fixed-reservoir and Zhao models of the plasma sheaths formed above celestial
+  surfaces and at the upper boundary of particle simulations.
+authors:
+  - family-names: "Nakazono"
+    given-names: "Jin"
+    affiliation: "Graduate School of Law, Kobe University"
+    orcid: "https://orcid.org/0000-0003-3995-1682"
+# Zenodo concept DOI: it covers every release and resolves to the latest one.
+# version and date-released are left out so that they cannot go stale.
+doi: 10.5281/zenodo.24993621
+# License of most files; see NOTICE for the files under Apache-2.0.
+license: MIT
+repository-code: "https://github.com/Nkzono99/sheath-model"
+url: "https://nkzono99.github.io/sheath-model/"
