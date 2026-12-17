@@ -7,7 +7,7 @@ module sheath_model_field_line_fan
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   use sheath_model_constants, only: dp, i32, qe, eps0
   use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT, SHEATH_NUMERICAL_FAILURE, SHEATH_NO_PHYSICAL_SOLUTION
-  use sheath_model_field_line, only: field_line_input, validate_field_line
+  use sheath_model_field_line, only: field_line_input, validate_field_line, validate_oblique_cone
   implicit none
   private
   public :: field_line_fan, solve_fan
@@ -124,33 +124,43 @@ contains
   !! preserving its flux: n_i/n0 = exp(l)/sqrt(1+2D). Electrons in
   !! the background obey n_e/n0 = exp(phi/Te). This is a stationary
   !! response about the rarefaction wave, not a time-dependent ion orbit.
-  subroutine solve_fan(input, x_r, fan, status, message, cells)
+  subroutine solve_fan(input, x_r, fan, status, message, cells, cone_angle_deg, side)
     type(field_line_input), intent(in) :: input
     real(dp), intent(in) :: x_r
     type(field_line_fan), intent(out) :: fan
     integer(i32), intent(out) :: status
     character(*), intent(out) :: message
     integer, optional, intent(in) :: cells
-    real(dp) :: cs, m, s, head, depth, lambda, frac, h, error
+    real(dp), optional, intent(in) :: cone_angle_deg
+    integer(i32), optional, intent(in) :: side
+    real(dp) :: cs, m_perp, m_out, s, head, depth, lambda, frac, h, error, cone, cone_rad, c_perp, u_para, a_head
     real(dp), allocatable :: z(:), t(:), y(:), electric(:), speed(:)
     integer :: n, i, iterations
+    integer(i32) :: s_side
     logical :: ok
+    cone = 90._dp
+    if (present(cone_angle_deg)) cone = cone_angle_deg
+    s_side = 1_i32
+    if (present(side)) s_side = side
     call validate_field_line(input, [x_r], status, message)
+    if (status /= SHEATH_OK) return
+    call validate_oblique_cone(input, cone, s_side, cone_rad, c_perp, u_para, status, message)
     if (status /= SHEATH_OK) return
     n = 512
     if (present(cells)) n = cells
     status = SHEATH_INVALID_ARGUMENT
     message = 'Expected a supersonic wind, a contact on the circle, and at least eight fan cells.'
     cs = sqrt(qe*input%electron_temperature_ev/input%ion_mass_kg)
-    m = input%speed_mps/cs
-    if (m <= 1 .or. abs(x_r) >= 1 .or. n < 8) return
+    m_perp = c_perp/cs
+    m_out = real(s_side, dp)*u_para/cs
+    if (m_perp <= 1 .or. abs(x_r) >= 1 .or. n < 8) return
     s = sqrt((1 - x_r)*(1 + x_r))
-    depth = max(0._dp, 1 + m*x_r/s)
+    depth = max(0._dp, 1._dp + m_out + m_perp*x_r/s)
     status = SHEATH_NO_PHYSICAL_SOLUTION
     message = 'No separation of the sonic transition and the ion fan.'
     if (depth > -log(tiny(1._dp))) return
     lambda = sqrt(eps0*input%electron_temperature_ev/(qe*input%density_m3))*exp(depth/2)
-    if (depth > 0 .and. 2*m**2*(lambda/input%radius_m) >= s**3) return
+    if (depth > 0 .and. 2*m_perp**2*(lambda/input%radius_m) >= s**3) return
     ! With no fan the background is the uniform plasma everywhere.
     if (depth <= 0) n = 0
     allocate (z(0:n), t(0:n), y(0:n), electric(0:n), speed(0:n))
@@ -162,12 +172,17 @@ contains
     else
       ! Rationalized height and slope at the curved foot. Both ends
       ! of the fan are resolved on a mesh that clusters quadratically.
-      head = (s*depth/m)**2/(sqrt(1 + 1/m**2) + s - x_r/m)
+      a_head = (1._dp + m_out)/m_perp
+      head = (s*depth/m_perp)**2/(sqrt(1._dp + a_head**2) + s - a_head*x_r)
       do i = 1, n
         frac = real(i, dp)/n
         h = head*frac**2/(frac**2 + (1 - frac)**2)
         z(i) = h*input%radius_m/lambda
-        t(i) = min(depth, m*(sqrt(h*(2*s + h)) - x_r*h)/s**2)
+        if (x_r > 0._dp) then
+          t(i) = min(depth, m_perp*h*(2._dp/s + h)/(sqrt(h*(2*s + h)) + x_r*h))
+        else
+          t(i) = min(depth, m_perp*(sqrt(h*(2*s + h)) - x_r*h)/s**2)
+        end if
       end do
       t(n) = depth
       call integrate(z, t, y, electric, iterations, error, ok)
@@ -187,7 +202,7 @@ contains
     fan%tangent_log_density = t - depth
     fan%ion_density_m3 = input%density_m3*exp(t - depth)/speed
     fan%electron_density_m3 = input%density_m3*exp(y - depth)
-    fan%ion_velocity_mps = cs*((t - depth) + (1 - speed))
+    fan%ion_velocity_mps = cs*(m_out + (t - depth) + (1 - speed))
     status = SHEATH_OK
     message = ''
   end subroutine

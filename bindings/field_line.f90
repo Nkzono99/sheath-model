@@ -21,10 +21,39 @@ contains
     integer(i32), intent(in) :: code
     procedure(sink) :: send
     call send('case'//c_null_char, 1, [c%x_r])
-    call send('point'//c_null_char, 22, [real(code, dp), real(iachar(c%branch), dp), merge(1._dp, 0._dp, c%thin), &
+    call send('point'//c_null_char, 26, [real(code, dp), real(iachar(c%branch), dp), merge(1._dp, 0._dp, c%thin), &
         c%x_r, c%y_r, c%background_v, c%density_m3, c%relative_speed_mps, c%debye_to_gradient, c%edge_field_v_m, &
         c%curvature, c%layer_height_m, c%layer_to_curvature, c%wall_v, c%minimum_v, c%edge_v, c%parallel_field_v_m, &
-        c%ion_density_change, c%ion_flux_m2_s, c%source_flux_m2_s, c%escaping_flux_m2_s, c%electron_flux_m2_s])
+        c%ion_density_change, c%ion_flux_m2_s, c%source_flux_m2_s, c%escaping_flux_m2_s, c%electron_flux_m2_s, &
+        c%cone_angle_deg, real(c%side, dp), c%solar_elevation_deg, c%magnetic_tilt_rad])
+  end subroutine
+
+  subroutine send_boundary(b, send)
+    type(field_line_boundary_conditions), intent(in) :: b
+    procedure(sink) :: send
+    call send('boundary'//c_null_char, 25, [real(iachar(b%branch), dp), merge(1._dp, 0._dp, b%gyro_escape_resolved), &
+        b%cone_angle_deg, real(b%side, dp), b%x_r, b%y_r, b%solar_elevation_deg, &
+        b%magnetic_tilt_rad, b%magnetic_tilt_deg, b%magnetic_normal_cosine, &
+        b%phi_wall_v, b%phi_min_v, b%phi_edge_v, b%background_v, b%plane_field_v_m, &
+        b%electron_inward_flux_total_m2_s, b%electron_edge_flux_total_m2_s, real(b%n_ion_streams, dp), &
+        b%zenith_photo_flux_m2_s, b%local_photo_flux_m2_s, b%source_flux_m2_s, b%escaping_flux_m2_s, &
+        b%geometric_escape_fraction, b%gyro_escape_fraction, b%net_current_a_m2])
+    call send('electron_inward_energy_edges_ev'//c_null_char, size(b%electron_inward_energy_edges_ev), &
+        b%electron_inward_energy_edges_ev)
+    call send('electron_inward_flux_m2_s'//c_null_char, size(b%electron_inward_flux_m2_s), &
+        b%electron_inward_flux_m2_s)
+    if (b%n_ion_streams >= 1_i32) then
+      associate (s => b%ion_streams(1))
+        call send('ion_stream_1'//c_null_char, 6, [s%density_m3, s%parallel_speed_mps, s%normal_speed_mps, &
+            s%tangential_speed_mps, s%entry_potential_v, s%flux_m2_s])
+      end associate
+    end if
+    if (b%n_ion_streams >= 2_i32) then
+      associate (s => b%ion_streams(2))
+        call send('ion_stream_2'//c_null_char, 6, [s%density_m3, s%parallel_speed_mps, s%normal_speed_mps, &
+            s%tangential_speed_mps, s%entry_potential_v, s%flux_m2_s])
+      end associate
+    end if
   end subroutine
 
   subroutine send_profile(p, send)
@@ -52,10 +81,11 @@ contains
     end associate
   end subroutine
 
-  subroutine sm_field_line_contacts(error, params, n, x, bins, mode, profile, single, send) bind(c)
+  subroutine sm_field_line_contacts(error, params, n, x, bins, mode, profile, single, cone, side, send) bind(c)
     type(error_info), intent(out) :: error
-    integer(c_int), value :: n, bins, mode
+    integer(c_int), value :: n, bins, mode, side
     real(c_double), intent(in) :: params(8), x(n)
+    real(c_double), value :: cone
     logical(c_bool), value :: profile, single
     procedure(sink) :: send
     type(field_line_contact), allocatable :: points(:)
@@ -73,13 +103,21 @@ contains
     if (profile) allocate (profiles(n))
     if (single) then
       if (profile) then
-        call solve_field_line_contact(wind(params), x(1), points(1), status, message, bins, closures(mode), profiles(1))
+        call solve_field_line_contact(wind(params), x(1), points(1), status, message, bins, closures(mode), &
+            profiles(1), cone_angle_deg=cone, side=int(side, i32))
       else
-        call solve_field_line_contact(wind(params), x(1), points(1), status, message, bins, closures(mode))
+        call solve_field_line_contact(wind(params), x(1), points(1), status, message, bins, closures(mode), &
+            cone_angle_deg=cone, side=int(side, i32))
       end if
       codes(1) = status
     else
-      call solve_field_line_contacts(wind(params), x, points, codes, status, message, bins, closures(mode), profiles)
+      if (profile) then
+        call solve_field_line_contacts(wind(params), x, points, codes, status, message, bins, closures(mode), &
+            profiles, cone_angle_deg=cone, side=int(side, i32))
+      else
+        call solve_field_line_contacts(wind(params), x, points, codes, status, message, bins, closures(mode), &
+            cone_angle_deg=cone, side=int(side, i32))
+      end if
     end if
     call finish(error, status, message)
     if (status /= SHEATH_OK) return
@@ -89,9 +127,10 @@ contains
     end do
   end subroutine
 
-  subroutine sm_prepare_field_line(error, params, panels, bins, mode, partial, send, owner) bind(c)
+  subroutine sm_prepare_field_line(error, params, panels, bins, mode, partial, cone, send, owner) bind(c)
     type(error_info), intent(out) :: error
     real(c_double), intent(in) :: params(8)
+    real(c_double), value :: cone
     integer(c_int), value :: panels, bins, mode
     logical(c_bool), value :: partial
     procedure(sink) :: send
@@ -107,26 +146,32 @@ contains
       return
     end if
     allocate (h)
-    call prepare_field_line(wind(params), panels, h, status, message, bins, logical(partial), closures(mode))
+    call prepare_field_line(wind(params), panels, h, status, message, bins, logical(partial), closures(mode), &
+        cone_angle_deg=cone)
     call finish(error, status, message)
     if (status /= SHEATH_OK) then
       deallocate (h)
       return
     end if
     owner = c_loc(h)
-    call send('history'//c_null_char, 4, [real(h%missed_day, dp), real(h%missed_night, dp), &
-        h%launched_column_m2, h%missing_source_bound_m2])
+    call send('history'//c_null_char, 9, [real(h%missed_day, dp), real(h%missed_night, dp), &
+        h%launched_column_m2, h%missing_source_bound_m2, h%cone_angle_deg, &
+        real(h%minus_missed_day, dp), real(h%minus_missed_night, dp), &
+        h%minus_launched_column_m2, h%minus_missing_source_bound_m2])
     do i = 1, size(h%code)
       call send_contact(h%contact(i), h%code(i), send)
     end do
+    do i = 1, size(h%minus_code)
+      call send_contact(h%minus_contact(i), h%minus_code(i), send)
+    end do
   end subroutine
 
-  subroutine sm_sample_field_line(error, owner, x, dy, n, coupled, send) bind(c)
+  subroutine sm_sample_field_line(error, owner, x, dy, n, coupled, side, has_y_min, y_min, send) bind(c)
     type(error_info), intent(out) :: error
     type(c_ptr), value :: owner
-    real(c_double), value :: x, dy
-    integer(c_int), value :: n
-    logical(c_bool), value :: coupled
+    real(c_double), value :: x, dy, y_min
+    integer(c_int), value :: n, side
+    logical(c_bool), value :: coupled, has_y_min
     procedure(sink) :: send
     type(field_line_history), pointer :: h
     type(field_line_slice) :: s
@@ -137,11 +182,16 @@ contains
       return
     end if
     call c_f_pointer(owner, h)
-    call sample_field_line(h, x, dy, n, s, status, message, logical(coupled))
+    if (logical(has_y_min)) then
+      call sample_field_line(h, x, dy, n, s, status, message, logical(coupled), side=int(side, i32), y_min_r=y_min)
+    else
+      call sample_field_line(h, x, dy, n, s, status, message, logical(coupled), side=int(side, i32))
+    end if
     call finish(error, status, message)
     if (status /= SHEATH_OK) return
-    call send('slice'//c_null_char, 8, [s%x_r, s%time_s, s%y0_r, s%dy_r, real(s%missed_day, dp), &
-        real(s%missed_night, dp), s%launched_column_m2, s%missing_source_bound_m2])
+    call send('slice'//c_null_char, 10, [s%x_r, s%time_s, s%y0_r, s%dy_r, real(s%missed_day, dp), &
+        real(s%missed_night, dp), s%launched_column_m2, s%missing_source_bound_m2, &
+        s%cone_angle_deg, real(s%side, dp)])
     call send('y_r'//c_null_char, n, s%y_r)
     call send('ion_density_m3'//c_null_char, n, s%ion_density_m3)
     call send('opposite_density_m3'//c_null_char, n, s%opposite_density_m3)
@@ -150,6 +200,55 @@ contains
     call send('mode_v'//c_null_char, n, s%mode_v)
     call send('photo_density_m3'//c_null_char, n, s%photo_density_m3)
     call send('parallel_flux_m2_s'//c_null_char, n, s%parallel_flux_m2_s)
+  end subroutine
+
+  subroutine sm_field_line_boundary(error, params, x, bins, mode, cone, side, with_gyro, send) bind(c)
+    type(error_info), intent(out) :: error
+    real(c_double), intent(in) :: params(8)
+    real(c_double), value :: x, cone
+    integer(c_int), value :: bins, mode, side
+    logical(c_bool), value :: with_gyro
+    procedure(sink) :: send
+    type(field_line_boundary_conditions) :: b
+    integer(i32) :: status
+    character(256) :: message
+    if (mode < 1 .or. mode > size(closures)) then
+      call finish(error, SHEATH_INVALID_ARGUMENT, 'Unknown transition.')
+      return
+    end if
+    call evaluate_field_line_boundary(wind(params), x, b, status, message, bins=bins, transition=closures(mode), &
+        cone_angle_deg=cone, side=int(side, i32), with_gyro=logical(with_gyro))
+    call finish(error, status, message)
+    if (status /= SHEATH_OK) return
+    call send_boundary(b, send)
+  end subroutine
+
+  subroutine sm_field_line_wake_boundary(error, params, cone, side, x, n, y_r, bg_v, mode_v, ne_m3, &
+      cell_index, bins, send) bind(c)
+    type(error_info), intent(out) :: error
+    real(c_double), intent(in) :: params(8), y_r(n), bg_v(n), mode_v(n), ne_m3(n)
+    real(c_double), value :: cone, x
+    integer(c_int), value :: side, n, cell_index, bins
+    procedure(sink) :: send
+    type(field_line_slice) :: s
+    type(field_line_boundary_conditions) :: b
+    integer(i32) :: status
+    character(256) :: message
+    if (n <= 0) then
+      call finish(error, SHEATH_INVALID_ARGUMENT, 'Expected a nonempty wake slice.')
+      return
+    end if
+    s%cone_angle_deg = cone
+    s%side = int(side, i32)
+    s%x_r = x
+    s%y_r = y_r
+    s%background_v = bg_v
+    s%mode_v = mode_v
+    s%electron_density_m3 = ne_m3
+    call evaluate_field_line_wake_boundary(wind(params), s, cell_index, b, status, message, bins=bins)
+    call finish(error, status, message)
+    if (status /= SHEATH_OK) return
+    call send_boundary(b, send)
   end subroutine
 
   subroutine sm_release_field_line(owner) bind(c)
