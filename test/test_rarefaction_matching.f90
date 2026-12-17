@@ -231,9 +231,9 @@ program test_rarefaction_matching
   call iteration%initialize(reservoir, solver, status, message, initial_order='A C')
   call ok('dark order with A')
   other = reservoir
-  other%electrons = [kappa_electrons(8.7e6_dp, 12.0_dp, 4.0_dp)]
+  other%electrons = [kappa_electrons(8.7e6_dp, 12.0_dp, 1.5_dp)]
   call iteration%initialize(other, solver, status, message)
-  if (status /= SHEATH_INVALID_ARGUMENT) error stop 'kappa electrons'
+  if (status /= SHEATH_INVALID_ARGUMENT) error stop 'kappa at 1.5 limit'
   other = reservoir
   other%ion_density_m3 = 8.0e6_dp
   call iteration%initialize(other, solver, status, message)
@@ -246,6 +246,119 @@ program test_rarefaction_matching
   other%emission = source%with_outward_flux(flux*sine/sin(2*pi/180), electron_mass)
   call iteration%initialize(other, solver, status, message, branch='C')
   if (status /= SHEATH_NO_PHYSICAL_SOLUTION) error stop 'high sun'
+
+  ! Midnight (-90 deg) with 3D kappa=4.5 (Te_kin=12 eV -> T_core=8 eV), without and with Sternglass SEE (delta_M=1.2).
+  block
+    type(fixed_reservoir_input) :: midnight
+    type(fixed_reservoir_matching_iteration) :: mid_iter, mid_wall, mid_restored
+    type(fixed_reservoir_matching_conditions) :: bare_c, see_c, plane_a, plane_c, upd_c, back_c
+    type(rarefaction_input) :: mid_wind, obs_wind
+    type(rarefaction_sheath) :: bare_ref, see_ref, obs_ref
+    type(rarefaction_profile) :: see_prof
+    type(emission_source) :: obs_see
+    real(dp), allocatable :: e_edges(:), see_bins(:)
+    real(dp) :: z_below, z_above, z_min
+    integer :: mid_unit, idx_min
+
+    ! 1) Midnight kappa=4.5 without SEE: exact match to solve_rarefaction_sheath (-940.51 V).
+    midnight%electrons = [kappa_electrons(8.7e6_dp, 8.0_dp, 4.5_dp, -468.e3_dp)]
+    midnight%ion_density_m3 = 8.7e6_dp
+    midnight%ion_entry_speed_mps = -468.e3_dp
+    midnight%ion_temperature_ev = 0.0_dp
+    mid_wind = rarefaction_input(electrons=[kappa_electrons(8.7e6_dp, 8.0_dp, 4.5_dp)], ion_speed_mps=-468.e3_dp)
+    call solve_rarefaction_sheath(mid_wind, bare_ref, status, message)
+    call ok('direct midnight kappa bare')
+    call mid_iter%initialize(midnight, solver, status, message)
+    call ok('matching midnight kappa bare')
+    bare_c = mid_iter%conditions()
+    if (trim(bare_c%branch) /= 'C' .or. bare_c%electrons(1)%kappa /= 4.5_dp) error stop 'midnight bare branch/kappa'
+    call same(bare_c%plane_potential_v, bare_ref%wall_potential_v, 'midnight bare wall potential')
+    call same(bare_c%ion_entry_potential_v, bare_ref%edge_potential_v, 'midnight bare edge potential')
+    call same(bare_c%electron_inward_flux_m2_s, bare_ref%electron_flux_m2_s, 'midnight bare electron flux')
+    if (abs(bare_c%plane_potential_v - (-940.513454_dp)) > 1.e-2_dp) error stop 'midnight bare value'
+    call mid_wall%initialize_from_wall(midnight, solver, 0.5_dp, status, message)
+    call ok('midnight bare initialize_from_wall')
+    plane_c = mid_wall%conditions()
+    if (trim(plane_c%branch) /= 'C' .or. .not. plane_c%plane_potential_v > bare_c%plane_potential_v) &
+        error stop 'midnight bare plane above wall'
+
+    ! 2) Midnight kappa=4.5 with Sternglass SEE (delta_M=1.2, E_M=350 eV, T_see=3 eV): Type A space-charge-limited (-488.46 V).
+    midnight%secondaries = rarefaction_secondaries(peak_yield=1.2_dp, peak_energy_ev=350.0_dp, temperature_ev=3.0_dp)
+    mid_wind%secondaries = midnight%secondaries
+    call solve_rarefaction_sheath(mid_wind, see_ref, status, message)
+    call ok('direct midnight kappa SEE')
+    call mid_iter%initialize(midnight, solver, status, message)
+    call ok('matching midnight kappa SEE')
+    see_c = mid_iter%conditions()
+    if (trim(see_c%branch) /= 'A' .or. see_c%electrons(1)%kappa /= 4.5_dp) error stop 'midnight SEE branch/kappa'
+    call same(see_c%plane_potential_v, see_ref%wall_potential_v, 'midnight SEE wall potential')
+    call same(see_c%electron_path_minimum_v, see_ref%minimum_potential_v, 'midnight SEE minimum potential')
+    call same(see_c%ion_entry_potential_v, see_ref%edge_potential_v, 'midnight SEE edge potential')
+    call same(see_c%electron_inward_flux_m2_s, see_ref%electron_flux_m2_s, 'midnight SEE electron flux')
+    call same(see_c%emitted_escape_flux_m2_s, see_ref%escaping_flux_m2_s, 'midnight SEE escape flux')
+    if (abs(see_c%plane_potential_v - (-488.45675_dp)) > 1.e-2_dp) error stop 'midnight SEE wall value'
+    if (abs((see_c%plane_potential_v - see_c%ion_entry_potential_v) - (-97.02_dp)) > 0.1_dp) &
+        error stop 'midnight SEE wall-to-edge drop'
+
+    ! Sample the surface sheath to find z_min, then test initialize_from_wall both below and above z_min.
+    call rarefaction_sheath_profile(mid_wind, see_ref, see_prof, status, message, points=513, closest=1.e-4_dp, wall_points=64)
+    call ok('midnight SEE profile')
+    idx_min = minloc(see_prof%potential_v, dim=1)
+    z_min = see_prof%height_m(idx_min)
+    z_below = 0.25_dp*z_min
+    z_above = 2.0_dp*z_min
+    call mid_wall%initialize_from_wall(midnight, solver, z_below, status, message)
+    call ok('midnight SEE initialize_from_wall below minimum')
+    plane_a = mid_wall%conditions()
+    if (trim(plane_a%branch) /= 'A' .or. .not. plane_a%plane_field_v_m > 0.0_dp) error stop 'midnight SEE plane below z_min is A'
+    if (abs(plane_a%electron_path_minimum_v - see_ref%minimum_potential_v) > 1.e-3_dp) error stop 'midnight SEE plane keeps minimum'
+    call mid_wall%initialize_from_wall(midnight, solver, z_above, status, message, potential_tolerance_v=1.e-2_dp)
+    call ok('midnight SEE initialize_from_wall above minimum')
+    plane_c = mid_wall%conditions()
+    if (trim(plane_c%branch) /= 'C' .or. .not. plane_c%plane_field_v_m < 0.0_dp) error stop 'midnight SEE plane above z_min is C'
+
+    ! update() with observed outflow bins must NOT double-count model secondaries.
+    call mid_wall%initialize_from_wall(midnight, solver, z_below, status, message)
+    call ok('midnight SEE re-init below minimum')
+    e_edges = log_energy_edges()
+    see_bins = plane_a%emitted_outward_flux_m2_s*(exp(-e_edges(:size(e_edges) - 1)/3.0_dp) - exp(-e_edges(2:)/3.0_dp))
+    call observed_outflow_source(e_edges, see_bins, obs_see, status, message)
+    call ok('observed SEE spectrum')
+    call mid_wall%update(obs_see, status, message)
+    call ok('midnight SEE update from observed bins')
+    upd_c = mid_wall%conditions()
+    obs_wind = rarefaction_input(electrons=[kappa_electrons(8.7e6_dp, 8.0_dp, 4.5_dp)], ion_speed_mps=-468.e3_dp, &
+        emission=obs_see)
+    call solve_rarefaction_sheath(obs_wind, obs_ref, status, message)
+    call ok('direct solve with observed SEE bins (no model secondaries)')
+    call same(upd_c%plane_potential_v, obs_ref%wall_potential_v, 'update does not double-count secondaries')
+    if (trim(upd_c%branch) /= 'A') error stop 'updated midnight SEE remains Type A'
+
+    ! Checkpoint round-trip preserves whether plane-level secondaries are active.
+    open (newunit=mid_unit, status='scratch', form='unformatted', access='stream')
+    call mid_wall%write_state(mid_unit, status, message)
+    call ok('midnight SEE write_state after update')
+    rewind (mid_unit)
+    call mid_restored%read_state(mid_unit, midnight, solver, status, message)
+    call ok('midnight SEE read_state after update')
+    back_c = mid_restored%conditions()
+    call same(back_c%plane_potential_v, upd_c%plane_potential_v, 'restored updated midnight SEE potential')
+    close (mid_unit)
+
+    ! Twilight kappa=4.5 (2.5 deg) with photoelectrons: Type A via initialize_from_wall.
+    sine = sin(2.5_dp*pi/180.0_dp)
+    midnight = reservoir
+    midnight%electrons = [kappa_electrons(5.e6_dp, 10.0_dp*(1.0_dp - 1.5_dp/4.5_dp), 4.5_dp, 4.e5_dp*sine)]
+    midnight%ion_density_m3 = 5.e6_dp
+    midnight%ion_temperature_ev = 10.0_dp
+    midnight%ion_entry_speed_mps = 4.e5_dp*sine
+    midnight%emission = maxwellian_emission(113180084.81417523_dp*sine, 2.2_dp)
+    call mid_wall%initialize_from_wall(midnight, solver, 148.492424e-6_dp, status, message, potential_tolerance_v=1.e-2_dp)
+    call ok('twilight kappa initialize_from_wall')
+    plane_a = mid_wall%conditions()
+    if (trim(plane_a%branch) /= 'A' .or. plane_a%electrons(1)%kappa /= 4.5_dp) error stop 'twilight kappa Type A'
+  end block
+
   print '(a)', ' Rarefaction closure on a matching plane checks passed.'
 
 contains

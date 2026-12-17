@@ -233,6 +233,66 @@ program test_steady_matching
   call check(status == SHEATH_INVALID_ARGUMENT, 'plane outside the inner layer')
   call check_grazing_wind(10.0500893043697_dp, 'C')
   call check_grazing_wind(10.9134_dp, 'A')
+
+  ! Daytime crossflow and crossflow_linear with drifting 3D kappa=4.5 electrons (Te_kin=12 eV -> T_core=8 eV)
+  ! and optional surface secondaries.
+  block
+    type(fixed_reservoir_input) :: kappa_wind
+    type(fixed_reservoir_solver) :: cf_solver
+    type(fixed_reservoir_matching_iteration) :: cf_iter, cf_wall
+    type(fixed_reservoir_matching_conditions) :: cf_c, cf_lin_c, cf_sec_c, cf_plane_c
+    type(fixed_reservoir_matching_conditions), allocatable :: cf_cand(:)
+    type(diurnal_input) :: d_in
+    type(diurnal_sheath) :: d_out
+    real(dp) :: pe_flux
+
+    pe_flux = 64.e6_dp*sqrt(2.0_dp*qe*2.2_dp/me)/(2.0_dp*sqrt(pi))
+    kappa_wind%electrons = [kappa_electrons(8.7e6_dp, 8.0_dp, 4.5_dp, 468.e3_dp)]
+    kappa_wind%ion_density_m3 = 8.7e6_dp
+    kappa_wind%ion_entry_speed_mps = 468.e3_dp
+    kappa_wind%ion_temperature_ev = 0.0_dp
+    kappa_wind%emission = maxwellian_flux(pe_flux, 2.2_dp)
+    cf_solver%closure = 'crossflow'
+    call cf_iter%initialize(kappa_wind, cf_solver, status, message)
+    call ok('crossflow kappa initialize')
+    cf_c = cf_iter%conditions()
+    call check(cf_c%electrons(1)%kappa == 4.5_dp, 'crossflow kappa metadata kept')
+    call plane_checks(cf_c, 'crossflow kappa')
+
+    ! Must match solve_diurnal_sheath with crossflow_kappa=.true. to machine tolerance.
+    d_in = diurnal_input(density_m3=8.7e6_dp, electron_temperature_ev=12.0_dp, speed_mps=468.e3_dp, &
+        zenith_photo_flux_m2_s=pe_flux, rarefaction_kappa=4.5_dp, crossflow_kappa=.true.)
+    call solve_diurnal_sheath(d_in, 90.0_dp, d_out, status, message)
+    call ok('diurnal crossflow kappa reference')
+    call near(cf_c%plane_potential_v, d_out%crossflow%wall_potential_v, 1.e-11_dp, 'crossflow kappa wall vs diurnal')
+    call near(cf_c%electron_path_minimum_v, d_out%crossflow%minimum_potential_v, 1.e-11_dp, 'crossflow kappa min vs diurnal')
+
+    ! crossflow_linear with kappa also solves and closes current.
+    cf_solver%closure = 'crossflow_linear'
+    call cf_iter%initialize(kappa_wind, cf_solver, status, message)
+    call ok('crossflow_linear kappa initialize')
+    cf_lin_c = cf_iter%conditions()
+    call plane_checks(cf_lin_c, 'crossflow_linear kappa')
+
+    ! Prescribed plane potential with frozen kappa exterior works.
+    cf_solver%closure = 'crossflow'
+    call matching_states_at(kappa_wind, cf_solver, cf_c%plane_potential_v - 1.0_dp, cf_cand, status, message, frozen=cf_c)
+    call ok('crossflow kappa frozen states')
+    call check(size(cf_cand) >= 1, 'crossflow kappa has frozen candidate')
+
+    ! Optional secondaries on crossflow input match diurnal crossflow_secondaries and fold into plane source.
+    kappa_wind%secondaries = rarefaction_secondaries(peak_yield=1.2_dp, peak_energy_ev=350.0_dp, temperature_ev=3.0_dp)
+    call cf_iter%initialize(kappa_wind, cf_solver, status, message)
+    call ok('crossflow kappa+SEE initialize')
+    cf_sec_c = cf_iter%conditions()
+    call plane_checks(cf_sec_c, 'crossflow kappa+SEE')
+    call check(cf_sec_c%emitted_outward_flux_m2_s > cf_c%emitted_outward_flux_m2_s, 'crossflow SEE adds emitted flux')
+    call cf_wall%initialize_from_wall(kappa_wind, cf_solver, 0.05_dp, status, message, potential_tolerance_v=1.e-2_dp)
+    call ok('crossflow kappa+SEE initialize_from_wall')
+    cf_plane_c = cf_wall%conditions()
+    call plane_checks(cf_plane_c, 'crossflow kappa+SEE plane')
+  end block
+
   print *, 'Steady matching conditions and iteration checks passed.'
 
 contains

@@ -8,12 +8,23 @@ module sheath_model_emission
   implicit none
   private
   public :: emission_source, maxwellian_emission, binned_emission, lambertian_emission
-  public :: sternglass_yield
+  public :: rarefaction_secondaries, sternglass_yield
   public :: validate_emission, emitted_density, emitted_fluxes
   public :: emitted_density_integral, emitted_sqrt_coefficient
   public :: emitted_upper_delta_scaled
   public :: log_energy_edges, energy_bin, observed_outflow_source, log_energy_bin_count, log_energy_bin
   public :: write_emission_source, read_emission_source, emission_definition
+
+  !> Secondary electrons per absorbed electron of energy E at the wall, the Sternglass form
+  !! 7.4 peak_yield (E / peak_energy_ev) exp(-2 sqrt(E / peak_energy_ev)), which reaches peak_yield at
+  !! peak_energy_ev. peak_yield is the value for the incident angles of the wind (for isotropic incidence about
+  !! twice the yield at normal incidence); zero turns the secondaries off. They leave the wall as a half
+  !! Maxwellian of temperature_ev.
+  type :: rarefaction_secondaries
+    real(dp) :: peak_yield = 0.0_dp
+    real(dp) :: peak_energy_ev = 350.0_dp
+    real(dp) :: temperature_ev = 3.0_dp
+  end type rarefaction_secondaries
 
   !> Outward boundary distribution: analytic Maxwellian or piecewise constant dGamma/dK.
   !! Construct with maxwellian_emission, binned_emission or lambertian_emission.

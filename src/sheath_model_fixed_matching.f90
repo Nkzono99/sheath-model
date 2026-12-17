@@ -10,14 +10,14 @@ module sheath_model_fixed_matching
   use sheath_model_constants, only: dp, i32, qe
   use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT, SHEATH_NO_PHYSICAL_SOLUTION, &
       SHEATH_NUMERICAL_FAILURE
-  use sheath_model_emission, only: emission_source, validate_emission, write_emission_source, read_emission_source, &
-      observed_outflow_source
+  use sheath_model_emission, only: emission_source, maxwellian_emission, validate_emission, write_emission_source, &
+      read_emission_source, observed_outflow_source
   use sheath_model_reservoir, only: fixed_reservoir_input, reservoir_electrons, reservoir_inward_flux, &
-      reservoir_speed_unit
+      reservoir_speed_unit, expand_kappa_mixture
   use sheath_model_fixed_results, only: finite_column_result, presheath_result, outer_well_seed
   use sheath_model_fixed_reservoir, only: fixed_reservoir_solver, presheath_branch_order
   use sheath_model_fixed_orbits, only: fixed_orbits
-  use sheath_model_valley, only: inner_layer, solve_crossflow_layer
+  use sheath_model_valley, only: inner_layer, crossflow_secondaries, solve_crossflow_layer
   use sheath_model_frozen, only: crossflow_wall_state, steady_states_from_table, edge_inward_table
   use sheath_model_rarefaction, only: rarefaction_input, rarefaction_sheath, rarefaction_profile, &
       solve_rarefaction_sheath, solve_rarefaction_at_wall, sample_rarefaction_profile
@@ -31,7 +31,7 @@ module sheath_model_fixed_matching
   public :: plane_electron_reflection_threshold_ev
   public :: matching_states_at, select_combined_matching_conditions
 
-  integer, parameter :: state_version = 5
+  integer, parameter :: state_version = 6
   !> Bins of the far electrons that turn below the plane in a plane source built from a surface solution.
   integer, parameter :: turning_bins = 48
 
@@ -186,6 +186,7 @@ contains
     type(fixed_reservoir_matching_conditions) :: trial
     type(rarefaction_input) :: wind
     type(rarefaction_sheath) :: held
+    type(fixed_reservoir_input) :: expanded
     real(dp), allocatable :: edges(:), flux(:)
     integer(i32) :: st
     integer :: i
@@ -231,7 +232,9 @@ contains
         if (steady%branch == 'B') return
         call edge_inward_table(steady, reservoir%electron_mass_kg, edges, flux)
       end if
-      call steady_states_from_table(reservoir, edges, flux, plane_potential_v, states, status, message)
+      call crossflow_reservoir(reservoir, expanded, status, message)
+      if (status /= SHEATH_OK) return
+      call steady_states_from_table(expanded, edges, flux, plane_potential_v, states, status, message)
       if (status /= SHEATH_OK) return
       do i = 1, size(states)
         call crossflow_conditions(reservoir, solver%closure, edges, flux, states(i)%branch, states(i)%wall_potential_v, &
@@ -406,24 +409,38 @@ contains
     call edge_inward_table(root, input%electron_mass_kg, edges, flux)
     call crossflow_conditions(input, merge('crossflow_linear', 'crossflow       ', trim(root%exterior) == 'linear'), &
         edges, flux, root%branch, root%wall_potential_v, root%electric_field_v_m(1), root%minimum_potential_v, conditions, &
-        status, message)
+        status, message, secondary_flux=root%secondary_flux_m2_s, secondary_temp=input%secondaries%temperature_ev)
   end subroutine matching_from_crossflow
 
   !> Plane conditions of a cross-flow closure whose entering electrons are the edge table (edge_inward_table): a wall at
   !! wall with field field, below which the lowest layer potential is minimum. The zero-current root uses its own
   !! table; a layer solved at a prescribed wall keeps the table of the root whose exterior is frozen.
-  subroutine crossflow_conditions(input, closure, edges, flux, branch, wall, field, minimum, conditions, status, message)
+  subroutine crossflow_conditions(input, closure, edges, flux, branch, wall, field, minimum, conditions, status, message, &
+      secondary_flux, secondary_temp)
     type(fixed_reservoir_input), intent(in) :: input
     character(len=*), intent(in) :: closure, branch
     real(dp), intent(in) :: edges(:), flux(:), wall, field, minimum
     type(fixed_reservoir_matching_conditions), intent(out) :: conditions
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
+    real(dp), intent(in), optional :: secondary_flux, secondary_temp
     type(fixed_orbits) :: model
+    real(dp) :: sec_flux, sec_temp, sec_escape
     call model%initialize(input, 24)
     call fill_conditions(model, input, closure, branch, wall, field, minimum, minimum, conditions, status, message)
     if (status /= SHEATH_OK) return
     conditions%valid = .false.
+    sec_flux = 0.0_dp
+    if (present(secondary_flux)) sec_flux = secondary_flux
+    sec_temp = input%secondaries%temperature_ev
+    if (present(secondary_temp)) sec_temp = secondary_temp
+    if (sec_flux > 0.0_dp) then
+      sec_escape = sec_flux*exp(-max(wall - min(wall, minimum), 0.0_dp)/sec_temp)
+      conditions%emitted_outward_flux_m2_s = conditions%emitted_outward_flux_m2_s + sec_flux
+      conditions%emitted_escape_flux_m2_s = conditions%emitted_escape_flux_m2_s + sec_escape
+      conditions%emitted_return_flux_m2_s = conditions%emitted_outward_flux_m2_s - conditions%emitted_escape_flux_m2_s
+      conditions%emitted_reflected_flux_m2_s = conditions%emitted_return_flux_m2_s
+    end if
     conditions%exterior_inward_energy_edges_ev = edges
     conditions%exterior_inward_flux_m2_s = flux
     conditions%electron_inward_flux_m2_s = fixed_electron_inward_flux_m2_s(conditions, wall, 0.0_dp)
@@ -495,27 +512,31 @@ contains
     message = ''
   end subroutine matching_from_rarefaction
 
-  !> The wind of the rarefaction closure from a fixed reservoir: Maxwellian components whose densities add up to the
-  !! ion density, the signed normal ion speed ion_entry_speed_mps (negative where the plane faces away from the flow)
-  !! and the emitted source. The closure takes the electrons without normal drift, so the drifts of the components
-  !! are not used.
+  !> The wind of the rarefaction closure from a fixed reservoir: Maxwellian (kappa = 0) or kappa (kappa > 1.5)
+  !! components whose densities add up to the ion density, the signed normal ion speed ion_entry_speed_mps (negative
+  !! where the plane faces away from the flow), the emitted source and optional surface secondaries. The closure takes
+  !! the electrons without normal drift, so the drifts of the components are not used.
   subroutine rarefaction_wind(reservoir, wind, status, message)
     type(fixed_reservoir_input), intent(in) :: reservoir
     type(rarefaction_input), intent(out) :: wind
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
     status = SHEATH_INVALID_ARGUMENT
-    message = 'The rarefaction closure needs Maxwellian electron components.'
+    message = 'The rarefaction closure needs Maxwellian (kappa 0) or kappa (> 1.5) electron components.'
     if (.not. allocated(reservoir%electrons)) return
     if (size(reservoir%electrons) < 1) return
-    if (any(reservoir%electrons%kappa /= 0.0_dp)) return
+    if (.not. all(reservoir%electrons%kappa == 0.0_dp .or. &
+        (ieee_is_finite(reservoir%electrons%kappa) .and. reservoir%electrons%kappa > 1.5_dp))) return
     message = 'The rarefaction closure needs finite electron drifts and a neutral wind.'
     if (.not. all(ieee_is_finite(reservoir%electrons%drift_mps))) return
+    if (.not. (ieee_is_finite(reservoir%ion_density_m3) .and. reservoir%ion_density_m3 > 0.0_dp)) return
+    if (.not. all(ieee_is_finite(reservoir%electrons%density_m3) .and. reservoir%electrons%density_m3 > 0.0_dp)) return
     if (.not. abs(sum(reservoir%electrons%density_m3) - reservoir%ion_density_m3) <= &
         1.e-12_dp*reservoir%ion_density_m3) return
     wind%electrons = reservoir%electrons
     wind%electrons%drift_mps = 0.0_dp
     wind%emission = reservoir%emission
+    wind%secondaries = reservoir%secondaries
     wind%ion_speed_mps = reservoir%ion_entry_speed_mps
     wind%ion_temperature_ev = reservoir%ion_temperature_ev
     wind%ion_pressure_factor = reservoir%ion_pressure_factor
@@ -524,6 +545,49 @@ contains
     status = SHEATH_OK
     message = ''
   end subroutine rarefaction_wind
+
+  !> Prepare a neutral, current-free fixed reservoir for the cross-flow solver, expanding any 3D kappa electron
+  !! components (kappa > 1.5) into a 10-component Gauss-Legendre Maxwellian scale mixture.
+  subroutine crossflow_reservoir(input, expanded, status, message)
+    type(fixed_reservoir_input), intent(in) :: input
+    type(fixed_reservoir_input), intent(out) :: expanded
+    integer(i32), intent(out) :: status
+    character(len=*), intent(out) :: message
+    type(reservoir_electrons), allocatable :: components(:)
+    integer :: i
+    status = SHEATH_INVALID_ARGUMENT
+    message = 'The cross-flow closure needs Maxwellian (kappa 0) or kappa (> 1.5) electron components.'
+    if (.not. allocated(input%electrons)) return
+    if (size(input%electrons) < 1) return
+    if (.not. all(input%electrons%kappa == 0.0_dp .or. &
+        (ieee_is_finite(input%electrons%kappa) .and. input%electrons%kappa > 1.5_dp))) return
+    message = 'Electron components need finite positive density and temperature and finite drift.'
+    if (.not. all(ieee_is_finite(input%electrons%density_m3) .and. input%electrons%density_m3 > 0.0_dp .and. &
+        ieee_is_finite(input%electrons%temperature_ev) .and. input%electrons%temperature_ev > 0.0_dp .and. &
+        ieee_is_finite(input%electrons%drift_mps))) return
+    message = 'Secondaries require a finite nonnegative peak yield and positive peak energy and temperature.'
+    associate (sec => input%secondaries)
+      if (.not. all(ieee_is_finite([sec%peak_yield, sec%peak_energy_ev, sec%temperature_ev]))) return
+      if (sec%peak_yield < 0.0_dp .or. min(sec%peak_energy_ev, sec%temperature_ev) <= 0.0_dp) return
+    end associate
+    expanded = input
+    expanded%secondaries%peak_yield = 0.0_dp
+    if (any(input%electrons%kappa /= 0.0_dp)) then
+      allocate (components(0))
+      do i = lbound(input%electrons, 1), ubound(input%electrons, 1)
+        associate (c => input%electrons(i))
+          if (c%kappa == 0.0_dp) then
+            components = [components, c]
+          else
+            components = [components, expand_kappa_mixture(c%density_m3, c%temperature_ev, c%kappa, c%drift_mps)]
+          end if
+        end associate
+      end do
+      call move_alloc(components, expanded%electrons)
+    end if
+    status = SHEATH_OK
+    message = ''
+  end subroutine crossflow_reservoir
 
   !> Sum of the bins above energy, with the partial bin linear in energy. Bins ascend and adjoin.
   pure real(dp) function table_above(edges, flux, energy) result(total)
@@ -573,10 +637,18 @@ contains
     type(inner_layer), intent(out) :: root
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
-    if (trim(solver%closure) == 'crossflow') then
-      call solve_crossflow_layer(input, root, status, message, exterior='nonlinear')
+    type(fixed_reservoir_input) :: expanded
+    type(crossflow_secondaries) :: sec
+    character(len=9) :: exterior
+    call crossflow_reservoir(input, expanded, status, message)
+    if (status /= SHEATH_OK) return
+    exterior = merge('nonlinear', 'linear   ', trim(solver%closure) == 'crossflow')
+    if (input%secondaries%peak_yield > 0.0_dp) then
+      sec = crossflow_secondaries(input%secondaries%peak_yield, input%secondaries%peak_energy_ev, &
+          input%secondaries%temperature_ev, 0.0_dp)
+      call solve_crossflow_layer(expanded, root, status, message, exterior=exterior, secondaries=sec)
     else
-      call solve_crossflow_layer(input, root, status, message, exterior='linear')
+      call solve_crossflow_layer(expanded, root, status, message, exterior=exterior)
     end if
   end subroutine solve_crossflow
 
@@ -785,14 +857,17 @@ contains
     if (lowest < plane) branch = 'C'
     if (crossflow_closure(solver%closure)) then
       call plane_source_from_surface(reservoir, wall, plane, lowest, self%reservoir, status, message, &
-          surface%exterior_inward_energy_edges_ev, surface%exterior_inward_flux_m2_s)
+          surface%exterior_inward_energy_edges_ev, surface%exterior_inward_flux_m2_s, &
+          secondary_flux=steady%secondary_flux_m2_s)
+      self%reservoir%secondaries%peak_yield = 0.0_dp
     else if (trim(solver%closure) == 'rarefaction') then
       ! The electrons that turn below the plane are those of the surface root, scaled and without drift.
       scaled = reservoir
       scaled%electrons = surface%electrons
       call plane_source_from_surface(scaled, wall, plane, lowest, self%reservoir, status, message, &
-          photo_subdivisions=4)
+          photo_subdivisions=4, secondary_flux=wave%secondary_yield*wave%electron_flux_m2_s)
       self%reservoir%electrons = reservoir%electrons
+      self%reservoir%secondaries%peak_yield = 0.0_dp
     else
       call plane_source_from_surface(reservoir, wall, plane, lowest, self%reservoir, status, message)
     end if
@@ -848,6 +923,8 @@ contains
     end if
     trial = self%reservoir
     trial%emission = source
+    ! Observed outflow on the matching plane already includes any physical secondaries from the wall.
+    trial%secondaries%peak_yield = 0.0_dp
     call solve_in_order(self%solver, trial, order, self%presheath%seed, trim(self%current) == 'B_out', column, &
         presheath, steady, wave, matching, status, message)
     if (status /= SHEATH_OK) return
@@ -898,7 +975,7 @@ contains
     n = 0
     if (allocated(self%presheath%seed%path_coordinate)) n = size(self%presheath%seed%path_coordinate)
     write (unit, iostat=iostat) state_version, self%solver%closure, self%solver%presheath_replacement, self%policy, &
-        self%current, self%solves, self%change, &
+        self%current, self%solves, self%change, self%reservoir%secondaries%peak_yield > 0.0_dp, &
         self%presheath%seed%minimum_depth_v, self%presheath%seed%band_above_minimum_v, self%presheath%seed%minimum_tau, &
         self%presheath%seed%escaping_flux_m2_s, n
     if (iostat /= 0) return
@@ -930,12 +1007,14 @@ contains
     integer :: version, iostat, n
     integer(i32) :: solves
     real(dp) :: change
+    logical :: use_secondaries
 
     solver = current_closure(solver_in)
     status = SHEATH_INVALID_ARGUMENT
     message = 'Could not read a fixed-reservoir matching state of a supported version.'
     read (unit, iostat=iostat) version, closure, replacement, self%policy, self%current, solves, change, &
-        seed%minimum_depth_v, seed%band_above_minimum_v, seed%minimum_tau, seed%escaping_flux_m2_s, n
+        use_secondaries, seed%minimum_depth_v, seed%band_above_minimum_v, seed%minimum_tau, &
+        seed%escaping_flux_m2_s, n
     if (iostat /= 0 .or. version /= state_version .or. n < 0) return
     if (n > 0) then
       allocate (seed%path_coordinate(n), seed%path_tau(n))
@@ -953,6 +1032,7 @@ contains
     if (.not. allowed(closure, self%current, .false.) .or. .not. allowed(closure, self%policy, .true.)) return
     self%reservoir = reservoir
     self%reservoir%emission = saved_source
+    if (.not. use_secondaries) self%reservoir%secondaries%peak_yield = 0.0_dp
     self%solver = solver
     branch = self%current
     call solve_in_order(self%solver, self%reservoir, branch, seed, branch == 'B_out', self%column, self%presheath, &
@@ -1006,7 +1086,7 @@ contains
   !! With table_edges and table_flux (a cross-flow root's exterior_inward_* table) the turning electrons come from that
   !! table instead of the far components.
   subroutine plane_source_from_surface(reservoir, wall, plane, lowest, input, status, message, table_edges, table_flux, &
-      photo_subdivisions)
+      photo_subdivisions, secondary_flux)
     type(fixed_reservoir_input), intent(in) :: reservoir
     real(dp), intent(in) :: wall, plane, lowest
     type(fixed_reservoir_input), intent(out) :: input
@@ -1014,9 +1094,10 @@ contains
     character(len=*), intent(out) :: message
     real(dp), intent(in), optional :: table_edges(:), table_flux(:)
     integer, intent(in), optional :: photo_subdivisions
+    real(dp), intent(in), optional :: secondary_flux
     type(fixed_orbits) :: model
     real(dp), allocatable :: edges(:), shifted(:), flux(:)
-    real(dp) :: unit, shift, cut, next
+    real(dp) :: unit, shift, cut, next, sec_flux, sec_temp
     integer :: i, n, subdivisions
 
     input = reservoir
@@ -1024,33 +1105,50 @@ contains
     unit = model%speed*model%density
     shift = wall - plane
     cut = max(plane - lowest, 0.0_dp)
-    if (.not. model%emission%binned .and. cut == 0.0_dp) then
+    sec_flux = 0.0_dp
+    if (present(secondary_flux)) sec_flux = max(0.0_dp, secondary_flux)
+    sec_temp = reservoir%secondaries%temperature_ev
+    if (sec_flux <= 0.0_dp .and. .not. model%emission%binned .and. cut == 0.0_dp) then
       input%emission = reservoir%emission%with_outward_flux(model%emission%flux_above(shift)*unit, &
           reservoir%electron_mass_kg)
       call validate_emission(input%emission, status, message)
       return
     end if
+    if (sec_flux > 0.0_dp .and. model%source <= 0.0_dp .and. cut == 0.0_dp) then
+      input%emission = maxwellian_emission(1.0_dp, sec_temp)
+      input%emission = input%emission%with_outward_flux(sec_flux*exp(-max(shift, 0.0_dp)/sec_temp), &
+          reservoir%electron_mass_kg)
+      call validate_emission(input%emission, status, message)
+      return
+    end if
+    subdivisions = 1
+    if (present(photo_subdivisions)) subdivisions = photo_subdivisions
     allocate (edges(0))
     if (cut > 0.0_dp) edges = [(cut*(1.0_dp - (1.0_dp - real(i, dp)/turning_bins)**2), i=0, turning_bins)]
-    if (model%emission%binned) then
-      shifted = model%emission%edges - shift
-      shifted = pack(shifted, shifted > cut)
-      next = cut
-      if (size(shifted) > 0) next = shifted(1)
-      if (size(shifted) == 0 .or. model%emission%edges(1) - shift < cut) then
-        edges = [edges, cut, (cut + (next - cut)*0.5_dp**i, i=1, 8)]
-      end if
-      edges = [edges, cut, shifted]
-    else
-      ! A coarse Maxwellian tail shifts the sonic edge on a low-sun rarefaction.
-      ! Refine that tail alone; retain the original knots for the other closures.
-      if (present(photo_subdivisions)) then
-        subdivisions = photo_subdivisions
-        edges = [edges, cut, (cut + model%emission%temperature*2.0_dp**(real(i, dp)/subdivisions), &
-            i=-8*subdivisions, 5*subdivisions), cut + 48.0_dp*model%emission%temperature]
+    if (model%source > 0.0_dp) then
+      if (model%emission%binned) then
+        shifted = model%emission%edges - shift
+        shifted = pack(shifted, shifted > cut)
+        next = cut
+        if (size(shifted) > 0) next = shifted(1)
+        if (size(shifted) == 0 .or. model%emission%edges(1) - shift < cut) then
+          edges = [edges, cut, (cut + (next - cut)*0.5_dp**i, i=1, 8)]
+        end if
+        edges = [edges, cut, shifted]
       else
-        edges = [edges, cut, (cut + model%emission%temperature*2.0_dp**i, i=-8, 5), cut + 48.0_dp*model%emission%temperature]
+        ! A coarse Maxwellian tail shifts the sonic edge on a low-sun rarefaction.
+        ! Refine that tail alone; retain the original knots for the other closures.
+        if (present(photo_subdivisions)) then
+          edges = [edges, cut, (cut + model%emission%temperature*2.0_dp**(real(i, dp)/subdivisions), &
+              i=-8*subdivisions, 5*subdivisions), cut + 48.0_dp*model%emission%temperature]
+        else
+          edges = [edges, cut, (cut + model%emission%temperature*2.0_dp**i, i=-8, 5), cut + 48.0_dp*model%emission%temperature]
+        end if
       end if
+    end if
+    if (sec_flux > 0.0_dp) then
+      edges = [edges, cut, (cut + sec_temp*2.0_dp**(real(i, dp)/subdivisions), &
+          i=-8*subdivisions, 5*subdivisions), cut + 48.0_dp*sec_temp]
     end if
     edges = sort_unique(edges)
     n = size(edges) - 1
@@ -1064,7 +1162,9 @@ contains
     !> Outward flux [m^-2 s^-1] above plane normal energy k.
     real(dp) function outward_above(k)
       real(dp), intent(in) :: k
-      outward_above = model%emission%flux_above(max(k, cut) + shift)*unit
+      outward_above = 0.0_dp
+      if (model%source > 0.0_dp) outward_above = model%emission%flux_above(max(k, cut) + shift)*unit
+      if (sec_flux > 0.0_dp) outward_above = outward_above + sec_flux*exp(-max(max(k, cut) + shift, 0.0_dp)/sec_temp)
       if (k < cut) outward_above = outward_above + inward_above(k - plane) - inward_above(cut - plane)
     end function outward_above
 

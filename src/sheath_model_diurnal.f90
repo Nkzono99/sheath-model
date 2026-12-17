@@ -8,7 +8,8 @@ module sheath_model_diurnal
   use sheath_model_emission, only: emission_source, maxwellian_emission
   use sheath_model_ions, only: ion_density_ratio
   use sheath_model_quadrature, only: gauss_legendre_unit
-  use sheath_model_reservoir, only: reservoir_electrons, maxwellian_electrons, kappa_electrons, fixed_reservoir_input
+  use sheath_model_reservoir, only: reservoir_electrons, maxwellian_electrons, kappa_electrons, fixed_reservoir_input, &
+      expand_kappa_mixture
   use sheath_model_rarefaction, only: rarefaction_input, rarefaction_secondaries, rarefaction_sheath, &
       solve_rarefaction_sheath, rarefaction_profile, rarefaction_sheath_profile
   use sheath_model_valley, only: inner_layer, valley_model, fit_valley, crossflow_secondaries
@@ -265,23 +266,8 @@ contains
 
   pure function drifting_kappa_mixture(density_m3, kinetic_temperature_ev, kappa, speed) result(components)
     real(dp), intent(in) :: density_m3, kinetic_temperature_ev, kappa, speed
-    integer, parameter :: m = 10
-    type(reservoir_electrons) :: components(m)
-    real(dp), parameter :: u_min = -log(80.0_dp), u_max = log(4.0_dp)
-    real(dp) :: x(m), wt(m), weights(m), core_ev, s, u
-    integer :: j
-    core_ev = kinetic_temperature_ev*(1.0_dp - 1.5_dp/kappa)
-    call gauss_legendre_unit(m, x, wt)
-    do j = 1, m
-      u = u_min + (u_max - u_min)*x(j)
-      s = kappa*exp(u)
-      weights(j) = wt(j)*exp((kappa - 0.5_dp)*log(s) - s)
-      components(j) = maxwellian_electrons(1.0_dp, kappa*core_ev/s, speed)
-    end do
-    weights = weights/sum(weights)
-    do j = 1, m
-      components(j)%density_m3 = density_m3*weights(j)
-    end do
+    type(reservoir_electrons) :: components(10)
+    components = expand_kappa_mixture(density_m3, kinetic_temperature_ev*(1.0_dp - 1.5_dp/kappa), kappa, speed)
   end function drifting_kappa_mixture
 
   subroutine crossflow_point(w, photo, speed, emitted, point, branch, status, message, layer, valley, wind)
