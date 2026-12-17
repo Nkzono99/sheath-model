@@ -50,8 +50,9 @@ from .wake import (
     solve_wake_response, trace_wake_electrons, wake_continuity_flux, wake_ion_fans,
 )
 from .field_line import (
-    FieldLineContact, FieldLineFan, FieldLineHistory, FieldLineProfile, FieldLineSlice, FieldLineWind,
-    prepare_field_line, solve_field_line_contact, solve_field_line_contacts,
+    FieldLineBoundaryConditions, FieldLineContact, FieldLineFan, FieldLineHistory, FieldLineIonStream,
+    FieldLineProfile, FieldLineSlice, FieldLineWind, evaluate_field_line_boundary,
+    evaluate_field_line_wake_boundary, prepare_field_line, solve_field_line_contact, solve_field_line_contacts,
 )
 from .diurnal import (
     DiurnalBoundary, DiurnalExterior, DiurnalSheath, DiurnalWind, solve_diurnal_cycle, solve_diurnal_sheath,
@@ -115,7 +116,9 @@ __all__ = [
     "ArrivalEvolution", "evolve_arrival_wake",
     "ArrivalWake", "solve_arrival_wake", "WakeTrace", "trace_wake_electrons",
     "KineticLine", "WakeResponse", "WakeIonFans", "solve_kinetic_line", "solve_wake_response", "wake_ion_fans",
-    "FieldLineContact", "FieldLineFan", "FieldLineHistory", "FieldLineProfile", "FieldLineSlice", "FieldLineWind",
+    "FieldLineBoundaryConditions", "FieldLineContact", "FieldLineFan", "FieldLineHistory", "FieldLineIonStream",
+    "FieldLineProfile", "FieldLineSlice", "FieldLineWind",
+    "evaluate_field_line_boundary", "evaluate_field_line_wake_boundary",
     "prepare_field_line", "solve_field_line_contact", "solve_field_line_contacts",
     "DiurnalBoundary", "DiurnalExterior", "DiurnalSheath", "DiurnalWind", "solve_diurnal_cycle", "solve_diurnal_sheath",
     # Fixed-reservoir model
