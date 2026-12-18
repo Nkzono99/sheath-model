@@ -6,7 +6,7 @@ module sheath_model_reservoir
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   use sheath_model_constants, only: dp, i32, pi, qe, electron_mass, proton_mass
   use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT
-  use sheath_model_emission, only: emission_source, validate_emission, DEFAULT_EMISSION, rarefaction_secondaries
+  use sheath_model_emission, only: emission_source, validate_emission, rarefaction_secondaries
   use sheath_model_ions, only: ion_critical_potential
   use sheath_model_quadrature, only: gauss_legendre_unit
   implicit none
@@ -33,7 +33,7 @@ module sheath_model_reservoir
     real(dp) :: ion_temperature_ev = 0.0_dp  ! Required, strictly positive.
     real(dp) :: ion_mass_kg = proton_mass
     real(dp) :: electron_mass_kg = electron_mass
-    type(emission_source) :: emission = DEFAULT_EMISSION
+    type(emission_source) :: emission
   end type kinetic_wind_input
 
   !> Far reservoir at 0 V and the emitted source at the boundary. SI units except temperatures [eV].
@@ -47,7 +47,7 @@ module sheath_model_reservoir
     real(dp) :: ion_pressure_factor = 1.0_dp
     real(dp) :: ion_mass_kg = proton_mass
     real(dp) :: electron_mass_kg = electron_mass
-    type(emission_source) :: emission = DEFAULT_EMISSION
+    type(emission_source) :: emission
     type(rarefaction_secondaries) :: secondaries
   end type fixed_reservoir_input
 

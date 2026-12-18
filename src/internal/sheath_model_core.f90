@@ -3,7 +3,7 @@
 ! Modified: standalone modules; status-returning public facade in sheath_model.
 !> Zhao 系シースの物理量、残差、および枝ごとの初期値・探索。
 module sheath_model_core
-  use sheath_model_emission, only: emission_source, DEFAULT_EMISSION, &
+  use sheath_model_emission, only: emission_source, &
       emitted_density, emitted_fluxes, &
       emitted_density_integral, emitted_upper_delta_scaled
   use sheath_model_orbits, only: electron_density, separable_electron_density, gauss_x, gauss_w
@@ -19,7 +19,7 @@ module sheath_model_core
   type :: zhao_params_type
     type(sheath_search_options) :: search
     type(sheath_continuation_options) :: continuation
-    type(emission_source) :: emission = DEFAULT_EMISSION
+    type(emission_source) :: emission
     real(dp) :: n_swi_inf_m3 = 0.0d0
     real(dp) :: density_scale_m3 = 0.0d0
     real(dp) :: emission_density_scale_m3 = 0.0d0
