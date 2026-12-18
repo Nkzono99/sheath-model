@@ -41,16 +41,18 @@ class CrossflowExterior:
     speed and divided by the incident density. returned_speed_mps is the
     inward speed at the edge below which the electrons come back from the
     exterior along these orbits, to compare with that of the layer (zero
-    when the edge is the lowest knot).
+    when no electron returns to the edge).
 
     Above a layer without returned electrons (branches A and C, and B at the
-    transition to A) the potential is fitted among the profiles that never
-    fall below the edge, as that edge condition assumes; where the fit holds
-    the potential at the edge value, density_error measures how far this is
-    from quasineutral. Above a layer with returned electrons (B) the
-    potential first falls, down to the lowest knot or all the way to the
-    wind. The fit is not a proof that a similarity solution exists, and says
-    nothing about its stability.
+    transition to A) the potential is fitted among the profiles that return
+    no electron to the edge, as that edge condition assumes: either rising
+    from the edge or falling gently below it without returning any electron
+    (keeping the accepted fit with the smaller residual); where the fit
+    holds a step at its bound, density_error measures how far this is from
+    quasineutral. Above a layer with returned electrons (B) the potential
+    first falls, down to the lowest knot or all the way to the wind. The fit
+    is not a proof that a similarity solution exists, and says nothing about
+    its stability.
     """
 
     layer: InnerLayer
@@ -73,10 +75,12 @@ def solve_crossflow_exterior(reservoir: FixedReservoir, emission: MaxwellianEmis
     """Layer of the nonlinear edge condition and the similarity profile of the exterior above it.
 
     The source gives the flux per normal energy, as a half Maxwellian or
-    integrated over energy bins. A profile is
-    returned when the fit has ended, n_e/n_0 - 1 stays within 5e-3 at
-    the knots and phi - (P - P_far) within 1e-2 T_e; otherwise
-    ArithmeticError is raised. Errors of solve_crossflow_layer pass unchanged.
+    integrated over energy bins. Above a layer without returned electrons,
+    the exterior is fitted among profiles that return no electron to the
+    edge. A profile is returned when the fit has ended, n_e/n_0 - 1 stays
+    within 5e-3 at the knots and phi - (P - P_far) within 1e-2 T_e (with
+    zero returned speed when the layer has none); otherwise ArithmeticError
+    is raised. Errors of solve_crossflow_layer pass unchanged.
     """
     data, _ = _native.solve(reservoir, emission, b"E", "nonlinear", secondaries=secondaries)
     return _exterior(data, _layer(data, "nonlinear"))

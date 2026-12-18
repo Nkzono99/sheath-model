@@ -31,7 +31,7 @@ module sheath_model_steady_exterior
   !! difference between the incident edge distribution of the layer and the one that arrives along the exterior
   !! orbits, integrated over the inward speed and divided by the incident density. returned_speed_mps is the
   !! inward speed at the edge below which the electrons come back from the exterior along these orbits, to
-  !! compare with that of the layer (zero when the edge is the lowest knot).
+  !! compare with that of the layer (zero when no electron returns to the edge).
   type :: crossflow_exterior
     type(inner_layer) :: layer
     real(dp), allocatable :: speed_mps(:), potential_v(:)
@@ -40,7 +40,7 @@ module sheath_model_steady_exterior
   end type crossflow_exterior
 
   !> Discretization. Knots 0..n; low is the knot of the lowest exterior potential: phi falls up to it and rises
-  !! above it (0: the edge, for a layer without returned electrons).
+  !! above it (0: the edge).
   type :: similarity
     type(valley_model) :: m
     real(dp) :: a = 0.0_dp, b = 0.0_dp, edge = 0.0_dp
@@ -459,7 +459,7 @@ contains
   !! units of n_0, n_0 v_0 and n_0 T. ok is false where an orbit is not resolved. With ddensity and dstress, the
   !! derivatives of density(i) and stress(i) with respect to phi(j), as (i, j) for j = 1..n-1.
   !! returned is the inward speed at the edge below which the electrons there left the edge before, in units
-  !! of v_0: zero when the edge is the lowest knot.
+  !! of v_0: zero when no electron returns to the edge.
   !! The knots are independent of each other: the loop over them runs in parallel when built with OpenMP.
   !! During a fit, previous and weight allow a trial that already costs more than the last accepted
   !! residual to be discarded (ok = false) before all the knots have been traced.
@@ -473,6 +473,7 @@ contains
     real(dp), intent(in), optional :: previous(:), weight
     real(dp) :: g(s%n), kink(0:s%n), jump(0:s%n), up(0:s%n), down(0:s%n), width(s%n)
     real(dp) :: dkink(0:s%n, s%n), djump(0:s%n, s%n), dup(0:s%n, s%n), ddown(0:s%n, s%n)
+    real(dp) :: mirror(0:s%n, 2), dmirror(0:s%n, s%n, 2)
     real(dp), allocatable :: cuts(:, :, :), dcuts(:, :, :, :)
     integer :: i, lo, hi, j, priority(first:last), n
     real(dp) :: score(first:last), partial, bound, cost, abscissae(order), weights(order)
@@ -492,6 +493,8 @@ contains
     jump = 0
     up = 0
     down = 0
+    mirror = 0
+    dmirror = 0
     ! Knots lo..hi of the lowest potential: more than one where steps of the fit are held at zero.
     lo = s%low
     hi = s%low
@@ -503,7 +506,7 @@ contains
       if (phi(hi + 1) > phi(hi)) exit
       hi = hi + 1
     end do
-    if (lo == 0) then
+    if (s%low == 0) then
       ! Outgoing electrons: those at rest where the potential starts to rise (the edge, or the end of a flat
       ! part next to it, which the slower electrons from the edge never leave) bound the wind electrons turned
       ! by the exterior, and those that left the edge at b bound the wind electrons mirrored by the layer.
@@ -511,9 +514,12 @@ contains
       if (s%b > 0) call critical(s, g, 0, s%n, -s%b, jump, djump)
     else
       ! The electrons at rest at the lowest knots bound the emitted electrons returned to the edge below them
-      ! and the wind electrons turned above them.
+      ! and the wind electrons turned above them. Above a layer with a valley, the orbit that left the edge at
+      ! b bounds the mirrored wind electrons on the outgoing side and, if it turns in the falling region, on
+      ! the incoming side as well.
       call critical(s, g, hi, 0, tiny(1.0_dp), down, ddown)
       call critical(s, g, lo, s%n, -tiny(1.0_dp), up, dup)
+      if (s%b > 0) call emission_cuts(s, g, s%b, mirror, dmirror)
     end if
     allocate (cuts(0:s%n, 2, size(s%launch)), dcuts(0:s%n, s%n, 2, size(s%launch)))
     do j = 1, size(s%launch)
@@ -556,7 +562,7 @@ contains
     end do
     !$omp end parallel do
     ok = all(resolved)
-    if (present(returned)) returned = down(0)
+    if (present(returned)) returned = merge(0.0_dp, down(0), down(0) <= tiny(1.0_dp))
 
   contains
 
@@ -572,7 +578,7 @@ contains
       integer :: j, k, nb
 
       nb = 0
-      if (lo == 0) then
+      if (s%low == 0) then
         if (-kink(i) > 0 .and. i > lo) then
           nb = 1
           breaks(1) = -kink(i)
@@ -594,6 +600,17 @@ contains
           breaks(1) = -up(i)
           dbreaks(:, 1) = -dup(i, :)
         end if
+        if (mirror(i, 1) > 0) then
+          nb = nb + 1
+          breaks(nb) = mirror(i, 1)
+          dbreaks(:, nb) = dmirror(i, :, 1)
+        end if
+        if (nb == 2) then
+          if (breaks(1) > breaks(2)) then
+            breaks = breaks(2:1:-1)
+            dbreaks = dbreaks(:, 2:1:-1)
+          end if
+        end if
         call side(breaks(:nb), dbreaks(:, :nb), s%tail_out, edges, dedges)
         call insert_cuts(edges, dedges, cuts(i, 1, :), dcuts(i, :, 1, :))
         call nodes(edges, dedges, abscissae, weights, yo, wo, dyo, dwo)
@@ -602,6 +619,17 @@ contains
           nb = 1
           breaks(1) = down(i)
           dbreaks(:, 1) = ddown(i, :)
+        end if
+        if (mirror(i, 2) > 0) then
+          nb = nb + 1
+          breaks(nb) = mirror(i, 2)
+          dbreaks(:, nb) = dmirror(i, :, 2)
+        end if
+        if (nb == 2) then
+          if (breaks(1) > breaks(2)) then
+            breaks = breaks(2:1:-1)
+            dbreaks = dbreaks(:, 2:1:-1)
+          end if
         end if
         call side(breaks(:nb), dbreaks(:, :nb), s%tail_in, edges, dedges)
         call insert_cuts(edges, dedges, cuts(i, 2, :), dcuts(i, :, 2, :))
@@ -698,22 +726,23 @@ contains
 
   !> Fit the knot potentials (projected Levenberg-Marquardt). The unknowns are the sizes e(k) >= 0 of the steps
   !! of phi from knot k-1 to k, k = 1..n-1: downwards up to the lowest knot and upwards above it, so that phi
-  !! keeps this order. The last step closes to phi(n) = 0 in the same sense: steps that would pass it are cut
-  !! there. Residuals: n_e/n_0 - 1, and weight times phi - (P - P_far), at the knots 1..n-1. A step at zero that
-  !! the fit would make negative is held there. converged: the potentials have stopped moving, the residual
-  !! has stopped falling, or no step larger than 1e-7 lowers it. This ends the iteration; it does not show
-  !! that the point is a minimum.
-  subroutine similarity_fit(s, phi, weight, converged, iterations, verbose)
+  !! keeps this order. When upper is present, each step is also bounded by e(k) <= upper(k). The last step
+  !! closes to phi(n) = 0 in the same sense: steps that would pass it are cut there. Residuals: n_e/n_0 - 1,
+  !! and weight times phi - (P - P_far), at the knots 1..n-1. A step at a bound that the fit would push past it
+  !! is held there. converged: the potentials have stopped moving, the residual has stopped falling, or no step
+  !! larger than 1e-7 lowers it. This ends the iteration; it does not show that the point is a minimum.
+  subroutine similarity_fit(s, phi, weight, converged, iterations, verbose, upper)
     type(similarity), intent(in) :: s
     real(dp), intent(inout) :: phi(0:)
     real(dp), intent(in) :: weight
     logical, intent(out) :: converged
     integer, intent(out) :: iterations
     logical, intent(in), optional :: verbose
+    real(dp), intent(in), optional :: upper(:)
     integer :: nz, j, iter, k, nf
     integer, allocatable :: free(:)
-    real(dp), allocatable :: e(:), et(:), r(:), rt(:), jac(:, :), trial(:, :), normal(:, :), damped(:, :), rhs(:)
-    real(dp), allocatable :: gradient(:), step(:)
+    real(dp), allocatable :: e(:), et(:), bound(:), r(:), rt(:), jac(:, :), trial(:, :), normal(:, :), damped(:, :)
+    real(dp), allocatable :: rhs(:), gradient(:), step(:)
     ! The fit ends where the potentials move by less than small [T_e]; trials bounds the dampings of one step.
     real(dp), parameter :: small = 1.e-7_dp
     integer, parameter :: trials = 40
@@ -725,9 +754,16 @@ contains
     nz = s%n - 1
     converged = .false.
     iterations = 0
-    allocate (e(nz), et(nz), r(2*nz), rt(2*nz), jac(2*nz, nz), trial(2*nz, nz), gradient(nz))
-    e = abs(phi(1:nz) - phi(0:nz - 1))
+    allocate (e(nz), et(nz), bound(nz), r(2*nz), rt(2*nz), jac(2*nz, nz), trial(2*nz, nz), gradient(nz))
+    if (present(upper)) then
+      if (size(upper) /= nz) return
+      bound = max(upper, 0.0_dp)
+    else
+      bound = huge(1.0_dp)
+    end if
+    e = min(max(abs(phi(1:nz) - phi(0:nz - 1)), 0.0_dp), bound)
     call shorten(e)
+    if (any(e > bound)) return
     call residual(e, r, ok, jac)
     if (.not. ok) return
     cost = dot_product(r, r)
@@ -735,7 +771,7 @@ contains
     do iter = 1, 100
       iterations = iter
       gradient = matmul(transpose(jac), r)
-      free = pack([(j, j=1, nz)], e > 0 .or. gradient < 0)
+      free = pack([(j, j=1, nz)], bound > 0 .and. (e > 0 .or. gradient < 0) .and. (e < bound .or. gradient > 0))
       nf = size(free)
       if (nf == 0) then
         converged = .true.
@@ -754,20 +790,27 @@ contains
         call solve_positive(damped, rhs, step, ok)
         if (ok) then
           et = e
-          et(free) = max(e(free) + step, 0.0_dp)
+          et(free) = min(max(e(free) + step, 0.0_dp), bound(free))
           call shorten(et)
-          ! Small unsuccessful trials can establish convergence. Check those orbits in full.
-          if (maxval(abs(et - e)) < small) then
-            call residual(et, rt, ok, trial)
-          else
-            call residual(et, rt, ok, trial, r)
-          end if
-          if (ok) then
-            new = dot_product(rt, rt)
-            if (new < cost) exit
-            ! Steps down to this size do not lower the residual: the fit has stopped here.
-            stalled = maxval(abs(et - e)) < small
+          if (any(et > bound)) then
+            ok = .false.
+          else if (all(et == e)) then
+            stalled = maxval(abs(step)) < small
             if (stalled) exit
+          else
+            ! Small unsuccessful trials can establish convergence. Check those orbits in full.
+            if (maxval(abs(et - e)) < small) then
+              call residual(et, rt, ok, trial)
+            else
+              call residual(et, rt, ok, trial, r)
+            end if
+            if (ok) then
+              new = dot_product(rt, rt)
+              if (new < cost) exit
+              ! Steps down to this size do not lower the residual: the fit has stopped here.
+              stalled = maxval(abs(et - e)) < small .and. maxval(abs(step)) < small
+              if (stalled) exit
+            end if
           end if
         end if
         damping = merge(4.0_dp, 16.0_dp, k <= 8)*damping
@@ -895,14 +938,18 @@ contains
   !> Exterior above the nonlinear layer (solve_crossflow_layer).
   !! Accepts thermal or energy-binned outward number flux.
   !! Above a layer without returned electrons (branches A and C, and B at the transition to A) the potential
-  !! is fitted among the profiles that never fall below the edge, as that edge condition assumes; where the
-  !! fit holds the potential at the edge value, density_error measures how far this is from quasi-neutral.
-  !! Above a layer with returned electrons (B) the potential first falls. The knot of the lowest potential is
-  !! moved until the fit holds no step at zero next to it; it reaches the last knot when the potential falls
-  !! all the way to the wind.
+  !! is fitted among the profiles that return no electron to the edge, as that edge condition assumes: either
+  !! rising from the edge, or falling gently below it under the sufficient slope bound -phi'(xi) <= xi/4 (with
+  !! the first cell from the edge held flat) and then rising, keeping whichever accepted profile has the
+  !! smaller residual. Where the fit holds a step at its bound, density_error measures how far this is from
+  !! quasi-neutral.
+  !! Above a layer with returned electrons (B) the potential first falls without that slope bound. The knot of
+  !! the lowest potential is moved until the fit holds no step at zero next to it; it reaches the last knot
+  !! when the potential falls all the way to the wind.
   !! A profile is returned when the fit has ended, n_e/n_0 - 1 stays within density_limit at the knots and
-  !! phi - (P - P_far) within pressure_limit times T_e. The fit is not a proof that a similarity solution
-  !! exists, and says nothing about its stability. On failure the result is left without arrays.
+  !! phi - (P - P_far) within pressure_limit times T_e (and returned_speed_mps is zero when the layer has none).
+  !! The fit is not a proof that a similarity solution exists, and says nothing about its stability. On failure
+  !! the result is left without arrays.
   subroutine solve_crossflow_exterior(input, result, status, message, secondaries)
     type(crossflow_secondaries), intent(in), optional :: secondaries
     type(fixed_reservoir_input), intent(in) :: input
@@ -918,13 +965,21 @@ contains
   end subroutine solve_crossflow_exterior
 
   !> The exterior above result%layer, a layer of the nonlinear edge condition solved with the model m.
+  !! Above a layer without returned electrons (returned_speed_mps == 0), fits both a monotone profile rising
+  !! from the edge and a gently falling profile bounded by -phi'(xi) <= xi/4 (no fall in the first cell, so no
+  !! electron returns to the edge), checking that returned is zero and keeping the accepted profile with the
+  !! smaller residual. The gentle fall starts from the monotone fit on its knots, whose profiles it includes, so
+  !! it never ends with a larger residual; no exact quasi-neutral profile need exist among them, and other
+  !! starts can end at other, larger residuals. Above a layer with returned electrons, fits an unbounded initial fall and moves the
+  !! lowest knot until no adjacent step is held at zero.
   subroutine exterior_of_layer(m, result, status, message)
     type(valley_model), intent(in) :: m
     type(crossflow_exterior), intent(inout) :: result
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
-    ! Knots of height over elapsed time in units of the electron thermal speed. The second set resolves the
-    ! fall next to the edge above a layer with returned electrons.
+    ! Knots of height over elapsed time in units of the electron thermal speed. The second set resolves a fall
+    ! next to the edge above a layer with returned electrons, and the gentle fall above a layer without them
+    ! when no monotone fit is accepted.
     real(dp), parameter :: rising(*) = [0.0_dp, 0.02_dp, 0.05_dp, 0.1_dp, 0.15_dp, 0.2_dp, 0.3_dp, 0.4_dp, 0.5_dp, &
         0.65_dp, 0.8_dp, 1.0_dp, 1.2_dp, 1.4_dp, 1.6_dp, 1.8_dp, 2.0_dp, 2.25_dp, 2.5_dp, 2.75_dp, 3.0_dp, 3.25_dp, &
         3.5_dp, 3.75_dp, 4.0_dp, 4.5_dp, 5.5_dp, 6.5_dp]
@@ -934,15 +989,16 @@ contains
         5.5_dp, 6.5_dp]
     real(dp), parameter :: weight = 0.03_dp, held = 1.e-12_dp
     real(dp), parameter :: density_limit = 5.e-3_dp, pressure_limit = 1.e-2_dp
-    type(similarity) :: s
-    real(dp), allocatable :: xi(:), phi(:), density(:), flux(:), stress(:), far(:), df(:), labels(:)
-    real(dp), allocatable :: slopes(:)
+    type(similarity) :: s, mono_s, dip_s
+    real(dp), allocatable :: xi(:), phi(:), far(:), df(:), labels(:), slopes(:)
+    real(dp), allocatable :: mono_xi(:), mono_phi(:), dip_xi(:), dip_phi(:)
     integer, allocatable :: origins(:)
-    logical, allocatable :: tried(:)
     real(dp) :: lowest, edge, c, returned
-    logical :: converged, ok
-    integer :: iterations, k, n, low, flat
-    character(192) :: diagnostic
+    real(dp) :: mono_density, mono_pressure, mono_returned, mono_score
+    real(dp) :: dip_density, dip_pressure, dip_returned, dip_score
+    logical :: accepted, mono_ok, dip_ok, use_dip
+    integer :: k, n, low
+    character(192) :: diagnostic, mono_diag, dip_diag
 
     status = SHEATH_INVALID_ARGUMENT
     message = 'The exterior profile follows a layer of the nonlinear edge condition.'
@@ -953,60 +1009,127 @@ contains
     c = result%layer%returned_speed_mps/m%v0
     if (c > 0) then
       n = size(falling) - 1
-      allocate (xi(0:n), phi(0:n))
-      xi = falling
+      allocate (dip_xi(0:n), dip_phi(0:n))
+      dip_xi = falling
       ! Start with the lowest potential near 12 c, about 4 c^2 below the edge and below the wind.
-      low = min(max(minloc(abs(xi - 12*c), dim=1) - 1, 1), n - 1)
+      low = min(max(minloc(abs(dip_xi - 12*c), dim=1) - 1, 1), n - 1)
       lowest = min(edge - 4.3_dp*c*c, -2.e-3_dp)
-      phi(:low) = lowest + (edge - lowest)*(1 - xi(:low)/xi(low))**3
-      phi(low + 1:) = lowest*exp(-((xi(low + 1:) - xi(low))/1.245_dp)**1.41_dp)
-    else
-      n = size(rising) - 1
-      allocate (xi(0:n), phi(0:n))
-      xi = rising
-      low = 0
-      phi = edge*exp(-(xi/1.245_dp)**1.41_dp)
-    end if
-    phi(n) = 0
-    allocate (tried(0:n))
-    tried = .false.
-    do
-      call similarity_setup(m, result%layer, xi, low, s)
-      call similarity_fit(s, phi, weight, converged, iterations)
-      if (.not. converged) return
-      if (low == 0) exit
-      tried(low) = .true.
-      ! Steps held at zero below the lowest knot: the potential stops falling earlier. Above it: later.
-      flat = 0
-      do k = low, 2, -1
-        if (phi(k - 1) - phi(k) > held) exit
-        flat = flat + 1
-      end do
-      if (flat == 0) then
-        do k = low + 1, n - 1
-          if (phi(k) - phi(k - 1) > held) exit
-          flat = flat - 1
-        end do
-        ! Held up to the last knot before the wind: try a potential that falls all the way to the wind.
-        if (low - flat == n - 1 .and. flat < 0 .and. edge > 0) flat = flat - 1
+      dip_phi(:low) = lowest + (edge - lowest)*(1 - dip_xi(:low)/dip_xi(low))**3
+      dip_phi(low + 1:) = lowest*exp(-((dip_xi(low + 1:) - dip_xi(low))/1.245_dp)**1.41_dp)
+      dip_phi(n) = 0
+      call try_profile(dip_xi, dip_phi, low, .false., .false., s, xi, phi, result%density_error, &
+          result%pressure_error_v, returned, accepted, diagnostic)
+      if (.not. accepted) then
+        if (len_trim(diagnostic) > 0) message = trim(diagnostic)
+        return
       end if
-      if (flat == 0) exit
-      if (tried(low - flat)) exit
-      low = low - flat
-      if (low == n) phi = edge*(1 - xi/xi(n))**3
-    end do
-    allocate (density(0:n), flux(0:n), stress(0:n))
-    call similarity_moments(s, phi, 0, n, density, flux, stress, ok, returned=returned)
-    if (.not. ok) return
-    ! The last knot too: there the potential is that of the wind, but not all its electrons need be.
-    result%density_error = maxval(abs(density - 1))
-    result%pressure_error_v = maxval(abs(phi - (stress - m%far_stress)))*m%temp
-    if (.not. (result%density_error <= density_limit .and. result%pressure_error_v <= pressure_limit*m%temp)) then
-      write (diagnostic, '(4(a,es10.3),a)') 'Exterior residuals: density error ', result%density_error, &
-          ' (limit ', density_limit, '), pressure error ', result%pressure_error_v, ' V (limit ', pressure_limit*m%temp, ' V).'
-      message = trim(diagnostic)
-      return
+    else
+      ! Try both the monotone fit (rising from the edge) and a bounded gentle fall (-phi'(xi) <= xi/4, first
+      ! cell flat) that returns no electron to the edge, keeping the accepted fit with the smaller residual.
+      mono_ok = .false.
+      mono_diag = ''
+      mono_score = huge(1.0_dp)
+      if (edge <= 0) then
+        n = size(rising) - 1
+        allocate (mono_xi(0:n), mono_phi(0:n))
+        mono_xi = rising
+        mono_phi = edge*exp(-(mono_xi/1.245_dp)**1.41_dp)
+        mono_phi(n) = 0
+        call try_profile(mono_xi, mono_phi, 0, .false., .true., mono_s, xi, phi, mono_density, mono_pressure, &
+            mono_returned, mono_ok, mono_diag)
+        if (mono_ok) then
+          call move_alloc(xi, mono_xi)
+          call move_alloc(phi, mono_phi)
+          mono_score = hypot(mono_density, weight*(mono_pressure/m%temp))
+        end if
+      end if
+
+      n = size(falling) - 1
+      allocate (dip_xi(0:n), dip_phi(0:n))
+      dip_xi = falling
+      low = minloc(abs(dip_xi - 0.25_dp), dim=1) - 1
+      dip_phi(0) = edge
+      if (edge <= 0) then
+        do k = 1, low
+          dip_phi(k) = dip_phi(k - 1) - 0.5_dp*(dip_xi(k) - dip_xi(k - 1))*dip_xi(k - 1)/4.0_dp
+        end do
+        dip_phi(low + 1:) = dip_phi(low)*exp(-((dip_xi(low + 1:) - dip_xi(low))/1.245_dp)**1.41_dp)
+      else
+        do k = 1, n - 1
+          dip_phi(k) = dip_phi(k - 1) - 0.8_dp*(dip_xi(k) - dip_xi(k - 1))*dip_xi(k - 1)/4.0_dp
+          if (k >= low .and. dip_phi(k) < 0) then
+            low = k
+            exit
+          end if
+        end do
+        if (dip_phi(low) < 0) then
+          dip_phi(low + 1:) = dip_phi(low)*exp(-((dip_xi(low + 1:) - dip_xi(low))/1.245_dp)**1.41_dp)
+        else
+          low = n
+          do k = 1, n - 1
+            dip_phi(k) = max(0.0_dp, dip_phi(k - 1) - (dip_xi(k) - dip_xi(k - 1))*dip_xi(k - 1)/4.0_dp)
+          end do
+        end if
+      end if
+      dip_phi(n) = 0
+      if (mono_ok) then
+        ! Start from the monotone fit on its own knots, the lowest knot where it starts to rise. The bounded
+        ! profiles on these knots include the monotone ones, so the fit can only lower the residual from there.
+        deallocate (dip_xi, dip_phi)
+        n = size(mono_xi) - 1
+        allocate (dip_xi(0:n), dip_phi(0:n))
+        dip_xi = mono_xi
+        dip_phi = mono_phi
+        low = 1
+        do k = 1, n - 1
+          if (dip_phi(k) > edge + held) exit
+          low = k
+        end do
+        dip_phi(:low) = edge
+      end if
+      call try_profile(dip_xi, dip_phi, low, .true., .true., dip_s, xi, phi, dip_density, dip_pressure, &
+          dip_returned, dip_ok, dip_diag)
+      if (dip_ok) then
+        call move_alloc(xi, dip_xi)
+        call move_alloc(phi, dip_phi)
+        dip_score = hypot(dip_density, weight*(dip_pressure/m%temp))
+      else
+        dip_score = huge(1.0_dp)
+      end if
+
+      if (.not. mono_ok .and. .not. dip_ok) then
+        if (len_trim(dip_diag) > 0) then
+          message = trim(dip_diag)
+        else if (len_trim(mono_diag) > 0) then
+          message = trim(mono_diag)
+        end if
+        return
+      end if
+      use_dip = .false.
+      if (dip_ok) then
+        if (.not. mono_ok) then
+          use_dip = .true.
+        else if (minval(dip_phi) < edge - held .and. dip_score < mono_score) then
+          use_dip = .true.
+        end if
+      end if
+      if (use_dip) then
+        s = dip_s
+        call move_alloc(dip_xi, xi)
+        call move_alloc(dip_phi, phi)
+        result%density_error = dip_density
+        result%pressure_error_v = dip_pressure
+        returned = dip_returned
+      else
+        s = mono_s
+        call move_alloc(mono_xi, xi)
+        call move_alloc(mono_phi, phi)
+        result%density_error = mono_density
+        result%pressure_error_v = mono_pressure
+        returned = mono_returned
+      end if
     end if
+    n = size(xi) - 1
     result%returned_speed_mps = returned*m%v0
     ! The incident electrons of the layer against those the exterior orbits bring to the edge.
     associate (u => result%layer%inward_speed_mps, f => result%layer%inward_vdf_s_m4, &
@@ -1031,6 +1154,95 @@ contains
     result%minimum_speed_mps = xi(k)*m%v0
     message = ''
     status = SHEATH_OK
+
+  contains
+
+    subroutine try_profile(xi_in, phi_in, low_in, bounded, require_zero_return, sim_out, xi_out, phi_out, &
+        density_err, pressure_err_v, ret_out, ok_out, diag_out)
+      real(dp), intent(in) :: xi_in(0:), phi_in(0:)
+      integer, intent(in) :: low_in
+      logical, intent(in) :: bounded, require_zero_return
+      type(similarity), intent(out) :: sim_out
+      real(dp), allocatable, intent(out) :: xi_out(:), phi_out(:)
+      real(dp), intent(out) :: density_err, pressure_err_v, ret_out
+      logical, intent(out) :: ok_out
+      character(len=*), intent(out) :: diag_out
+      real(dp), allocatable :: density(:), flux(:), stress(:), upper(:)
+      logical, allocatable :: tried(:)
+      logical :: converged, ok_moments
+      integer :: iterations, nk, idx, cur_low, flat
+
+      ok_out = .false.
+      density_err = 0.0_dp
+      pressure_err_v = 0.0_dp
+      ret_out = 0.0_dp
+      diag_out = ''
+      nk = size(xi_in) - 1
+      allocate (xi_out(0:nk), phi_out(0:nk), tried(0:nk), upper(nk - 1))
+      xi_out = xi_in
+      phi_out = phi_in
+      cur_low = low_in
+      tried = .false.
+      do
+        call similarity_setup(m, result%layer, xi_out, cur_low, sim_out)
+        if (bounded) then
+          upper = huge(1.0_dp)
+          do idx = 1, min(cur_low, nk - 1)
+            upper(idx) = (xi_out(idx) - xi_out(idx - 1))*xi_out(idx - 1)/4.0_dp
+          end do
+          call similarity_fit(sim_out, phi_out, weight, converged, iterations, upper=upper)
+        else
+          call similarity_fit(sim_out, phi_out, weight, converged, iterations)
+        end if
+        if (.not. converged) return
+        if (cur_low == 0) exit
+        tried(cur_low) = .true.
+        ! Steps held at zero below the lowest knot: the potential stops falling earlier. Above it: later.
+        flat = 0
+        do idx = cur_low, 2, -1
+          if (phi_out(idx - 1) - phi_out(idx) > held) exit
+          flat = flat + 1
+        end do
+        if (flat == 0) then
+          do idx = cur_low + 1, nk - 1
+            if (phi_out(idx) - phi_out(idx - 1) > held) exit
+            flat = flat - 1
+          end do
+          ! Held up to the last knot before the wind: try a potential that falls all the way to the wind.
+          if (cur_low - flat == nk - 1 .and. flat < 0 .and. edge > 0) flat = flat - 1
+        end if
+        if (flat == 0) exit
+        if (tried(cur_low - flat)) exit
+        cur_low = cur_low - flat
+        if (cur_low == nk) then
+          if (bounded) then
+            phi_out(0) = edge
+            do idx = 1, nk - 1
+              phi_out(idx) = max(0.0_dp, phi_out(idx - 1) - (xi_out(idx) - xi_out(idx - 1))*xi_out(idx - 1)/4.0_dp)
+            end do
+            phi_out(nk) = 0.0_dp
+          else
+            phi_out = edge*(1 - xi_out/xi_out(nk))**3
+          end if
+        end if
+      end do
+      if (bounded .and. cur_low == nk) then
+        if (phi_out(nk - 1) - phi_out(nk) > (xi_out(nk) - xi_out(nk - 1))*xi_out(nk - 1)/4.0_dp) return
+      end if
+      allocate (density(0:nk), flux(0:nk), stress(0:nk))
+      call similarity_moments(sim_out, phi_out, 0, nk, density, flux, stress, ok_moments, returned=ret_out)
+      if (.not. ok_moments) return
+      if (require_zero_return .and. ret_out /= 0.0_dp) return
+      ! The last knot too: there the potential is that of the wind, but not all its electrons need be.
+      density_err = maxval(abs(density - 1))
+      pressure_err_v = maxval(abs(phi_out - (stress - m%far_stress)))*m%temp
+      if (.not. (density_err <= density_limit .and. pressure_err_v <= pressure_limit*m%temp)) then
+        write (diag_out, '(4(a,es10.3),a)') 'Exterior residuals: density error ', density_err, &
+            ' (limit ', density_limit, '), pressure error ', pressure_err_v, ' V (limit ', pressure_limit*m%temp, ' V).'
+        return
+      end if
+      ok_out = .true.
+    end subroutine try_profile
   end subroutine exterior_of_layer
 
   !> The profile as fronts for a projection over a finite surface: phase speeds [m/s], increasing, and signed

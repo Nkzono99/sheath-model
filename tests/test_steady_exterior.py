@@ -66,9 +66,16 @@ class SteadyExteriorTests(unittest.TestCase):
         self.assertTrue(np.all(np.diff(exterior.speed_mps) > 0))
         self.assertAlmostEqual(phi[0], exterior.layer.edge_potential_v, places=12)
         self.assertEqual(phi[-1], 0.)
-        self.assertTrue(np.all(np.diff(phi) >= 0.))
-        self.assertEqual(exterior.minimum_potential_v, phi[0])
-        self.assertEqual(exterior.minimum_speed_mps, 0.)
+        # Below the edge only so gently that no electron returns (at 7 eV less than a microvolt).
+        low = int(np.argmin(phi))
+        self.assertEqual(phi[1], phi[0])
+        self.assertTrue(np.all(np.diff(phi[:low + 1]) <= 0.))
+        self.assertTrue(np.all(np.diff(phi[low:]) >= 0.))
+        xi = exterior.speed_mps/model.v0
+        self.assertTrue(np.all(-np.diff(phi[:low + 1])/model.temp <= np.diff(xi[:low + 1])*xi[:low]/4 + 1.e-12))
+        self.assertGreater(exterior.minimum_potential_v, exterior.layer.edge_potential_v - 1.e-6)
+        self.assertEqual(exterior.minimum_potential_v, phi[low])
+        self.assertEqual(exterior.returned_speed_mps, 0.)
         self.assertLess(exterior.density_error, 1.e-4)
         self.assertLess(exterior.pressure_error_v, 2.e-3)
         self.assertLess(exterior.edge_mismatch, 1.e-3)
@@ -157,7 +164,9 @@ class SteadyExteriorTests(unittest.TestCase):
             density, _, stress, ok, dd, ds = _moments(sim, phi, jacobian=True)
             self.assertTrue(ok)
             below = phi[:n] < phi[n]
-            held = [k for k in range(1, n) if phi[k] == phi[k - 1] and below[k]]
+            # Without returned electrons the first cell may not fall: its step is held at the bound.
+            fixed = {1} if low >= 1 and exterior.layer.returned_speed_mps == 0. else set()
+            held = [k for k in range(1, n) if phi[k] == phi[k - 1] and below[k] and k not in fixed]
             self.assertTrue(held)
             for k in held:
                 # The step k moves the knots from k on, away from the knot before it.
@@ -217,8 +226,8 @@ class SteadyExteriorTests(unittest.TestCase):
         # Reintegrate the fitted potential with an independent velocity
         # mesh and test the flux, which is absent from the fit residual.
         model = _Valley(wind, source)
-        sim = _Similarity(model, result.layer, result.speed_mps/model.v0, 0)
         phi = result.potential_v/model.temp
+        sim = _Similarity(model, result.layer, result.speed_mps/model.v0, int(np.argmin(phi)))
         density, flux, stress, ok = _moments(sim, phi)
         self.assertTrue(ok)
         np.testing.assert_allclose(flux, model.drift, atol=2.e-4, rtol=0.)
@@ -235,6 +244,39 @@ class SteadyExteriorTests(unittest.TestCase):
             self.assertLess(result.density_error, 2.e-3)
             self.assertLess(result.pressure_error_v, .03)
             np.testing.assert_allclose(result.potential_v, extended.potential_v, atol=1.e-8, rtol=0.)
+
+    def test_hot_valley_dips_without_returning(self):
+        # Above a hot Type A layer the monotone fit leaves 2.97e-3 density error, 65 mV pressure
+        # error and 1.09e-3 edge mismatch at 30 eV; a gentle fall bounded by -phi'(xi) <= xi/4
+        # lowers all three while returning no electron to the edge.
+        wind, source = _wind(30.), _source(36.)
+        model = _Valley(wind, source)
+        exterior = solve_crossflow_exterior(wind, source)
+        self.assertEqual((exterior.layer.exterior, exterior.layer.branch), ("nonlinear", "A"))
+        self.assertEqual(exterior.layer.returned_speed_mps, 0.)
+        self.assertEqual(exterior.returned_speed_mps, 0.)
+        self.assertLess(exterior.minimum_potential_v, exterior.layer.edge_potential_v)
+        self.assertGreater(exterior.minimum_speed_mps, 0.)
+        self.assertLess(exterior.density_error, 2.8e-3)
+        self.assertLess(exterior.pressure_error_v, 5.5e-2)
+        self.assertLess(exterior.edge_mismatch, 8.e-4)
+        xi = exterior.speed_mps/model.v0
+        phi = exterior.potential_v/model.temp
+        low = int(np.argmin(phi))
+        self.assertGreaterEqual(low, 2)
+        self.assertAlmostEqual(phi[1], phi[0], places=14)
+        self.assertTrue(np.all(np.diff(phi[:low + 1]) <= 0.))
+        self.assertTrue(np.all(np.diff(phi[low:]) >= 0.))
+        sim = _Similarity(model, exterior.layer, xi, low)
+        density, flux, stress, ok = _moments(sim, phi)
+        self.assertTrue(ok)
+        # The flux follows the continuity of the similar layer, d(flux)/dxi = -xi d(density)/dxi.
+        continuity = -np.concatenate([[0.], np.cumsum(.5*(xi[1:] + xi[:-1])*np.diff(density))])
+        np.testing.assert_allclose(flux - flux[0], continuity, rtol=0., atol=2.e-4)
+        self.assertAlmostEqual(flux[-1], model.drift, delta=1.e-4)
+        self.assertAlmostEqual(abs(density - 1.).max(), exterior.density_error, places=12)
+        self.assertAlmostEqual(abs(phi - (stress - model.far_stress)).max()*model.temp,
+                               exterior.pressure_error_v, places=12)
 
     def test_zero_emission_is_invalid(self):
         with self.assertRaisesRegex(ValueError, "positive"):
