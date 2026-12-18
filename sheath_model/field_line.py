@@ -13,7 +13,7 @@ from ._native import _Sink, _collect, bind, error_ptr, vec
 
 @dataclass(frozen=True)
 class FieldLineWind:
-    """Cold ions, drifting Maxwellian electrons, parallel photoemission. SI except eV."""
+    """Cold or polytropic ions (p_i ~ n_i**gamma), drifting Maxwellian electrons, parallel photoemission. SI except eV."""
 
     radius_m: float
     density_m3: float
@@ -23,6 +23,8 @@ class FieldLineWind:
     photo_temperature_ev: float = 2.2
     ion_mass_kg: float = MP
     electron_mass_kg: float = ME
+    ion_temperature_ev: float = 0.0
+    ion_polytropic_index: float = 1.0
 
 
 @dataclass(frozen=True)
@@ -85,6 +87,7 @@ class FieldLineContact:
     side: int = 1
     solar_elevation_deg: float = 0.0
     magnetic_tilt_rad: float = 0.0
+    ion_temperature_ev: float = 0.0
 
     @property
     def resolved(self) -> bool:
@@ -117,7 +120,7 @@ class FieldLineSlice:
 
 @dataclass(frozen=True)
 class FieldLineIonStream:
-    """One cold-ion inflow component exported for simulator boundary coupling."""
+    """One cold or polytropic ion inflow component exported for simulator boundary coupling."""
 
     density_m3: float
     parallel_speed_mps: float
@@ -125,6 +128,7 @@ class FieldLineIonStream:
     tangential_speed_mps: float
     entry_potential_v: float
     flux_m2_s: float
+    temperature_ev: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -221,14 +225,15 @@ def _mode(transition):
 def _params(wind):
     return np.array([wind.radius_m, wind.density_m3, wind.electron_temperature_ev, wind.speed_mps,
                      wind.zenith_photo_flux_m2_s, wind.photo_temperature_ev,
-                     wind.ion_mass_kg, wind.electron_mass_kg], dtype=float)
+                     wind.ion_mass_kg, wind.electron_mass_kg,
+                     wind.ion_temperature_ev, wind.ion_polytropic_index], dtype=float)
 
 
 def _contact(transition, data):
     raw = data.pop("point").tolist()
     code, branch, thin = raw[:3]
     point = raw[3:22]
-    cone, side, elev, tilt = raw[22:26]
+    cone, side, elev, tilt, ion_temp = raw[22:27]
     profile = fan = None
     if "fan" in data:
         iterations, error = data.pop("fan").tolist()
@@ -237,7 +242,8 @@ def _contact(transition, data):
     if "height_m" in data:
         profile = FieldLineProfile(fan=fan, **data)
     return FieldLineContact(transition, int(code), chr(int(branch)).strip(), bool(thin), *point, profile,
-                            cone_angle_deg=cone, side=int(side), solar_elevation_deg=elev, magnetic_tilt_rad=tilt)
+                            cone_angle_deg=cone, side=int(side), solar_elevation_deg=elev,
+                            magnetic_tilt_rad=tilt, ion_temperature_ev=ion_temp)
 
 
 def _boundary(transition, data):

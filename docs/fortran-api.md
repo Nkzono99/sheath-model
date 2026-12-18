@@ -892,6 +892,7 @@ call solve_diurnal_cycle(input, hours, results, status, message, &
 | `electron_temperature_ev`、`speed_mps` | 風の電子温度 eV、磁場に垂直な風速 m/s | 初期値 0。正の温度とイオン音速を超える風速を設定 |
 | `zenith_photo_flux_m2_s`、`photo_temperature_ev` | 天頂での放出数流束 m⁻² s⁻¹、光電子温度 eV | 0 以上（既定 0）、正（既定 2.2） |
 | `ion_mass_kg`、`electron_mass_kg` | 各粒子の質量 kg | 陽子質量と電子質量、いずれも正 |
+| `ion_temperature_ev`、`ion_polytropic_index` | 上流イオン温度 eV、ポリトロープ指数 $`\gamma`$（$`p_i \propto n_i^\gamma`$） | 0 以上（既定 0：冷イオン）、1 以上（既定 1：等温。3 で 1D 断熱） |
 
 次の手続きは `use sheath_model` から呼び出せます。角括弧内は省略できる引数です。`status` は `integer(i32)`、`message` は文字列、分割数は既定の整数型です。
 
@@ -910,7 +911,7 @@ call solve_diurnal_cycle(input, hours, results, status, message, &
 | --- | --- |
 | `x_r`、`y_r`、`transition` | 風下座標と上側の交点の高さ（半径単位）、入口電場の指定 |
 | `resolved`、`thin`、`branch` | 採用可否、評価した薄層条件の成否、`'A'` または `'C'` |
-| `density_m3`、`relative_speed_mps` | 交点に届くイオンの密度 m⁻³ と交点に対する速さ m/s |
+| `density_m3`、`relative_speed_mps`、`ion_temperature_ev` | 交点に届くイオンの密度 m⁻³、交点に対する速さ m/s、局所イオン温度 eV（$`T_{i0}\rho_t^{\gamma-1}`$） |
 | `debye_to_gradient`、`curvature`、`layer_to_curvature` | 局所 Debye 長と密度変化尺度の比、Debye 長と曲率長の比、計算した層厚と曲率長の比。`frozen` では後二者は 0、NaN |
 | `layer_height_m`、`ion_density_change` | 解いた層の厚さ m、冷イオンの定常応答で見積もる最大相対密度変化。`frozen` の後者は風からの電位差に対する診断値 |
 | `background_v`、`edge_v`、`minimum_v`、`wall_v` | 風を基準にした局所背景、内層の端、最低点、壁の電位 V |
@@ -946,7 +947,7 @@ call solve_diurnal_cycle(input, hours, results, status, message, &
 | 手続き | 結果型・出力 |
 | --- | --- |
 | `call solve_kinetic_line(wind, x_r, result, status, message [, options])` | `kinetic_line_options`（既定値は `KineticLine` と共通）で $`X = -1`$ から後流までの 1D-1V 運動論移流 → `kinetic_line_result`（表面診断は `kinetic_line_wall` の配列 `surface(:)`） |
-| `call wake_ion_fans(wind, x_r, y_r, tilt_rad, fans, status, message)` | $`X > 1`$ での独立な上下冷イオン膨張扇 → `wake_ion_fan_result` |
+| `call wake_ion_fans(wind, x_r, y_r, tilt_rad, fans, status, message)` | $`X > 1`$ での独立な上下冷イオンまたはポリトロープイオン膨張扇 → `wake_ion_fan_result` |
 | `call solve_wake_response(wind, faces_r, ion_density_m3, symmetric, potential_v, electron_density_m3, status, message [, electron_kappa, cutoff_ev])` | 固定イオン密度に対する静止電子の 1D Poisson 応答 |
 | `call wake_continuity_flux(speed_mps, x_r, faces_r, density_m3, flux_m2_s, status, message)` | 連続する開いた磁力線断面の密度変化が要求する面流束 `flux_m2_s(face, interval)` |
 | `call solve_arrival_wake(wind, x_r, faces_r, result, status, message [, ion_density_m3, velocity_edges_mps, quadrature_order, potential_weighted])` | 開いた磁力線 $`X \ge 1`$ での方向別電子到達閉包 → `arrival_wake_result` |

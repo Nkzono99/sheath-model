@@ -9,7 +9,7 @@
 | 開いた磁力線の運動論的移流、電子の到達閉包、対向イオン流と 1D Vlasov ズームイン | [後流の運動論と対向流](wake.md) の各ソルバー | 円の背後（$`X \ge 1`$）での両側流入とビーム不安定性を調べる |
 | ある地点での地方太陽時に沿った計算、κ 電子・二次電子を含む夜側 | [昼夜の切り替え](diurnal.md)（[使い分けの比較表](diurnal.md#diurnal-vs-field-line)） | 各時刻で条件に応じて平面モデルを選ぶ |
 
-**適用範囲**　磁場は一様で、太陽風とのなす角 $`\theta_B \in [5^\circ, 90^\circ]`$（既定は垂直 $`90^\circ`$、斜め IMF は `cone_angle_deg` と `side = ±1` で指定）を扱います。断面は円です。冷たい単一イオン種、Maxwell 分布の風の電子、光電子を扱います。放出は温度と天頂流束で与えます。温かいイオン、κ 電子、二次電子、表面電荷の時間発展、放出電子が後の交点の浮遊条件を変える効果は含みません。粒子シミュレータの境界条件は `evaluate_field_line_boundary` / `evaluate_field_line_wake_boundary`（[Fortran API](../fortran-api.md#field-line)／[Python API](../python-api.md#field-line)）で取り出せます（面電位を反復更新する弱連成は[粒子シミュレータとの結合](../coupling.md)の平面モデルを使います）。
+**適用範囲**　磁場は一様で、太陽風とのなす角 $`\theta_B \in [5^\circ, 90^\circ]`$（既定は垂直 $`90^\circ`$、斜め IMF は `cone_angle_deg` と `side = ±1` で指定）を扱います。断面は円です。単一イオン種は冷たい極限（既定 $`T_{i0} = 0`$）に加え、ポリトロープ状態方程式 $`p_i = n_0 T_{i0}(n_i/n_0)^\gamma`$（$`\gamma \ge 1`$：`ion_temperature_ev`、`ion_polytropic_index`）による温かいイオンを扱います。風の電子と光電子は Maxwell 分布で、放出は温度と天頂流束で与えます。κ 電子、二次電子、表面電荷の時間発展、放出電子が後の交点の浮遊条件を変える効果は含みません。粒子シミュレータの境界条件は `evaluate_field_line_boundary` / `evaluate_field_line_wake_boundary`（[Fortran API](../fortran-api.md#field-line)／[Python API](../python-api.md#field-line)）で取り出せます（面電位を反復更新する弱連成は[粒子シミュレータとの結合](../coupling.md)の平面モデルを使います）。
 
 ## 座標と時間
 
@@ -41,6 +41,20 @@ n_t=n_0 e^{\ell_t},\quad \phi_t=T_e\ell_t,\quad
 ```
 
 この式で夜側でもイオンが流入します。$`w=c_s`$（$`\alpha=\arctan(1/M)`$）では両側の値が一致します。イオンの供給を決める長さは各接線と円の幾何から得られます。任意に長い夜の経過時間を平面の希薄波に掛ける操作はありません。
+
+<a id="field-line-polytropic"></a>
+
+### 温かいイオン（ポリトロープ閉包）
+
+`ion_temperature_ev`（$`T_{i0} \ge 0`$、既定 0）と `ion_polytropic_index`（$`\gamma \ge 1`$、既定 1）を与えると、イオン圧力にポリトロープ状態方程式 $`p_i = n_0 T_{i0}(n_i/n_0)^\gamma`$（局所イオン温度 $`T_i(\rho) = T_{i0}\rho^{\gamma-1}`$、$`\rho = n_i/n_0`$、$`\tau = T_{i0}/T_e`$）を用います。$`T_{i0} = 0`$ では上の冷イオン式に厳密に一致します。
+
+- **接線単純波**　冷音速 $`c_{s,\mathrm{cold}} = \sqrt{eT_e/m_i}`$ に対する局所音速比は $`\sigma(\ell) = \sqrt{1 + \gamma\tau e^{(\gamma-1)\ell}}`$（$`\ell = \ln\rho \le 0`$）です。Riemann 不変量 $`R(\ell) = \int_0^\ell \sigma(\ell')\,d\ell'`$ は $`\gamma = 1`$（等温）で $`\sqrt{1+\tau}\,\ell`$、$`\gamma > 1`$（1D 断熱 $`\gamma = 3`$、3D 断熱 $`\gamma = 5/3`$ など）で
+  ```math
+  R(\ell) = \ell + \frac{2}{\gamma - 1}\left[(\sigma(\ell) - \sigma(0)) + \ln\frac{\sigma(0) + 1}{\sigma(\ell) + 1}\right]
+  ```
+  と解析的に閉じます。接線特性は引き続き直線 $`Y_\parallel = a X_\perp + \sqrt{1+a^2}`$ で、単調方程式 $`R(\ell) + \sigma(\ell) = M_{\perp,\mathrm{cold}} a - M_{\mathrm{out},\mathrm{cold}}`$ から各点の密度・流速・局所イオン温度が決まります（垂直対流速度は上流音速 $`c_{s0} = c_{s,\mathrm{cold}}\sqrt{1+\gamma\tau}`$ を超える必要があります）。
+- **内層と音速遷移**　局所温度比 $`\tau_t = T_{i,t}/T_e`$ で Bernoulli 方程式 $`D = \frac{1}{2\chi}(r^{-2}-1) + \tau_t\int_1^r \gamma\rho^{\gamma-2}\,d\rho`$ から密度比 $`r(D) = n_i/n_t`$ を解き、第一積分のイオン項は解析式 $`\int_0^D r\,dD' = \chi^{-1}(r^{-1}-1) + \tau_t(r^\gamma - 1)`$ を使います。音速点近傍の 2 次電荷係数は $`\alpha_2 = 1 + \frac{1}{2}\gamma(\gamma+1)\tau_t`$ となり、入口電場は $`E_{\rm edge} = \alpha_2^{-1} E_{\rm cold}(\alpha_2\epsilon, \chi_{\rm eff})`$ に帰着します。
+- **境界出力**　交点の局所イオン温度は `field_line_contact%ion_temperature_ev`（Python は `ion_temperature_ev`）、粒子結合向けの各イオン流温度は `field_line_ion_stream%temperature_ev` に入ります。
 
 ## 交点の光電子と内層
 
@@ -138,5 +152,14 @@ E_{\rm edge}=-\frac{T_e}{\lambda_t}\epsilon^{3/5} f .
 | 21 時（夜・法線磁場） | `+1` | 0.000 | −45° | 0° | C | `True` | −159.72 | −159.72 | −125.17 |
 
 図の再生成スクリプトは [examples/plot_field_line_oblique.py](../../examples/plot_field_line_oblique.py) です（実行時間約 8 秒）。
+
+同じ 45° IMF・標準太陽風で上流イオン温度 $`T_{i0} = 10`$ eV をポリトロープ閉包（[温かいイオン](#field-line-polytropic)）で入れた場合の比較は次のとおりです（壁電位 [V] と後流 $`X_\perp = 2.0`$ の最深電位・最小密度比）。昼側（9 時・12 時）は風速が音速を大きく上回るためほぼ不変ですが、夜側・後流では音速の上昇によりイオン流入が速まり、等温（$`\gamma = 1`$）で真夜中が約 38 V・後流が約 23 V 浅くなり、断熱（$`\gamma = 5/3, 3`$）は膨張冷却（$`T_i \propto \rho^{\gamma-1}`$）のため冷イオンと等温の間に位置します。
+
+| イオン状態方程式 | 0 時 [V] | 6 時 [V]（局所 $`T_i`$） | 9 時 [V] | 12 時 [V] | 21 時 [V] | 後流 $`X_\perp=2`$ 最深電位 [V] | 後流最小 $`n_i/n_0`$ |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 冷イオン（$`T_{i0}=0`$） | −240.41 | −46.39（0 eV） | −1.40 | −1.44 | −159.72 | −93.80 | $`4.0 \times 10^{-4}`$ |
+| 1D 断熱（$`T_{i0}=10`$ eV、$`\gamma=3`$） | −237.04 | −42.37（1.9 eV） | −1.40 | −1.44 | −154.11 | −87.69 | $`6.7 \times 10^{-4}`$ |
+| 3D 断熱（$`T_{i0}=10`$ eV、$`\gamma=5/3`$） | −234.31 | −42.68（5.4 eV） | −1.40 | −1.44 | −149.65 | −82.98 | $`9.9 \times 10^{-4}`$ |
+| 等温（$`T_{i0}=10`$ eV、$`\gamma=1`$） | −202.38 | −43.23（10 eV） | −1.40 | −1.44 | −128.42 | −70.43 | $`2.8 \times 10^{-3}`$ |
 
 [Fortran API](../fortran-api.md#field-line) ／ [Python API](../python-api.md#field-line) ／ [解法と検査](../numerics.md#field-line)

@@ -12,7 +12,8 @@ module sheath_model_valley
   use sheath_model_reservoir, only: fixed_reservoir_input, validate_connection_wind
   use sheath_model_crossflow_emission, only: crossflow_emission, crossflow_secondaries, impact_flux
   use sheath_model_similarity, only: excludes_minimum
-  use sheath_model_ions, only: ion_density_ratio
+  use sheath_model_ions, only: ion_density_ratio, polytropic_ion_density_ratio, polytropic_ion_action, &
+      polytropic_ion_interval_mean, polytropic_ion_edge_correction
   use sheath_model_quadrature, only: gauss_legendre_unit, dawson
   use sheath_model_numerics, only: solve_guarded_linear_system, solve_one_extra_row
   implicit none
@@ -78,8 +79,10 @@ module sheath_model_valley
     logical :: reduced_wind = .false.
     real(dp) :: start_a, start_b
     real(dp), allocatable :: start_shift(:)
-    ! (cs / ion entry speed)^2 inside a cold accelerating layer, zero for frozen ions.
+    ! (cs_cold / ion entry speed)^2 inside an accelerating layer, zero for frozen ions.
     real(dp) :: ion_response = 0
+    ! Polytropic ion temperature ratio T_i_edge / Te and polytropic index gamma >= 1.
+    real(dp) :: ion_tau = 0, ion_gamma = 1
     ! Field energy at the incoming edge in units n0*Te, including the factor 1/2.
     real(dp) :: edge_energy = 0
     real(dp), allocatable :: inner(:)
@@ -263,12 +266,19 @@ contains
     m%line_contact = present(line_mobile_ions)
     if (present(line_mobile_ions)) then
       if (line_mobile_ions) then
-        if (.not. linear_exterior .or. input%ion_temperature_ev /= 0) then
+        if (.not. linear_exterior .or. input%ion_pressure_factor < 1._dp) then
           status = SHEATH_INVALID_ARGUMENT
-          message = 'An accelerating field-line layer requires cold ions and a linear exterior.'
+          message = 'An accelerating field-line layer requires a linear exterior and polytropic index >= 1.'
           return
         end if
         m%ion_response = qe*m%temp/(input%ion_mass_kg*input%ion_entry_speed_mps**2)
+        m%ion_tau = input%ion_temperature_ev/m%temp
+        m%ion_gamma = input%ion_pressure_factor
+        if (m%ion_tau > 0._dp .and. m%ion_gamma*m%ion_response*m%ion_tau >= 1._dp) then
+          status = SHEATH_INVALID_ARGUMENT
+          message = 'Polytropic field-line layer requires ion entry speed above the ion thermal sound speed.'
+          return
+        end if
       end if
     end if
     if (present(mobile_ions)) then
@@ -283,7 +293,7 @@ contains
     end if
     if (present(line_field)) then
       status = SHEATH_INVALID_ARGUMENT
-      message = 'The imposed field must be a finite magnitude on a moving cold-ion contact.'
+      message = 'The imposed field must be a finite magnitude on a moving ion contact.'
       if (.not. ieee_is_finite(line_field)) return
       if (line_field < 0 .or. line_field > sqrt(huge(1._dp))) return
       if (line_field > 0 .and. m%ion_response <= 0) return
@@ -367,10 +377,16 @@ contains
     energy = input%ion_mass_kg*input%ion_entry_speed_mps**2/(2*qe)
     pressure = input%ion_temperature_ev*input%ion_pressure_factor
     ! In the mobile trial the incident speed is prescribed at the edge.
-    if (m%ion_response > 0) r = r - r(1)
-    do j = 1, 3
-      ratio(j) = ion_density_ratio(r(j), energy, pressure)
-    end do
+    if (m%ion_response > 0) then
+      r = r - r(1)
+      do j = 1, 3
+        ratio(j) = polytropic_ion_density_ratio(-r(j)/m%temp, m%ion_response, m%ion_tau, m%ion_gamma)
+      end do
+    else
+      do j = 1, 3
+        ratio(j) = ion_density_ratio(r(j), energy, pressure)
+      end do
+    end if
     if (.not. all(ieee_is_finite(ratio))) then
       status = SHEATH_NO_PHYSICAL_SOLUTION
       message = 'Inner voltages block the assumed ion beam.'
@@ -762,6 +778,8 @@ contains
     logical, intent(in) :: wall_minimum
     real(dp), intent(out) :: r(:)
     real(dp), allocatable :: v(:)
+    real(dp) :: ion_act
+    logical :: ion_ok
     integer :: n, j
     n = size(s%u)
     call emitted(m, s%a, s%q, s%flux)
@@ -775,10 +793,15 @@ contains
     r(n + 2) = s%wind(n + 2) - sum(s%flux)
     ! At a wall minimum a=0 replaces the zero-field stress constraint.
     ! Between edge and minimum include the electric stress at the edge.
-    ! For cold ions the integral of (1+2 chi D)^(-1/2) over a drop D
-    ! equals 2 D / (1+sqrt(1+2 chi D)), here D = b^2/2.
-    if (.not. wall_minimum) r(n + 3) = (s%wind(n + 3) + dot_product(s%flux, v - s%q))/(s%b*s%b) &
-        - 1/(1 + sqrt(1 + m%ion_response*s%b**2)) - m%edge_energy/s%b**2
+    ! The ion term is I(D)/(2*D) where D = b^2/2 and I(D) = integral_0^D r(D') dD'.
+    if (.not. wall_minimum) then
+      call polytropic_ion_action(0.5_dp*s%b**2, m%ion_response, m%ion_tau, m%ion_gamma, ion_act, ion_ok)
+      if (.not. ion_ok) then
+        r(n + 3) = ieee_value(0._dp, ieee_quiet_nan)
+      else
+        r(n + 3) = (s%wind(n + 3) + dot_product(s%flux, v - s%q) - ion_act - m%edge_energy)/(s%b*s%b)
+      end if
+    end if
   end subroutine add_emission
 
   !> A low-order estimate is only a starting point. In particular the
@@ -1317,7 +1340,8 @@ contains
     logical, intent(out) :: ok
     integer, parameter :: n = 2*intervals
     real(dp) :: h(-n:n), y(-n:n), c(0:n), sw(-n:n), ph(-n:n), root(-n:n), field(-n:n), dz(0:n), z(0:n)
-    real(dp) :: xmax, top, step, cut, t, span, rise, returned, pressure, drop, length
+    real(dp) :: xmax, top, step, cut, t, span, rise, returned, pressure, drop, length, ion_mean
+    logical :: ion_ok
     real(dp) :: x(32), wt(32), node(m%order), w(m%order), bary(m%order), sx(m%order), ws(m%order)
     real(dp), allocatable :: speed(:), current(:)
     integer :: i, j, k, r, first, last
@@ -1358,8 +1382,10 @@ contains
       end if
       ! Integrate the ion density between the minimum and this point.
       ! The same expression covers both sides of a Type A minimum.
-      if (1 + m%ion_response*(s%b**2 - 2*y(i)) <= 0) return
-      rise = rise + step - 2/(sqrt(1 + m%ion_response*s%b**2) + sqrt(1 + m%ion_response*(s%b**2 - 2*y(i))))
+      call polytropic_ion_interval_mean(0.5_dp*s%b**2, 0.5_dp*s%b**2 - y(i), m%ion_response, m%ion_tau, &
+          m%ion_gamma, ion_mean, ion_ok)
+      if (.not. ion_ok) return
+      rise = rise + step - ion_mean
       if (i < 0) then
         cut = max(0.0_dp, s%a - y(i))
         if (m%source%binned) then
@@ -1376,7 +1402,7 @@ contains
         if (first == 0) then
           ! The wall field can be nonzero. Use x = xmax*(i/n)^2
           ! and integrate the stress difference from the neutral edge.
-          rise = edge_action(s, k - 1, c(i), pressure, m%ion_response)
+          rise = edge_action(s, k - 1, c(i), pressure, m%ion_response, m%ion_tau, m%ion_gamma)
           drop = 0.5_dp*c(i)**2
           if (present(action) .and. m%source%total == 0) then
             action%drop(i) = drop
@@ -1390,7 +1416,8 @@ contains
         else if (h(i) >= 0.5_dp*s%b) then
           ! Near the edge subtract the neutral state before integration.
           drop = 0.5_dp*c(i)**2
-          rise = (edge_action(s, k - 1, c(i), pressure, m%ion_response)*drop**2 + m%edge_energy)/y(i)
+          rise = (edge_action(s, k - 1, c(i), pressure, m%ion_response, m%ion_tau, m%ion_gamma)*drop**2 + &
+              m%edge_energy)/y(i)
         else if (i > 0) then
           rise = rise + pressure/y(i)
         end if
@@ -1585,10 +1612,10 @@ contains
 
   !> First integral divided by the square of the drop from the edge.
   !! Subtract constant and linear pressure terms before quadrature.
-  real(dp) function edge_action(s, n, c, reflected_pressure, chi) result(value)
+  real(dp) function edge_action(s, n, c, reflected_pressure, chi, tau, gamma) result(value)
     type(trial), intent(in) :: s
     integer, intent(in) :: n
-    real(dp), intent(in) :: c, reflected_pressure, chi
+    real(dp), intent(in) :: c, reflected_pressure, chi, tau, gamma
     real(dp) :: y, v
     integer :: j
     y = 0.5_dp*c*c
@@ -1601,9 +1628,9 @@ contains
       v = sqrt(s%b**2 + s%q(j)**2)
       value = value - 2*s%flux(j)/v/(v + sqrt(v*v - c*c))**2
     end do
-    ! Exact ion correction divided by D^2. This form avoids cancellation
+    ! Exact ion correction (D - I(D))/D^2. This form avoids cancellation
     ! of two O(D) terms at the neutral edge.
-    if (chi > 0) value = value - 2*chi/(1 + sqrt(1 + chi*c*c))**2
+    if (chi > 0) value = value - polytropic_ion_edge_correction(y, chi, tau, gamma)
   end function edge_action
 
   !> Ascending union of two ascending lists.
