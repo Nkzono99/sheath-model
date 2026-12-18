@@ -325,6 +325,41 @@ def _critical(sim, g, start, stop, y0):
     return y, dy
 
 
+def _launch_cuts(sim, g, speed):
+    """Outgoing and (after a turn) incoming speeds of an orbit launched from the edge at speed."""
+    n, xi = sim.n, sim.xi
+    cuts = np.zeros((n + 1, 2))
+    dcuts = np.zeros((n + 1, 2, n))
+    cuts[0, 0] = speed
+    y = -speed
+    t = np.zeros(n)
+    for k in range(1, n + 1):
+        out, turned, a, b = _cell_step(np.array([y]), g[k - 1:k], np.array([xi[k] - xi[k - 1]]))
+        t = a[0]*t
+        t[k - 1] += b[0]
+        y = out[0]
+        if turned[0]:
+            for i in range(k - 1, -1, -1):
+                if y <= 0.:
+                    return cuts, dcuts
+                cuts[i, 1] = y
+                dcuts[i, 1] = t
+                if i == 0:
+                    return cuts, dcuts
+                out, turned, a, b = _cell_step(np.array([y]), g[i - 1:i], np.array([xi[i - 1] - xi[i]]))
+                if turned[0]:
+                    return cuts, dcuts
+                t = a[0]*t
+                t[i - 1] += b[0]
+                y = out[0]
+            return cuts, dcuts
+        if y >= 0.:
+            return cuts, dcuts
+        cuts[k, 0] = -y
+        dcuts[k, 0] = -t
+    return cuts, dcuts
+
+
 def _side(breaks, tail, n):
     """Panel boundaries from zero: graded segments up to each boundary, then the tail.
 
@@ -380,8 +415,8 @@ def _moments(sim, phi, first=0, last=None, jacobian=False):
         lo -= 1
     while hi < n and not phi[hi + 1] > phi[hi]:
         hi += 1
-    kink = jump = up = down = None
-    if lo == 0:
+    kink = jump = up = down = mirror = None
+    if sim.low == 0:
         # Outgoing electrons: those at rest where the potential starts to rise (the edge, or the end
         # of a flat part next to it, which the slower electrons from the edge never leave) bound the
         # wind electrons turned by the exterior, and those that left the edge at b bound the wind
@@ -391,16 +426,18 @@ def _moments(sim, phi, first=0, last=None, jacobian=False):
             jump = _critical(sim, g, 0, n, -sim.b)
     else:
         # The electrons at rest at the lowest knots bound the emitted electrons returned to the
-        # edge below them and the wind electrons turned above them.
+        # edge below them and the wind electrons turned above them. Above a layer with a valley,
+        # those that left the edge at b bound the mirrored wind electrons on both branches.
         down = _critical(sim, g, hi, 0, _TINY)
         up = _critical(sim, g, lo, n, -_TINY)
+        if sim.b > 0:
+            mirror = _launch_cuts(sim, g, sim.b)
 
     knots = range(first, last + 1)
     ys, ws, dys, dws, levels, bounds = [], [], [], [], [], [0]
-    nothing = []
     for i in knots:
-        outgoing, incoming = [], nothing
-        if lo == 0:
+        outgoing, incoming = [], []
+        if sim.low == 0:
             if -kink[0][i] > 0 and i > lo:
                 outgoing.append((-kink[0][i], -kink[1][i]))
             if jump is not None and -jump[0][i] > 0:
@@ -408,8 +445,16 @@ def _moments(sim, phi, first=0, last=None, jacobian=False):
         else:
             if -up[0][i] > 0 and i > lo:
                 outgoing.append((-up[0][i], -up[1][i]))
+            if mirror is not None and mirror[0][i, 0] > 0:
+                outgoing.append((mirror[0][i, 0], mirror[1][i, 0]))
+            if len(outgoing) == 2 and outgoing[0][0] > outgoing[1][0]:
+                outgoing.reverse()
             if down[0][i] > 0 and i < hi:
-                incoming = [(down[0][i], down[1][i])]
+                incoming.append((down[0][i], down[1][i]))
+            if mirror is not None and mirror[0][i, 1] > 0:
+                incoming.append((mirror[0][i, 1], mirror[1][i, 1]))
+            if len(incoming) == 2 and incoming[0][0] > incoming[1][0]:
+                incoming.reverse()
         yo, wo, dyo, dwo = _gauss(*_side(outgoing, sim.tail_out, n), jacobian)
         yi, wi, dyi, dwi = _gauss(*_side(incoming, sim.tail_in, n), jacobian)
         # The panels up to a boundary at rest in a flat cell have no width. They open with the slope of that

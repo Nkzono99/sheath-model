@@ -4,7 +4,7 @@ program test_steady_exterior
   use sheath_model
   use sheath_model_valley, only: valley_model, fit_valley
   use sheath_model_steady_exterior, only: exterior_of_layer, similarity, similarity_setup, similarity_moments, &
-      cell_step
+      similarity_fit, cell_step
   implicit none
   real(dp), parameter :: qe = 1.602176634e-19_dp, pi = acos(-1.0_dp)
   type(fixed_reservoir_input) :: wind
@@ -16,10 +16,11 @@ program test_steady_exterior
   integer(i32) :: status
   character(len=256) :: message
   real(dp) :: voltage, mean
-  integer :: n, low
+  integer :: n, low, k
 
   call check_cell_step()
   call check_cell_step_derivatives()
+  call check_hot_type_a()
 
   wind%ion_density_m3 = 20.e6_dp
   wind%ion_entry_speed_mps = 400.e3_dp
@@ -38,8 +39,19 @@ program test_steady_exterior
   if (x%layer%branch /= 'A' .or. x%layer%exterior /= 'nonlinear') error stop 'layer of the rising exterior'
   if (x%speed_mps(1) /= 0 .or. any(x%speed_mps(2:) <= x%speed_mps(:n - 1))) error stop 'knots'
   if (x%potential_v(1) /= x%layer%edge_potential_v .or. x%potential_v(n) /= 0) error stop 'ends of the profile'
-  if (any(x%potential_v(2:) < x%potential_v(:n - 1))) error stop 'the rising exterior keeps its order'
-  if (x%minimum_potential_v /= x%layer%edge_potential_v .or. x%minimum_speed_mps /= 0) error stop 'lowest at the edge'
+  ! It may fall below the edge only so gently that no electron returns: flat first cell, down to the lowest
+  ! knot with -phi'(xi) <= xi/4 and then up. At 7 eV the fall is below a microvolt.
+  low = minloc(x%potential_v, dim=1)
+  if (x%potential_v(2) /= x%potential_v(1)) error stop 'flat first cell of the rising exterior'
+  if (any(x%potential_v(2:low) > x%potential_v(1:low - 1)) .or. any(x%potential_v(low + 1:) < x%potential_v(low:n - 1))) &
+      error stop 'the rising exterior keeps its order'
+  mean = sqrt(qe*7/wind%electron_mass_kg)
+  do k = 2, low
+    if ((x%potential_v(k - 1) - x%potential_v(k))/7 > &
+        (x%speed_mps(k) - x%speed_mps(k - 1))*x%speed_mps(k - 1)/(4*mean**2) + 1.e-12_dp) error stop 'gentle fall'
+  end do
+  if (x%minimum_potential_v < x%layer%edge_potential_v - 1.e-6_dp .or. x%minimum_potential_v /= x%potential_v(low)) &
+      error stop 'lowest at the edge'
   if (abs(x%layer%edge_potential_v + 1.58525_dp) > 1.e-4_dp) error stop 'edge of the rising exterior'
   if (x%density_error > 1.e-4_dp .or. x%pressure_error_v > 2.e-3_dp .or. x%edge_mismatch > 1.e-3_dp) &
       error stop 'errors of the rising exterior'
@@ -165,6 +177,181 @@ program test_steady_exterior
   end block
 
 contains
+
+  !> Above a hot Type A layer, the exterior may fall gently below the edge without returning any electron.
+  !! Verify zero returned speed, the no-return slope bound, smaller residuals than the monotone fit,
+  !! independence from the starting profile, and the analytic Jacobian when the valley-mirror orbit turns.
+  subroutine check_hot_type_a()
+    real(dp), parameter :: rising(*) = [0.0_dp, 0.02_dp, 0.05_dp, 0.1_dp, 0.15_dp, 0.2_dp, 0.3_dp, 0.4_dp, 0.5_dp, &
+        0.65_dp, 0.8_dp, 1.0_dp, 1.2_dp, 1.4_dp, 1.6_dp, 1.8_dp, 2.0_dp, 2.25_dp, 2.5_dp, 2.75_dp, 3.0_dp, 3.25_dp, &
+        3.5_dp, 3.75_dp, 4.0_dp, 4.5_dp, 5.5_dp, 6.5_dp]
+    real(dp), parameter :: weight = 0.03_dp, held = 1.e-12_dp
+    type(fixed_reservoir_input) :: hot
+    type(crossflow_exterior) :: ext
+    type(valley_model) :: mv
+    type(inner_layer) :: layer
+    type(similarity) :: s
+    real(dp), allocatable :: xi(:), phi(:), ref(:), density(:), flux(:), stress(:), upper(:)
+    real(dp) :: edge, returned, mono_density, mono_pressure, start_fracs(2)
+    logical :: converged, ok
+    logical, allocatable :: tried(:)
+    integer :: nk, low_k, k, iter, flat, start_idx, start_lows(2)
+    integer(i32) :: st
+    character(len=256) :: msg
+
+    hot%ion_density_m3 = 20.e6_dp
+    hot%ion_entry_speed_mps = 400.e3_dp
+    hot%ion_temperature_ev = 10
+    hot%electrons = [maxwellian_electrons(20.e6_dp, 30.0_dp, 400.e3_dp)]
+    hot%emission = maxwellian_emission(1.0_dp, 2.2_dp)
+    hot%emission = hot%emission%with_outward_flux(36.e-6_dp/qe, hot%electron_mass_kg)
+
+    call solve_crossflow_exterior(hot, ext, st, msg)
+    if (st /= SHEATH_OK) then
+      print *, trim(msg)
+      error stop 'hot Type A exterior'
+    end if
+    if (ext%layer%branch /= 'A' .or. ext%layer%returned_speed_mps /= 0) error stop 'hot Type A layer'
+    if (ext%returned_speed_mps /= 0) error stop 'hot Type A returns no electron'
+    if (ext%minimum_potential_v >= ext%layer%edge_potential_v .or. ext%minimum_speed_mps <= 0) &
+        error stop 'hot Type A dips gently below the edge'
+
+    call fit_valley(hot, .false., mv, layer, st, msg)
+    if (st /= SHEATH_OK) error stop 'hot Type A valley'
+
+    ! The first cell may not fall and every falling cell obeys -phi'(xi) <= xi(k-1)/4.
+    nk = size(ext%speed_mps) - 1
+    allocate (xi(0:nk), ref(0:nk), density(0:nk), flux(0:nk), stress(0:nk))
+    xi = ext%speed_mps/mv%v0
+    ref = ext%potential_v/mv%temp
+    low_k = minloc(ref, dim=1) - 1
+    if (low_k < 2) error stop 'hot Type A minimum knot'
+    if (abs(ref(1) - ref(0)) > 1.e-14_dp) error stop 'hot Type A flat first cell'
+    do k = 1, low_k
+      if (ref(k - 1) - ref(k) > (xi(k) - xi(k - 1))*xi(k - 1)/4.0_dp + 1.e-12_dp) &
+          error stop 'hot Type A slope bound'
+    end do
+
+    call similarity_setup(mv, layer, xi, low_k, s)
+    call similarity_moments(s, ref, 0, nk, density, flux, stress, ok, returned=returned)
+    if (.not. ok) error stop 'hot Type A moments'
+    if (returned /= 0.0_dp) error stop 'hot Type A returned speed'
+    if (abs(maxval(abs(density - 1)) - ext%density_error) > 1.e-6_dp) error stop 'hot Type A density error'
+    ! The flux is not imposed: with a density error away from the edge it follows the continuity of the
+    ! similar layer, d(flux)/dxi = -xi d(density)/dxi (flux counted toward the surface).
+    returned = 0
+    do k = 1, nk
+      returned = returned - 0.5_dp*(xi(k) + xi(k - 1))*(density(k) - density(k - 1))
+      if (abs(flux(k) - flux(0) - returned) > 2.e-4_dp) error stop 'hot Type A electron flux'
+    end do
+    if (abs(flux(nk) - mv%drift) > 1.e-4_dp) error stop 'hot Type A flux of the wind'
+
+    ! Compare against the monotone (low = 0) fit on the same layer.
+    block
+      integer :: nm
+      real(dp), allocatable :: xim(:), phim(:), dm(:), fm(:), sm(:)
+      nm = size(rising) - 1
+      allocate (xim(0:nm), phim(0:nm), dm(0:nm), fm(0:nm), sm(0:nm))
+      xim = rising
+      edge = layer%edge_potential_v/mv%temp
+      phim = edge*exp(-(xim/1.245_dp)**1.41_dp)
+      phim(nm) = 0
+      call similarity_setup(mv, layer, xim, 0, s)
+      call similarity_fit(s, phim, weight, converged, iter)
+      if (.not. converged) error stop 'hot Type A monotone baseline'
+      call similarity_moments(s, phim, 0, nm, dm, fm, sm, ok)
+      if (.not. ok) error stop 'hot Type A monotone moments'
+      mono_density = maxval(abs(dm - 1))
+      mono_pressure = maxval(abs(phim - (sm - mv%far_stress)))*mv%temp
+    end block
+    if (ext%density_error >= mono_density) &
+        error stop 'hot Type A density error not improved over monotone fit'
+    if (ext%pressure_error_v >= mono_pressure) &
+        error stop 'hot Type A pressure error not improved over monotone fit'
+
+    ! Two very different feasible starts (narrow/shallow and wide/deep).
+    edge = layer%edge_potential_v/mv%temp
+    start_lows = [minloc(abs(xi - 0.05_dp), dim=1) - 1, minloc(abs(xi - 1.0_dp), dim=1) - 1]
+    start_fracs = [0.2_dp, 0.9_dp]
+    allocate (phi(0:nk), tried(0:nk), upper(nk - 1))
+    do start_idx = 1, 2
+      low_k = start_lows(start_idx)
+      phi(0) = edge
+      do k = 1, low_k
+        phi(k) = phi(k - 1) - start_fracs(start_idx)*(xi(k) - xi(k - 1))*xi(k - 1)/4.0_dp
+      end do
+      phi(low_k + 1:) = phi(low_k)*exp(-((xi(low_k + 1:) - xi(low_k))/1.245_dp)**1.41_dp)
+      phi(nk) = 0
+      tried = .false.
+      do
+        call similarity_setup(mv, layer, xi, low_k, s)
+        upper = huge(1.0_dp)
+        do k = 1, min(low_k, nk - 1)
+          upper(k) = (xi(k) - xi(k - 1))*xi(k - 1)/4.0_dp
+        end do
+        call similarity_fit(s, phi, weight, converged, iter, upper=upper)
+        if (.not. converged) error stop 'hot Type A alternate start did not converge'
+        tried(low_k) = .true.
+        flat = 0
+        do k = low_k, 2, -1
+          if (phi(k - 1) - phi(k) > held) exit
+          flat = flat + 1
+        end do
+        if (flat == 0) then
+          do k = low_k + 1, nk - 1
+            if (phi(k) - phi(k - 1) > held) exit
+            flat = flat - 1
+          end do
+        end if
+        if (flat == 0) exit
+        if (tried(low_k - flat)) exit
+        low_k = low_k - flat
+      end do
+      call similarity_moments(s, phi, 0, nk, density, flux, stress, ok, returned=returned)
+      if (.not. ok .or. returned /= 0.0_dp) error stop 'hot Type A alternate start moments'
+      ! No exact quasi-neutral profile exists in this family; the fit finds the least residual near its start.
+      ! The solver starts from the monotone fit, and other starts must not reach a smaller residual.
+      if (hypot(maxval(abs(density - 1)), weight*maxval(abs(phi - (stress - mv%far_stress)))) < &
+          hypot(ext%density_error, weight*ext%pressure_error_v/mv%temp)) error stop 'hot Type A better fit from another start'
+    end do
+
+    call check_dip_derivatives(mv)
+  end subroutine check_hot_type_a
+
+  !> Check the analytic Jacobian of similarity_moments on a gently falling profile above a valley (b > 0)
+  !! where the valley-mirror orbit turns in the falling region, producing both outgoing and incoming breaks.
+  subroutine check_dip_derivatives(mv)
+    type(valley_model), intent(in) :: mv
+    integer, parameter :: nk = 5
+    real(dp), parameter :: h = 1.e-6_dp
+    real(dp), parameter :: xi(0:nk) = [0.0_dp, 0.05_dp, 0.12_dp, 0.45_dp, 1.0_dp, 2.0_dp]
+    type(similarity) :: sim
+    type(inner_layer) :: layer
+    real(dp) :: phi(0:nk), plus(0:nk), minus(0:nk), d(0:nk), f(0:nk), p(0:nk)
+    real(dp) :: dp1(0:nk), dm1(0:nk), pp(0:nk), pm(0:nk), dd(0:nk, nk - 1), ds(0:nk, nk - 1)
+    real(dp) :: returned
+    logical :: ok
+    integer :: j
+    layer%edge_potential_v = -0.20_dp*mv%temp
+    layer%minimum_potential_v = -0.2242_dp*mv%temp
+    layer%wall_potential_v = -0.15_dp*mv%temp
+    phi = [-0.20_dp, -0.20_dp, -0.2007_dp, -0.210_dp, -0.10_dp, 0.0_dp]
+    call similarity_setup(mv, layer, xi, 3, sim)
+    call similarity_moments(sim, phi, 0, nk, d, f, p, ok, dd, ds, returned=returned)
+    if (.not. ok .or. returned /= 0.0_dp) error stop 'dip derivative orbits'
+    do j = 2, nk - 1
+      plus = phi
+      minus = phi
+      plus(j) = plus(j) + h
+      minus(j) = minus(j) - h
+      call similarity_moments(sim, plus, 0, nk, dp1, f, pp, ok)
+      if (.not. ok) error stop 'dip derivative forward'
+      call similarity_moments(sim, minus, 0, nk, dm1, f, pm, ok)
+      if (.not. ok) error stop 'dip derivative backward'
+      if (.not. (maxval(abs((dp1 - dm1)/(2*h) - dd(:, j))) < 3.e-5_dp)) error stop 'dip density Jacobian'
+      if (.not. (maxval(abs((pp - pm)/(2*h) - ds(:, j))) < 3.e-5_dp)) error stop 'dip stress Jacobian'
+    end do
+  end subroutine check_dip_derivatives
 
   !> Verify the curvature of log tails and the final polynomial against
   !! differences, and reintegrate the differential flux in every bin.
@@ -395,6 +582,8 @@ contains
     held = 0
     do k = 1, n - 2
       if (phi(k) /= phi(k - 1) .or. .not. phi(k) < phi(n - 1)) cycle
+      ! Without returned electrons the first cell may not fall: its step is held at the bound, not at zero.
+      if (k == 1 .and. k <= low .and. x%layer%returned_speed_mps == 0) cycle
       held = held + 1
       ! The step k moves the knots from k on that are below the wind, away from the knot before it.
       sense = merge(-1.0_dp, 1.0_dp, k <= low)

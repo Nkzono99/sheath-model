@@ -423,7 +423,7 @@ def similarity(output):
     rising.axhline(0, color=GRID, ls="--", lw=1)
     rising.set(xlim=(0, 6.5), xlabel=r"高さ ÷ 経過時間 $\xi = h/(v_0 t)$", ylabel=r"電位 $\phi$ [V]（遠方の風 0 V）")
     rising.legend(frameon=False, fontsize=10.5, loc="lower right", labelcolor=INK)
-    panel_title(rising, "Type A・C の上：端から単調に上がる")
+    panel_title(rising, "Type A・C の上：端から上がる")
 
     for temperature, color in ((4.0, BLUE), (3.5, GREEN), (3.0, ORANGE)):
         result, xi = curve(falling, temperature, 36.0, color, "-", f"風 {temperature:g} eV")
