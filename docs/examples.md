@@ -360,7 +360,7 @@ python examples/branch_explorer_data.py --workers 8
 | [横流れに沿った電位](figures/steady_spread.png) | 風上の縁からの距離に経過時間を対応させた、面平均前の非線形の外側の電位（風 12 eV） | [外側](model/steady/exterior.md#steady-exterior-picture) | `plot_model_steady.py --only spread` |
 | [円板の重なり](figures/steady_projection.png) | 横ずれが半径に等しいときの日照面と擾乱の重なり | [外側](model/steady/exterior.md#steady-projection) | `plot_model_steady.py --only projection` |
 | [日照面の投影と外側の電位](figures/steady_exterior.png) | 1 つの前線（モード）が日照面の上に残る割合（球と円板）と、外側の電位が 0 V へ戻る様子 | [外側](model/steady/exterior.md#steady-projection) | `plot_model_steady.py --only exterior` |
-| [非線形の外側の電位](figures/steady_similarity.png) | 端から風までの電位を高さ ÷ 経過時間の関数として、Type A・C の上（単調に上がる）と Type B の上（いったん下がって戻る）で | [外側](model/steady/exterior.md#steady-nonlinear-exterior) | `plot_model_steady.py --only similarity` |
+| [非線形の外側の電位](figures/steady_similarity.png) | 端から風までの電位を高さ ÷ 経過時間の関数として、Type A・C の上（端から上がる）と Type B の上（いったん下がって戻る）で | [外側](model/steady/exterior.md#steady-nonlinear-exterior) | `plot_model_steady.py --only similarity` |
 | [外側を固定したときの壁電流](figures/steady_wall.png) | 壁電位を変えたときの上端と谷の電位、壁の電流（風 12 eV、非線形の端の条件） | [壁電位を指定した解](model/steady/at-wall.md#steady-at-wall) | `plot_model_steady.py --only wall` |
 | [遠方の電子密度の下限](figures/steady_bound.png) | 横流れのない定常平面での中性の検査 | [存在の検査と時間発展](model/steady/checks.md#steady-checks-family) | `plot_model_steady.py --only bound` |
 | [磁力線と案内中心](figures/steady_geometry.png) | 同じ観測点から現在の磁力線と案内中心の軌道をたどった交点 | [斜め磁場と三次元の幾何](model/steady/geometry.md#磁力線と軌道) | `plot_model_steady.py --only geometry` |

@@ -237,7 +237,7 @@ disk = sheath.reproject(radius_m=1e6, transverse_speed_mps=3e5)
 | `layer` | 内層（`InnerLayer`、`exterior` は `"nonlinear"`） |
 | `speed_mps`, `potential_v` | 高さ ÷ 経過時間の節点 [m/s]（先頭の 0 が端、最後が未擾乱の風）と、そこでの電位 [V]（遠方の風が 0 V。先頭は端の電位、最後は 0）。節点の間は直線。28 点、戻ってきた放出電子のある Type B の上では 35 点 |
 | `minimum_potential_v`, `minimum_speed_mps` | 外側の最も低い節点の電位 [V] と位置 [m/s]。端が最低なら端の電位と 0。内層の谷は含まないので、壁から風までの最低点は `layer.minimum_potential_v` との低いほう |
-| `returned_speed_mps` | 外側の軌道が端へ戻す放出電子の速さの上限 [m/s]。端が最低なら 0。内層の `layer.returned_speed_mps` とは別に求めた値で、Type A との境の近くでは節点の間隔より小さくなって合わない（[非線形の外側](model/steady/exterior.md#steady-nonlinear-exterior)） |
+| `returned_speed_mps` | 外側の軌道が端へ戻す放出電子の速さの上限 [m/s]。端へ戻る電子がなければ 0（戻る電子のない内層の上では常に 0）。内層の `layer.returned_speed_mps` とは別に求めた値で、Type A との境の近くでは節点の間隔より小さくなって合わない（[非線形の外側](model/steady/exterior.md#steady-nonlinear-exterior)） |
 | `density_error` | 全ての節点（風の電位に固定した最後の節点を含む）での $`\lvert n_e/n_0 - 1\rvert`$ の最大 |
 | `pressure_error_v` | 節点での、電位と電子の法線圧力のつり合い $`\lvert \phi - T(P - P_\infty)\rvert`$ の最大 [V] |
 | `edge_mismatch` | 内層が解いた端の入射分布と、外側の軌道をたどって得た入射分布の差の絶対値を速さで積分し、入射密度で割った量 |
