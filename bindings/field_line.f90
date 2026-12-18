@@ -11,9 +11,9 @@ module field_line_bindings
 contains
 
   function wind(p)
-    real(c_double), intent(in) :: p(8)
+    real(c_double), intent(in) :: p(10)
     type(field_line_input) :: wind
-    wind = field_line_input(p(1), p(2), p(3), p(4), p(5), p(6), p(7), p(8))
+    wind = field_line_input(p(1), p(2), p(3), p(4), p(5), p(6), p(7), p(8), p(9), p(10))
   end function
 
   subroutine send_contact(c, code, send)
@@ -21,11 +21,11 @@ contains
     integer(i32), intent(in) :: code
     procedure(sink) :: send
     call send('case'//c_null_char, 1, [c%x_r])
-    call send('point'//c_null_char, 26, [real(code, dp), real(iachar(c%branch), dp), merge(1._dp, 0._dp, c%thin), &
+    call send('point'//c_null_char, 27, [real(code, dp), real(iachar(c%branch), dp), merge(1._dp, 0._dp, c%thin), &
         c%x_r, c%y_r, c%background_v, c%density_m3, c%relative_speed_mps, c%debye_to_gradient, c%edge_field_v_m, &
         c%curvature, c%layer_height_m, c%layer_to_curvature, c%wall_v, c%minimum_v, c%edge_v, c%parallel_field_v_m, &
         c%ion_density_change, c%ion_flux_m2_s, c%source_flux_m2_s, c%escaping_flux_m2_s, c%electron_flux_m2_s, &
-        c%cone_angle_deg, real(c%side, dp), c%solar_elevation_deg, c%magnetic_tilt_rad])
+        c%cone_angle_deg, real(c%side, dp), c%solar_elevation_deg, c%magnetic_tilt_rad, c%ion_temperature_ev])
   end subroutine
 
   subroutine send_boundary(b, send)
@@ -44,14 +44,14 @@ contains
         b%electron_inward_flux_m2_s)
     if (b%n_ion_streams >= 1_i32) then
       associate (s => b%ion_streams(1))
-        call send('ion_stream_1'//c_null_char, 6, [s%density_m3, s%parallel_speed_mps, s%normal_speed_mps, &
-            s%tangential_speed_mps, s%entry_potential_v, s%flux_m2_s])
+        call send('ion_stream_1'//c_null_char, 7, [s%density_m3, s%parallel_speed_mps, s%normal_speed_mps, &
+            s%tangential_speed_mps, s%entry_potential_v, s%flux_m2_s, s%temperature_ev])
       end associate
     end if
     if (b%n_ion_streams >= 2_i32) then
       associate (s => b%ion_streams(2))
-        call send('ion_stream_2'//c_null_char, 6, [s%density_m3, s%parallel_speed_mps, s%normal_speed_mps, &
-            s%tangential_speed_mps, s%entry_potential_v, s%flux_m2_s])
+        call send('ion_stream_2'//c_null_char, 7, [s%density_m3, s%parallel_speed_mps, s%normal_speed_mps, &
+            s%tangential_speed_mps, s%entry_potential_v, s%flux_m2_s, s%temperature_ev])
       end associate
     end if
   end subroutine
@@ -84,7 +84,7 @@ contains
   subroutine sm_field_line_contacts(error, params, n, x, bins, mode, profile, single, cone, side, send) bind(c)
     type(error_info), intent(out) :: error
     integer(c_int), value :: n, bins, mode, side
-    real(c_double), intent(in) :: params(8), x(n)
+    real(c_double), intent(in) :: params(10), x(n)
     real(c_double), value :: cone
     logical(c_bool), value :: profile, single
     procedure(sink) :: send
@@ -129,7 +129,7 @@ contains
 
   subroutine sm_prepare_field_line(error, params, panels, bins, mode, partial, cone, send, owner) bind(c)
     type(error_info), intent(out) :: error
-    real(c_double), intent(in) :: params(8)
+    real(c_double), intent(in) :: params(10)
     real(c_double), value :: cone
     integer(c_int), value :: panels, bins, mode
     logical(c_bool), value :: partial
@@ -204,7 +204,7 @@ contains
 
   subroutine sm_field_line_boundary(error, params, x, bins, mode, cone, side, with_gyro, send) bind(c)
     type(error_info), intent(out) :: error
-    real(c_double), intent(in) :: params(8)
+    real(c_double), intent(in) :: params(10)
     real(c_double), value :: x, cone
     integer(c_int), value :: bins, mode, side
     logical(c_bool), value :: with_gyro
@@ -226,7 +226,7 @@ contains
   subroutine sm_field_line_wake_boundary(error, params, cone, side, x, n, y_r, bg_v, mode_v, ne_m3, &
       cell_index, bins, send) bind(c)
     type(error_info), intent(out) :: error
-    real(c_double), intent(in) :: params(8), y_r(n), bg_v(n), mode_v(n), ne_m3(n)
+    real(c_double), intent(in) :: params(10), y_r(n), bg_v(n), mode_v(n), ne_m3(n)
     real(c_double), value :: cone, x
     integer(c_int), value :: side, n, cell_index, bins
     procedure(sink) :: send
@@ -261,7 +261,7 @@ contains
   subroutine sm_wake_response(error, p, n, faces, ions, symmetric, kappa, cutoff, send) bind(c)
     type(error_info), intent(out) :: error
     integer(c_int), value :: n
-    real(c_double), intent(in) :: p(8), faces(n + 1), ions(n)
+    real(c_double), intent(in) :: p(10), faces(n + 1), ions(n)
     logical(c_bool), value :: symmetric
     real(c_double), value :: kappa, cutoff
     procedure(sink) :: send
@@ -279,7 +279,7 @@ contains
   subroutine sm_wake_ion_fans(error, p, x, n, y, tilt, send) bind(c)
     type(error_info), intent(out) :: error
     integer(c_int), value :: n
-    real(c_double), intent(in) :: p(8), y(n)
+    real(c_double), intent(in) :: p(10), y(n)
     real(c_double), value :: x, tilt
     procedure(sink) :: send
     type(wake_ion_fan_result) :: fans
@@ -315,7 +315,7 @@ contains
     integer(c_int), value :: n, nv, order
     logical(c_bool), value :: supplied, weighted
     real(c_double), value :: x
-    real(c_double), intent(in) :: p(8), faces(n + 1), ions(*), edges(*)
+    real(c_double), intent(in) :: p(10), faces(n + 1), ions(*), edges(*)
     procedure(sink) :: send
     type(arrival_wake_result) :: r
     real(dp), allocatable :: ion_density(:), velocity_edges(:)
@@ -344,7 +344,7 @@ contains
     integer(c_int), value :: nx, n, sub, order, passes
     logical(c_bool), value :: weighted, finite_front, supplied, allow_folds
     real(c_double), value :: step, ratio
-    real(c_double), intent(in) :: p(8), x(nx), faces(n + 1), density(*), velocity(*)
+    real(c_double), intent(in) :: p(10), x(nx), faces(n + 1), density(*), velocity(*)
     procedure(sink) :: send
     type(arrival_evolution) :: r
     real(dp), allocatable :: front, initial_density(:), initial_velocity(:)
@@ -383,7 +383,7 @@ contains
     type(error_info), intent(out) :: error
     integer(c_int), value :: nx, ny, ns, nv
     real(c_double), value :: step
-    real(c_double), intent(in) :: p(8), x(nx), grid(ny, nx), field(ny, nx), y(ns), v(nv)
+    real(c_double), intent(in) :: p(10), x(nx), grid(ny, nx), field(ny, nx), y(ns), v(nv)
     procedure(sink) :: send
     type(wake_trace_result) :: r
     integer(i32) :: status
@@ -402,7 +402,7 @@ contains
     type(error_info), intent(out) :: error
     integer(c_int), value :: n
     real(c_double), value :: density, speed, temp
-    real(c_double), intent(in) :: p(8), k(n)
+    real(c_double), intent(in) :: p(10), k(n)
     procedure(sink) :: send
     type(wake_beam_modes) :: r
     integer(i32) :: status
@@ -418,7 +418,7 @@ contains
 
   subroutine sm_wake_beam_vlasov(error, p, density, speed, temp, k_val, end_t, seed, ny, nv, nw, nsnap, kinetic, send) bind(c)
     type(error_info), intent(out) :: error
-    real(c_double), intent(in) :: p(8)
+    real(c_double), intent(in) :: p(10)
     real(c_double), value :: density, speed, temp, k_val, end_t, seed
     integer(c_int), value :: ny, nv, nw, nsnap
     logical(c_bool), value :: kinetic
@@ -449,7 +449,7 @@ contains
   subroutine sm_kinetic_line(error, p, n, x, bins, opts, sonic, moving, send) bind(c)
     type(error_info), intent(out) :: error
     integer(c_int), value :: n, bins
-    real(c_double), intent(in) :: p(8), x(n), opts(10)
+    real(c_double), intent(in) :: p(10), x(n), opts(10)
     logical(c_bool), value :: sonic, moving
     procedure(sink) :: send
     type(kinetic_line_options) :: o

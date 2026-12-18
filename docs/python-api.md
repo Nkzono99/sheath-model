@@ -865,7 +865,7 @@ for hour, point in zip(hours, points):
 
 [交点・入口電場・後流のモデル](model/field-line.md) ／ [動作例](../examples/field_line.py)
 
-`FieldLineWind(radius_m, density_m3, electron_temperature_ev, speed_mps, zenith_photo_flux_m2_s=0., photo_temperature_ev=2.2, ion_mass_kg=MP, electron_mass_kg=ME)` に円の半径、風の数密度、電子温度、風速、天頂の光電子流束、光電子温度、イオンと電子の質量を指定します。温度は eV、その他は SI 単位です。質量の既定値は陽子と電子で、風速はイオン音速を超える必要があります。
+`FieldLineWind(radius_m, density_m3, electron_temperature_ev, speed_mps, zenith_photo_flux_m2_s=0., photo_temperature_ev=2.2, ion_mass_kg=MP, electron_mass_kg=ME, ion_temperature_ev=0., ion_polytropic_index=1.)` に円の半径、風の数密度、電子温度、風速、天頂の光電子流束、光電子温度、イオンと電子の質量、上流イオン温度（0 で冷イオン）、ポリトロープ指数 $`\gamma \ge 1`$（1 で等温、3 で 1D 断熱）を指定します。温度は eV、その他は SI 単位です。質量の既定値は陽子と電子で、垂直対流速度 $`U\sin\theta_B`$ は上流イオン音速 $`\sqrt{e(T_e + \gamma T_{i0})/m_i}`$ を超える必要があります。
 
 ```python
 from sheath_model import FieldLineWind, prepare_field_line, solve_field_line_contacts
@@ -903,7 +903,7 @@ print(wake.y_r[0], wake.ion_density_m3[0])
 | 関数 | 戻り値と主な引数 |
 | --- | --- |
 | `solve_kinetic_line(wind, x_r, *, half_bins=64, first_height_r=0.002, max_height_step_r=0.25, growth=1.07, extent_r=65.0, courant=0.8, electron_limit_thermal=7.0, ion_limit_cs=24.0, ion_temperature_ev=0.0, electron_kappa=0.0, correction_scale=1.0, sonic_estimate=True, surface_frame_emission=True) -> KineticLine` | $`X = -1`$ から指定した昇順の `x_r` までの 1D-1V 運動論的磁力線移流。配列は `(X, Y)` または `(X, cell, velocity)` 順 |
-| `wake_ion_fans(wind, x_r, y_r, *, tilt_rad=0.0) -> WakeIonFans` | $`X > 1`$ での上下両側（`plus_*`, `minus_*`）の独立な冷イオン膨張扇の密度と `+B` 向き符号付き粒子流束 |
+| `wake_ion_fans(wind, x_r, y_r, *, tilt_rad=0.0) -> WakeIonFans` | $`X > 1`$ での上下両側（`plus_*`, `minus_*`）の独立な冷イオンまたはポリトロープイオン膨張扇の密度と `+B` 向き符号付き粒子流束 |
 | `solve_wake_response(wind, faces_r, ion_density_m3, *, symmetric=True, electron_kappa=0.0, cutoff_ev=0.0) -> WakeResponse` | 指定したセル平均イオン密度に対する静止電子（既定 Boltzmann、`electron_kappa > 1.5` で 1D κ、`cutoff_ev > 0` で打ち切り Maxwell）の電位と電子密度 |
 | `wake_continuity_flux(speed_mps, x_r, faces_r, density_m3) -> np.ndarray` | 2 つ以上の開いた断面 $`X \ge 1`$ のセル平均密度 `(nx, ncell)` から連続の式が要求する面流束 `(nx - 1, nface)` [m⁻² s⁻¹] |
 | `solve_arrival_wake(wind, x_r, faces_r, *, ion_density_m3=None, velocity_edges_mps=None, quadrature_order=40, potential_weighted=False) -> ArrivalWake` | $`X \ge 1`$、半直線 `faces_r`（`0` から始まり外端は 0 V）での方向別電子到達閉包。`potential_weighted=True` で減速電位重み付きのランプ速度を使用 |

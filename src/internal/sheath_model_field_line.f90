@@ -6,6 +6,8 @@
 !! C = U sin(theta_B), and parallel drift along +b is U_para = U cos(theta_B).
 !! Coordinates (X_perp, Y_para) in units of R satisfy r/R = X_perp e_perp + Y_para b,
 !! reducing identically to (X, Y) at theta_B = 90 deg.
+!! Ions obey a polytropic closure p_i / p_i0 = (n_i / n_0)**gamma (gamma >= 1,
+!! ion_temperature_ev >= 0), reducing identically to cold ions at ion_temperature_ev = 0.
 module sheath_model_field_line
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   use sheath_model_constants, only: dp, i32, pi, qe, electron_mass, proton_mass
@@ -16,16 +18,144 @@ module sheath_model_field_line
   public :: debye_ratio, oblique_debye_ratio, log_density, oblique_log_density
   public :: boltzmann, boltzmann_full, field_line_input, tangent_slope, fan_head_x, fan_head_y
   public :: MIN_CONE_ANGLE_DEG
+  public :: polytropic_sound_speed_ratio, polytropic_riemann_invariant, polytropic_fan_solve
+  public :: polytropic_fan_head_x, polytropic_fan_head_y, polytropic_fan_state, polytropic_debye_ratio
 
   real(dp), parameter :: MIN_CONE_ANGLE_DEG = 5.0_dp
+
+  ! 8-point Gauss-Legendre nodes and weights on [0, 1] for gamma -> 1 Riemann invariant.
+  real(dp), parameter :: gl8_x(8) = [ &
+      0.01985507175123188416_dp, 0.10166676129318663020_dp, &
+      0.23723379504183550709_dp, 0.40828267875217509753_dp, &
+      0.59171732124782490247_dp, 0.76276620495816449291_dp, &
+      0.89833323870681336980_dp, 0.98014492824876811584_dp]
+  real(dp), parameter :: gl8_w(8) = [ &
+      0.05061426814518812958_dp, 0.11119051722668723527_dp, &
+      0.15685332293894364367_dp, 0.18134189168918099148_dp, &
+      0.18134189168918099148_dp, 0.15685332293894364367_dp, &
+      0.11119051722668723527_dp, 0.05061426814518812958_dp]
 
   type :: field_line_input
     real(dp) :: radius_m = 0, density_m3 = 0, electron_temperature_ev = 0, speed_mps = 0
     real(dp) :: zenith_photo_flux_m2_s = 0, photo_temperature_ev = 2.2_dp
     real(dp) :: ion_mass_kg = proton_mass, electron_mass_kg = electron_mass
+    real(dp) :: ion_temperature_ev = 0.0_dp, ion_polytropic_index = 1.0_dp
   end type field_line_input
 
 contains
+
+  !> Local ion-acoustic sound speed divided by cold sound speed sqrt(e*Te/m_i):
+  !! sigma(ln_rho) = sqrt(1 + gamma*tau*exp((gamma - 1)*ln_rho)) for ln_rho <= 0.
+  pure real(dp) function polytropic_sound_speed_ratio(ln_rho, tau, gamma) result(sigma)
+    real(dp), intent(in) :: ln_rho, tau, gamma
+    real(dp) :: arg
+    if (tau <= 0._dp) then
+      sigma = 1._dp
+    else if (gamma == 1._dp) then
+      sigma = sqrt(1._dp + tau)
+    else
+      arg = (gamma - 1._dp)*ln_rho
+      if (arg < -700._dp) then
+        sigma = 1._dp
+      else
+        sigma = sqrt(1._dp + gamma*tau*exp(arg))
+      end if
+    end if
+  end function polytropic_sound_speed_ratio
+
+  !> Exact Riemann invariant R(ln_rho) = integral_0^{ln_rho} sigma(l) dl <= 0
+  !! in units of cold sound speed sqrt(e*Te/m_i). Free of cancellation as gamma -> 1
+  !! and free of underflow as ln_rho -> -infinity.
+  pure real(dp) function polytropic_riemann_invariant(ln_rho, tau, gamma) result(r_val)
+    real(dp), intent(in) :: ln_rho, tau, gamma
+    real(dp) :: gm1, s0, s, arg
+    if (ln_rho >= 0._dp) then
+      r_val = 0._dp
+      return
+    end if
+    if (tau <= 0._dp) then
+      r_val = ln_rho
+      return
+    end if
+    if (gamma == 1._dp) then
+      r_val = sqrt(1._dp + tau)*ln_rho
+      return
+    end if
+    gm1 = gamma - 1._dp
+    arg = gm1*ln_rho
+    if (abs(arg) < 1.e-3_dp .or. gm1 < 1.e-4_dp) then
+      r_val = ln_rho*sum(gl8_w*sqrt(1._dp + gamma*tau*exp(max(-700._dp, arg*gl8_x))))
+    else
+      s0 = sqrt(1._dp + gamma*tau)
+      s = polytropic_sound_speed_ratio(ln_rho, tau, gamma)
+      r_val = ln_rho + (2._dp/gm1)*((s - s0) + log((s0 + 1._dp)/(s + 1._dp)))
+    end if
+  end function polytropic_riemann_invariant
+
+  !> Solve F(ln_rho) = R(ln_rho) + sigma(ln_rho) = target <= sigma(0) for ln_rho <= 0.
+  !! F is strictly increasing and convex with F'(ln_rho) >= 1, guaranteeing convergence.
+  pure subroutine polytropic_fan_solve(target, tau, gamma, ln_rho, r_val, sigma)
+    real(dp), intent(in) :: target, tau, gamma
+    real(dp), intent(out) :: ln_rho, r_val, sigma
+    real(dp) :: s0, gm1, delta_inf, lo, hi, f, df, l_next
+    integer :: iter
+
+    s0 = polytropic_sound_speed_ratio(0._dp, tau, gamma)
+    if (target >= s0) then
+      ln_rho = 0._dp
+      r_val = 0._dp
+      sigma = s0
+      return
+    end if
+    if (tau <= 0._dp) then
+      ln_rho = target - 1._dp
+      r_val = ln_rho
+      sigma = 1._dp
+      return
+    end if
+    if (gamma == 1._dp) then
+      sigma = s0
+      ln_rho = (target - s0)/s0
+      r_val = s0*ln_rho
+      return
+    end if
+
+    gm1 = gamma - 1._dp
+    ! Exact analytic bracket: since F'(l) >= 1 and R(l) - l >= delta_inf,
+    ! target - s0 <= ln_rho <= min(0, target - 1 - delta_inf).
+    if (gm1 < 1.e-4_dp) then
+      ! Near isothermal, use safe padded bracket around isothermal solution.
+      lo = min((target - s0)/s0 - 1._dp, target - s0)
+      hi = 0._dp
+    else
+      delta_inf = (2._dp/gm1)*((1._dp - s0) + log((s0 + 1._dp)/2._dp))
+      lo = target - s0
+      hi = min(0._dp, target - 1._dp - delta_inf)
+      if (lo > hi) then
+        lo = min(lo, hi) - 1.e-6_dp
+        hi = 0._dp
+      end if
+    end if
+
+    ln_rho = max(lo, min(hi, (target - s0)/s0))
+    do iter = 1, 50
+      sigma = polytropic_sound_speed_ratio(ln_rho, tau, gamma)
+      r_val = polytropic_riemann_invariant(ln_rho, tau, gamma)
+      f = r_val + sigma - target
+      if (f < 0._dp) then
+        lo = ln_rho
+      else
+        hi = ln_rho
+      end if
+      if (abs(f) <= 1.e-13_dp*max(1._dp, abs(target)) .or. (hi - lo) <= 1.e-13_dp*max(1._dp, abs(ln_rho))) exit
+      df = sigma + 0.5_dp*gm1*(sigma*sigma - 1._dp)/sigma
+      l_next = ln_rho - f/df
+      if (l_next <= lo .or. l_next >= hi) l_next = 0.5_dp*(lo + hi)
+      ln_rho = l_next
+    end do
+    sigma = polytropic_sound_speed_ratio(ln_rho, tau, gamma)
+    r_val = polytropic_riemann_invariant(ln_rho, tau, gamma)
+  end subroutine polytropic_fan_solve
 
   subroutine validate_oblique_cone(input, cone_angle_deg, side, cone_rad, c_perp, u_para, status, message)
     type(field_line_input), intent(in) :: input
@@ -34,7 +164,7 @@ contains
     real(dp), intent(out) :: cone_rad, c_perp, u_para
     integer(i32), intent(out) :: status
     character(*), intent(out) :: message
-    real(dp) :: cs
+    real(dp) :: cs0
     cone_rad = 0.5_dp*pi
     c_perp = 0._dp
     u_para = 0._dp
@@ -55,9 +185,9 @@ contains
       c_perp = input%speed_mps*sin(cone_rad)
       u_para = input%speed_mps*cos(cone_rad)
     end if
-    cs = sqrt(qe*input%electron_temperature_ev/input%ion_mass_kg)
-    message = 'Oblique field-line model requires supersonic perpendicular wind (U sin(theta_B) > cs).'
-    if (c_perp <= cs) return
+    cs0 = sqrt(qe*(input%electron_temperature_ev + input%ion_polytropic_index*input%ion_temperature_ev)/input%ion_mass_kg)
+    message = 'Oblique field-line model requires supersonic perpendicular wind (U sin(theta_B) > cs0).'
+    if (c_perp <= cs0) return
     status = SHEATH_OK
     message = ''
   end subroutine validate_oblique_cone
@@ -89,27 +219,44 @@ contains
           w%photo_temperature_ev, w%ion_mass_kg, w%electron_mass_kg]
       if (.not. all(ieee_is_finite(positive)) .or. any(positive <= 0)) return
       if (.not. ieee_is_finite(w%zenith_photo_flux_m2_s) .or. w%zenith_photo_flux_m2_s < 0) return
+      message = 'Expected nonnegative ion_temperature_ev and ion_polytropic_index >= 1.'
+      if (.not. ieee_is_finite(w%ion_temperature_ev) .or. w%ion_temperature_ev < 0._dp) return
+      if (.not. ieee_is_finite(w%ion_polytropic_index) .or. w%ion_polytropic_index < 1._dp) return
     end associate
     status = SHEATH_OK
     message = ''
   end subroutine validate_field_wind
 
   !> Tangency X_perp of the rarefaction fan head for outward parallel Mach
-  !! m_out = side * M_para and perpendicular Mach m_perp > 1.
+  !! m_out = side * M_para and perpendicular Mach m_perp > 1 (cold sound speed units).
   pure real(dp) function fan_head_x(mach_perp, mach_out) result(x_head)
     real(dp), intent(in) :: mach_perp, mach_out
-    real(dp) :: a_head
-    a_head = (1._dp + mach_out)/mach_perp
-    x_head = -a_head/sqrt(1._dp + a_head**2)
+    x_head = polytropic_fan_head_x(mach_perp, mach_out, 0._dp, 1._dp)
   end function fan_head_x
+
+  !> Polytropic generalization of fan_head_x (Mach numbers in cold sound speed units).
+  pure real(dp) function polytropic_fan_head_x(mach_perp_cold, mach_out_cold, tau, gamma) result(x_head)
+    real(dp), intent(in) :: mach_perp_cold, mach_out_cold, tau, gamma
+    real(dp) :: a_head, s0
+    s0 = polytropic_sound_speed_ratio(0._dp, tau, gamma)
+    a_head = (s0 + mach_out_cold)/mach_perp_cold
+    x_head = -a_head/sqrt(1._dp + a_head**2)
+  end function polytropic_fan_head_x
 
   !> Outward coordinate s_out = side * Y_para of the rarefaction fan head at X_perp.
   pure real(dp) function fan_head_y(mach_perp, mach_out, x) result(s_head)
     real(dp), intent(in) :: mach_perp, mach_out, x
-    real(dp) :: a_head
-    a_head = (1._dp + mach_out)/mach_perp
-    s_head = sqrt(1._dp + a_head**2) + a_head*x
+    s_head = polytropic_fan_head_y(mach_perp, mach_out, 0._dp, 1._dp, x)
   end function fan_head_y
+
+  !> Polytropic generalization of fan_head_y (Mach numbers in cold sound speed units).
+  pure real(dp) function polytropic_fan_head_y(mach_perp_cold, mach_out_cold, tau, gamma, x) result(s_head)
+    real(dp), intent(in) :: mach_perp_cold, mach_out_cold, tau, gamma, x
+    real(dp) :: a_head, s0
+    s0 = polytropic_sound_speed_ratio(0._dp, tau, gamma)
+    a_head = (s0 + mach_out_cold)/mach_perp_cold
+    s_head = sqrt(1._dp + a_head**2) + a_head*x
+  end function polytropic_fan_head_y
 
   !> Estimate the local Debye length relative to the distance to the
   !! characteristic one e-fold denser, using the cold simple wave.
@@ -122,14 +269,25 @@ contains
   !! and outward parallel Mach mach_out = side * M_para.
   pure real(dp) function oblique_debye_ratio(x, s, mach_perp, mach_out, local_lambda_r) result(ratio)
     real(dp), intent(in) :: x, s, mach_perp, mach_out, local_lambda_r
-    real(dp) :: length
-    length = 1
-    if (x > fan_head_x(mach_perp, mach_out)) then
-      ! Y(a_wall + 1/M_perp) - Y(a_wall), avoiding cancellation.
-      length = (s/mach_perp)**2/(sqrt(1 + (1/mach_perp - x/s)**2) + 1/s - x/mach_perp)
+    ratio = polytropic_debye_ratio(x, s, mach_perp, mach_out, 0._dp, 1._dp, 0._dp, local_lambda_r)
+  end function oblique_debye_ratio
+
+  !> Polytropic generalization of oblique_debye_ratio. Uses the local slope
+  !! delta_a = F'(ln_rho) / mach_perp_cold for a one e-fold density increase.
+  pure real(dp) function polytropic_debye_ratio(x, s, mach_perp_cold, mach_out_cold, tau, gamma, &
+      ln_rho, local_lambda_r) result(ratio)
+    real(dp), intent(in) :: x, s, mach_perp_cold, mach_out_cold, tau, gamma, ln_rho, local_lambda_r
+    real(dp) :: length, sig, fp, da
+    length = 1._dp
+    if (x > polytropic_fan_head_x(mach_perp_cold, mach_out_cold, tau, gamma)) then
+      sig = polytropic_sound_speed_ratio(ln_rho, tau, gamma)
+      fp = sig + 0.5_dp*(gamma - 1._dp)*(sig*sig - 1._dp)/sig
+      da = fp/mach_perp_cold
+      ! Y(a_wall + da) - Y(a_wall), avoiding cancellation.
+      length = (s*da)**2/(sqrt(1._dp + (da - x/s)**2) + 1._dp/s - x*da)
     end if
     ratio = local_lambda_r/length
-  end function oblique_debye_ratio
+  end function polytropic_debye_ratio
 
   !> An outgoing characteristic tangent to Y = sqrt(1-X**2) has
   !! Y = a X + sqrt(1+a**2). The invariant from upstream gives
@@ -144,11 +302,25 @@ contains
   !! mach_out = side * M_para. Reduces identically to log_density at mach_out = 0.
   pure real(dp) function oblique_log_density(mach_perp, mach_out, x, s_out) result(value)
     real(dp), intent(in) :: mach_perp, mach_out, x, s_out
-    value = 0._dp
-    if (x <= fan_head_x(mach_perp, mach_out)) return
-    if (s_out >= fan_head_y(mach_perp, mach_out, x)) return
-    value = min(0._dp, mach_perp*tangent_slope(x, s_out) - mach_out - 1._dp)
+    real(dp) :: r_val, sig
+    call polytropic_fan_state(mach_perp, mach_out, 0._dp, 1._dp, x, s_out, value, r_val, sig)
   end function oblique_log_density
+
+  !> Polytropic tangent-characteristic simple wave state (ln_rho, R(ln_rho), sigma(ln_rho))
+  !! on the side whose outward coordinate is s_out = side * Y_para and outward upstream Mach
+  !! is mach_out_cold = side * U_para / cs_cold.
+  pure subroutine polytropic_fan_state(mach_perp_cold, mach_out_cold, tau, gamma, x, s_out, ln_rho, r_val, sigma)
+    real(dp), intent(in) :: mach_perp_cold, mach_out_cold, tau, gamma, x, s_out
+    real(dp), intent(out) :: ln_rho, r_val, sigma
+    real(dp) :: target
+    sigma = polytropic_sound_speed_ratio(0._dp, tau, gamma)
+    ln_rho = 0._dp
+    r_val = 0._dp
+    if (x <= polytropic_fan_head_x(mach_perp_cold, mach_out_cold, tau, gamma)) return
+    if (s_out >= polytropic_fan_head_y(mach_perp_cold, mach_out_cold, tau, gamma, x)) return
+    target = mach_perp_cold*tangent_slope(x, s_out) - mach_out_cold
+    call polytropic_fan_solve(target, tau, gamma, ln_rho, r_val, sigma)
+  end subroutine polytropic_fan_state
 
   !> Tangent from the +Y side, continued through Y=0 only for X>1.
   !! At X=1 the caller must use Y>0. Use the conjugate root where needed.

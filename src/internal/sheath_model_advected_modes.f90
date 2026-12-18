@@ -11,7 +11,9 @@ module sheath_model_advected_modes
   use sheath_model_constants, only: dp, i32, pi, qe, eps0
   use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT, SHEATH_NUMERICAL_FAILURE, SHEATH_NO_PHYSICAL_SOLUTION
   use sheath_model_field_line, only: field_line_input, validate_field_line, validate_oblique_cone, &
-      oblique_debye_ratio, oblique_log_density, boltzmann, boltzmann_full, fan_head_x, fan_head_y
+      boltzmann, boltzmann_full, polytropic_sound_speed_ratio, polytropic_fan_solve, &
+      polytropic_fan_head_x, polytropic_fan_head_y, polytropic_fan_state, polytropic_debye_ratio
+  use sheath_model_ions, only: polytropic_ion_density_ratio
   use sheath_model_reservoir, only: fixed_reservoir_input, maxwellian_electrons
   use sheath_model_emission, only: emission_source, binned_emission, maxwellian_emission
   use sheath_model_projected, only: crossflow_sheath, field_line_modes
@@ -19,7 +21,7 @@ module sheath_model_advected_modes
   use sheath_model_geometry, only: magnetic_connection, trace_magnetic_connection
   use sheath_model_gyro, only: gyro_escape, maxwellian_gyro_escape
   use sheath_model_valley, only: dark_action, resample_dark_layer
-  use sheath_model_sonic_transition, only: sonic_field
+  use sheath_model_sonic_transition, only: sonic_field_polytropic
   use sheath_model_field_line_fan, only: field_line_fan, solve_fan
   implicit none
   private
@@ -38,6 +40,7 @@ module sheath_model_advected_modes
     real(dp) :: wall_v, minimum_v, edge_v, parallel_field_v_m, ion_density_change
     real(dp) :: ion_flux_m2_s, source_flux_m2_s, escaping_flux_m2_s, electron_flux_m2_s
     real(dp) :: cone_angle_deg = 90._dp, solar_elevation_deg = 0._dp, magnetic_tilt_rad = 0._dp
+    real(dp) :: ion_temperature_ev = 0._dp
     integer(i32) :: side = 1_i32
     character :: branch = ''
     logical :: thin = .false., resolved = .false.
@@ -111,6 +114,7 @@ module sheath_model_advected_modes
     real(dp) :: tangential_speed_mps = 0._dp
     real(dp) :: entry_potential_v = 0._dp
     real(dp) :: flux_m2_s = 0._dp
+    real(dp) :: temperature_ev = 0._dp
   end type
 
   !> Simulator-agnostic boundary conditions exported from an oblique field-line
@@ -203,9 +207,9 @@ contains
     integer(i32), intent(in), optional :: side
     integer :: n, i, iter
     integer(i32) :: s_side
-    real(dp) :: cs, m_perp, m_out, s, head_r, lambda_0, span_r, frac, h_r, norm, factor
-    real(dp) :: cone, cone_rad, c_perp, u_para, a_head, depth
-    real(dp), allocatable :: y_m(:), ln_ni(:), ni_norm(:), psi(:), electric(:)
+    real(dp) :: cs_cold, m_perp, m_out, s, head_r, lambda_0, span_r, frac, h_r, norm, factor
+    real(dp) :: cone, cone_rad, c_perp, u_para, tau0, gamma, ln0, r0, sig0, sig_i, depth
+    real(dp), allocatable :: y_m(:), ln_ni(:), r_inv(:), ni_norm(:), psi(:), electric(:)
     real(dp), allocatable :: dz(:), vol(:), lower(:), diag(:), upper(:), rhs(:)
 
     cone = 90._dp
@@ -217,17 +221,19 @@ contains
 
     n = 384
     if (present(cells)) n = cells
-    cs = sqrt(qe*input%electron_temperature_ev/input%ion_mass_kg)
-    m_perp = c_perp/cs
-    m_out = real(s_side, dp)*u_para/cs
+    cs_cold = sqrt(qe*input%electron_temperature_ev/input%ion_mass_kg)
+    tau0 = input%ion_temperature_ev/input%electron_temperature_ev
+    gamma = input%ion_polytropic_index
+    m_perp = c_perp/cs_cold
+    m_out = real(s_side, dp)*u_para/cs_cold
     s = sqrt((1._dp - x_r)*(1._dp + x_r))
     lambda_0 = sqrt(eps0*input%electron_temperature_ev/(qe*input%density_m3))
-    depth = max(0._dp, 1._dp + m_out + m_perp*x_r/s)
-    if (depth <= 0._dp .or. x_r <= fan_head_x(m_perp, m_out)) then
+    call polytropic_fan_solve(-m_perp*x_r/s - m_out, tau0, gamma, ln0, r0, sig0)
+    depth = max(0._dp, -ln0)
+    if (depth <= 0._dp .or. x_r <= polytropic_fan_head_x(m_perp, m_out, tau0, gamma)) then
       head_r = 0._dp
     else
-      a_head = (1._dp + m_out)/m_perp
-      head_r = max(0._dp, (s*depth/m_perp)**2/(sqrt(1._dp + a_head**2) + s - a_head*x_r))
+      head_r = max(0._dp, polytropic_fan_head_y(m_perp, m_out, tau0, gamma, x_r) - s)
     end if
     if (head_r <= 0._dp) then
       allocate (fan%height_m(0:0), fan%potential_v(0:0), fan%field_v_m(0:0), fan%ion_density_m3(0:0), &
@@ -240,14 +246,14 @@ contains
       fan%tangent_log_density = 0._dp
       fan%ion_density_m3 = input%density_m3
       fan%electron_density_m3 = input%density_m3
-      fan%ion_velocity_mps = cs*m_out
+      fan%ion_velocity_mps = cs_cold*m_out
       status = SHEATH_OK
       message = ''
       return
     end if
     span_r = max(head_r + 24._dp*lambda_0/input%radius_m, 40._dp*lambda_0/input%radius_m)
 
-    allocate (y_m(0:n), ln_ni(0:n), ni_norm(0:n), psi(0:n), electric(0:n))
+    allocate (y_m(0:n), ln_ni(0:n), r_inv(0:n), ni_norm(0:n), psi(0:n), electric(0:n))
     allocate (dz(n), vol(0:n), lower(0:n), diag(0:n), upper(0:n), rhs(0:n))
     y_m(0) = 0._dp
     do i = 1, n
@@ -256,7 +262,7 @@ contains
       y_m(i) = h_r*input%radius_m
     end do
     do i = 0, n
-      ln_ni(i) = oblique_log_density(m_perp, m_out, x_r, s + y_m(i)/input%radius_m)
+      call polytropic_fan_state(m_perp, m_out, tau0, gamma, x_r, s + y_m(i)/input%radius_m, ln_ni(i), r_inv(i), sig_i)
       ni_norm(i) = exp(max(-700._dp, ln_ni(i)))
     end do
     dz = (y_m(1:n) - y_m(0:n - 1))/lambda_0
@@ -319,7 +325,7 @@ contains
     fan%tangent_log_density = ln_ni
     fan%ion_density_m3 = input%density_m3*ni_norm
     fan%electron_density_m3 = input%density_m3*exp(psi)
-    fan%ion_velocity_mps = cs*(m_out + ln_ni)
+    fan%ion_velocity_mps = cs_cold*(m_out + r_inv)
     status = SHEATH_OK
     message = ''
   end subroutine
@@ -335,8 +341,8 @@ contains
     character(*), intent(out) :: message
     real(dp), optional, intent(in) :: cone_angle_deg
     integer(i32), optional, intent(in) :: side
-    real(dp) :: cs, w_geom, w_in, s, ln, lambda_r, sigma, nan, lambda_m, chi
-    real(dp) :: cone, cone_rad, c_perp, u_para, sin_alpha, m_perp, m_out
+    real(dp) :: cs_cold, cs_t, w_geom, w_in, s, ln, r_inv, sig_t, lambda_r, sigma, nan, lambda_m, chi
+    real(dp) :: cone, cone_rad, c_perp, u_para, sin_alpha, m_perp, m_out, tau0, gamma, ti_t, tau_t, alpha2
     integer(i32) :: s_side
     nan = ieee_value(0._dp, ieee_quiet_nan)
     p%layer_height_m = nan
@@ -357,24 +363,35 @@ contains
     if (status /= SHEATH_OK) return
     status = SHEATH_INVALID_ARGUMENT
     message = 'A moving surface contact requires -1 < X < 1 and supersonic cross flow.'
-    cs = sqrt(qe*input%electron_temperature_ev/input%ion_mass_kg)
-    if (abs(x) >= 1 .or. c_perp <= cs) return
+    cs_cold = sqrt(qe*input%electron_temperature_ev/input%ion_mass_kg)
+    tau0 = input%ion_temperature_ev/input%electron_temperature_ev
+    gamma = input%ion_polytropic_index
+    if (abs(x) >= 1 .or. c_perp <= cs_cold*polytropic_sound_speed_ratio(0._dp, tau0, gamma)) return
     s = sqrt((1 - x)*(1 + x))
     sin_alpha = contact_sin_alpha(x, s, cone, s_side)
     w_geom = -c_perp*x/s
     w_in = w_geom - real(s_side, dp)*u_para
-    ln = min(0._dp, w_in/cs - 1._dp)
-    m_perp = c_perp/cs
-    m_out = real(s_side, dp)*u_para/cs
+    m_perp = c_perp/cs_cold
+    m_out = real(s_side, dp)*u_para/cs_cold
+    call polytropic_fan_solve(w_in/cs_cold, tau0, gamma, ln, r_inv, sig_t)
+    cs_t = cs_cold*sig_t
+    if (input%ion_temperature_ev <= 0._dp) then
+      ti_t = 0._dp
+    else
+      ti_t = input%ion_temperature_ev*exp(max(-700._dp, (gamma - 1._dp)*ln))
+    end if
+    tau_t = ti_t/input%electron_temperature_ev
+    alpha2 = 1._dp + 0.5_dp*gamma*(gamma + 1._dp)*tau_t
     p%cone_angle_deg = cone
     p%side = s_side
     p%x_r = x
     p%y_r = real(s_side, dp)*s
     p%solar_elevation_deg = asin(max(-1._dp, min(1._dp, sin_alpha)))*(180._dp/pi)
     p%magnetic_tilt_rad = acos(max(0._dp, min(1._dp, s)))
+    p%ion_temperature_ev = ti_t
     p%background_v = input%electron_temperature_ev*ln
     p%density_m3 = input%density_m3*exp(ln)
-    p%relative_speed_mps = max(cs, w_in)
+    p%relative_speed_mps = max(cs_t, w_in)
     p%ion_flux_m2_s = p%density_m3*p%relative_speed_mps*s
     if (present(transition)) then
       message = 'Expected a curvature, fan, frozen or poisson transition.'
@@ -391,12 +408,14 @@ contains
       p%background_v = fan%potential_v(0)
       p%density_m3 = max(fan%electron_density_m3(0), input%density_m3*1.e-30_dp)
       p%ion_flux_m2_s = p%density_m3*p%relative_speed_mps*s
-      p%debye_to_gradient = oblique_debye_ratio(x, s, m_perp, m_out, lambda_r/sqrt(p%density_m3/input%density_m3))
+      p%debye_to_gradient = polytropic_debye_ratio(x, s, m_perp, m_out, tau0, gamma, ln, &
+          lambda_r/sqrt(p%density_m3/input%density_m3))
       lambda_m = lambda_r*input%radius_m/sqrt(p%density_m3/input%density_m3)
-      chi = (cs/p%relative_speed_mps)**2
+      chi = (cs_cold/p%relative_speed_mps)**2
       p%curvature = 2*(c_perp/p%relative_speed_mps)**2*lambda_m/(s**3*input%radius_m)
-      p%thin = p%debye_to_gradient < 1 .and. p%curvature < 1
-      p%edge_field_v_m = -sonic_field(min(1._dp, p%curvature), chi)*input%electron_temperature_ev/lambda_m
+      p%thin = p%debye_to_gradient < 1 .and. alpha2*p%curvature < 1
+      p%edge_field_v_m = -sonic_field_polytropic(min(1._dp, p%curvature), chi, tau_t, gamma)* &
+          input%electron_temperature_ev/lambda_m
       if (present(outer)) outer = fan
       status = SHEATH_OK
       message = ''
@@ -405,7 +424,8 @@ contains
     status = SHEATH_NO_PHYSICAL_SOLUTION
     message = 'No thin-layer scale separation on the rarefaction fan.'
     if (ln <= log(tiny(1._dp))) return
-    p%debye_to_gradient = oblique_debye_ratio(x, s, m_perp, m_out, lambda_r/sqrt(p%density_m3/input%density_m3))
+    p%debye_to_gradient = polytropic_debye_ratio(x, s, m_perp, m_out, tau0, gamma, ln, &
+        lambda_r/sqrt(p%density_m3/input%density_m3))
     p%thin = p%debye_to_gradient < 1
     if (.not. p%thin) return
     if (p%transition /= 'frozen') then
@@ -413,9 +433,9 @@ contains
       ! Debye length. The circular intersection accelerates at
       ! C**2/(R*S**3) towards the body. Keep the simple-wave flux.
       lambda_m = lambda_r*input%radius_m/sqrt(p%density_m3/input%density_m3)
-      chi = (cs/p%relative_speed_mps)**2
+      chi = (cs_cold/p%relative_speed_mps)**2
       p%curvature = 2*(c_perp/p%relative_speed_mps)**2*lambda_m/(s**3*input%radius_m)
-      p%thin = p%curvature < 1
+      p%thin = alpha2*p%curvature < 1
       if (.not. p%thin) return
       if (p%transition == 'fan') then
         call solve_fan(input, x, fan, status, message, cone_angle_deg=cone, side=s_side)
@@ -423,7 +443,7 @@ contains
         p%edge_field_v_m = fan%field_v_m(0)
         if (present(outer)) outer = fan
       else
-        p%edge_field_v_m = -sonic_field(p%curvature, chi)*input%electron_temperature_ev/lambda_m
+        p%edge_field_v_m = -sonic_field_polytropic(p%curvature, chi, tau_t, gamma)*input%electron_temperature_ev/lambda_m
       end if
     end if
     status = SHEATH_OK
@@ -487,6 +507,8 @@ contains
     v%ion_mass_kg = input%ion_mass_kg
     v%electron_mass_kg = input%electron_mass_kg
     v%ion_entry_speed_mps = d
+    v%ion_temperature_ev = p%ion_temperature_ev
+    v%ion_pressure_factor = input%ion_polytropic_index
     if (p%source_flux_m2_s > epsilon(1._dp)*p%ion_flux_m2_s) then
       sigma_ph = sqrt(qe*input%photo_temperature_ev/input%electron_mass_kg)
       b = max(0._dp, w_geom/sigma_ph)
@@ -620,6 +642,8 @@ contains
     type(field_line_contact), intent(in) :: point
     type(crossflow_sheath), intent(in) :: o
     type(field_line_profile), intent(out) :: profile
+    real(dp) :: chi, tau_t, gamma
+    integer :: j
     associate (l => o%layer)
       profile%height_m = l%z_m
       profile%potential_v = point%background_v + l%potential_v
@@ -629,8 +653,13 @@ contains
       allocate (profile%ion_density_m3(size(l%z_m)))
       profile%ion_density_m3 = point%density_m3
       if (point%transition /= 'frozen') then
-        profile%ion_density_m3 = point%density_m3/sqrt(1 + 2*qe*(l%edge_potential_v - l%potential_v)/ &
-            (input%ion_mass_kg*point%relative_speed_mps**2))
+        chi = qe*input%electron_temperature_ev/(input%ion_mass_kg*point%relative_speed_mps**2)
+        tau_t = point%ion_temperature_ev/input%electron_temperature_ev
+        gamma = input%ion_polytropic_index
+        do j = 1, size(l%z_m)
+          profile%ion_density_m3(j) = point%density_m3*polytropic_ion_density_ratio( &
+              (l%edge_potential_v - l%potential_v(j))/input%electron_temperature_ev, chi, tau_t, gamma)
+        end do
       end if
     end associate
   end subroutine
@@ -706,7 +735,11 @@ contains
     if (bins < 1 .or. bins > huge(bins)/64) return
     call cone_trig(cone, sin_t, cos_t)
     x_term = -real(s_side, dp)*cos_t
-    if (count(x >= x_term) > 1) call prepare_dark(input, bins, transition, dark, cone, s_side)
+    ! Dark-side rescaling assumes constant sonic speed and ion temperature ratio across the dark side;
+    ! that holds for cold ions (T_i = 0) and isothermal ions (gamma = 1), not for gamma > 1 cooling.
+    if (count(x >= x_term) > 1 .and. .not. (input%ion_temperature_ev > 0._dp .and. input%ion_polytropic_index > 1._dp)) then
+      call prepare_dark(input, bins, transition, dark, cone, s_side)
+    end if
     allocate (detail(size(x)), fatal(size(x)))
     workers = 1
 !$  if (.not. omp_in_parallel()) workers = min(omp_get_max_threads(), size(x))
@@ -1050,7 +1083,7 @@ contains
     real(dp), intent(in), optional :: y_min_r
     type(field_line_fan) :: wall_fan
     real(dp), allocatable :: psi(:), density(:), acc(:, :), acc_minus(:, :), column(:, :)
-    real(dp) :: m_perp, m_para, m_out, cs, lambda_r, ln, lp, nu, nl
+    real(dp) :: m_perp, m_para, m_out, cs, lambda_r, ln, lp, r_p, r_m, sig_p, sig_m, nu, nl, tau0, gamma
     real(dp) :: xa, xb, ya, yb, rate, h0, h0_m, ymin, s_min, dt, scale, y_m, frac
     real(dp) :: s0, s_out, y_head_plus, y_head_minus, y_mid, s_abs
     integer :: i, j, n, k, kf
@@ -1081,6 +1114,8 @@ contains
     n = cells
     associate (w => history%wind)
       cs = sqrt(qe*w%electron_temperature_ev/w%ion_mass_kg)
+      tau0 = w%ion_temperature_ev/w%electron_temperature_ev
+      gamma = w%ion_polytropic_index
       m_perp = history%c_perp/cs
       m_para = history%u_para/cs
       lambda_r = sqrt(eps0*w%electron_temperature_ev/(qe*w%density_m3))/w%radius_m
@@ -1093,8 +1128,8 @@ contains
 
       if (full_wake) then
         result%side = 0_i32
-        y_head_plus = fan_head_y(m_perp, m_para, x_r)
-        y_head_minus = -fan_head_y(m_perp, -m_para, x_r)
+        y_head_plus = polytropic_fan_head_y(m_perp, m_para, tau0, gamma, x_r)
+        y_head_minus = -polytropic_fan_head_y(m_perp, -m_para, tau0, gamma, x_r)
         if (present(y_min_r)) then
           result%y0_r = y_min_r
         else
@@ -1106,13 +1141,13 @@ contains
         result%y_r = [(result%y0_r + dy_r*(j - 0.5_dp), j=1, n)]
         allocate (psi(n), density(n), result%opposite_density_m3(n), result%parallel_flux_m2_s(n))
         do j = 1, n
-          ln = oblique_log_density(m_perp, m_para, x_r, result%y_r(j))
-          lp = oblique_log_density(m_perp, -m_para, x_r, -result%y_r(j))
+          call polytropic_fan_state(m_perp, m_para, tau0, gamma, x_r, result%y_r(j), ln, r_p, sig_p)
+          call polytropic_fan_state(m_perp, -m_para, tau0, gamma, x_r, -result%y_r(j), lp, r_m, sig_m)
           nu = exp(ln)
           nl = exp(lp)
           density(j) = nu + nl
           result%opposite_density_m3(j) = nl*w%density_m3
-          result%parallel_flux_m2_s(j) = w%density_m3*cs*(nu*(m_para + ln) + nl*(m_para - lp))
+          result%parallel_flux_m2_s(j) = w%density_m3*cs*(nu*(m_para + r_p) + nl*(m_para - r_m))
         end do
         psi = 0._dp
         call boltzmann_full(density, lambda_r/dy_r, psi, ok)
@@ -1186,24 +1221,25 @@ contains
         m_out = real(s_side, dp)*m_para
         if (.not. (coupled .and. abs(x_r) < 1._dp)) then
           message = 'The outer boundary must extend beyond the rarefaction head.'
-          if (s0 + n*dy_r <= fan_head_y(m_perp, m_out, x_r)) return
+          if (s0 + n*dy_r <= polytropic_fan_head_y(m_perp, m_out, tau0, gamma, x_r)) return
         end if
         result%y_r = [(result%y0_r + real(s_side, dp)*dy_r*(j - 0.5_dp), j=1, n)]
         allocate (psi(n), density(n), result%opposite_density_m3(n), result%parallel_flux_m2_s(n))
         do j = 1, n
           s_out = s0 + dy_r*(j - 0.5_dp)
-          ln = oblique_log_density(m_perp, m_out, x_r, s_out)
+          call polytropic_fan_state(m_perp, m_out, tau0, gamma, x_r, s_out, ln, r_p, sig_p)
           lp = 0._dp
+          r_m = 0._dp
           nl = 0._dp
           nu = exp(ln)
           if (x_r > 1._dp) then
-            lp = oblique_log_density(m_perp, -m_out, x_r, -s_out)
+            call polytropic_fan_state(m_perp, -m_out, tau0, gamma, x_r, -s_out, lp, r_m, sig_m)
             nl = exp(lp)
           end if
           density(j) = nu + nl
           result%opposite_density_m3(j) = nl*w%density_m3
-          result%parallel_flux_m2_s(j) = w%density_m3*cs*(nu*(m_para + real(s_side, dp)*ln) + &
-              nl*(m_para - real(s_side, dp)*lp))
+          result%parallel_flux_m2_s(j) = w%density_m3*cs*(nu*(m_para + real(s_side, dp)*r_p) + &
+              nl*(m_para - real(s_side, dp)*r_m))
         end do
         psi = 0._dp
         if (coupled .and. abs(x_r) < 1._dp) then
@@ -1426,7 +1462,8 @@ contains
         normal_speed_mps=v_i_norm, &
         tangential_speed_mps=v_i_tang, &
         entry_potential_v=p%edge_v, &
-        flux_m2_s=p%ion_flux_m2_s)
+        flux_m2_s=p%ion_flux_m2_s, &
+        temperature_ev=p%ion_temperature_ev)
     boundary%ion_streams(2) = field_line_ion_stream()
 
     boundary%zenith_photo_flux_m2_s = input%zenith_photo_flux_m2_s
@@ -1470,8 +1507,9 @@ contains
     integer(i32), intent(out) :: status
     character(*), intent(out) :: message
     integer, optional, intent(in) :: bins
-    real(dp) :: cone, cone_rad, c_perp, u_para, cs, m_perp, m_para, y_val
-    real(dp) :: ln_p, ln_m, n_p, n_m, u_p, u_m, phi_bg, phi_tot, e_field, ne_loc, v_te, gamma_e
+    real(dp) :: cone, cone_rad, c_perp, u_para, cs, m_perp, m_para, y_val, tau0, gamma
+    real(dp) :: ln_p, ln_m, r_p, r_m, sig_p, sig_m, n_p, n_m, u_p, u_m, ti_p, ti_m
+    real(dp) :: phi_bg, phi_tot, e_field, ne_loc, v_te, gamma_e
     real(dp) :: z_lo, z_hi
     integer :: i, m, n, j1, j2
     boundary%valid = .false.
@@ -1487,15 +1525,24 @@ contains
     if (cell_index < 1 .or. cell_index > n) return
 
     cs = sqrt(qe*input%electron_temperature_ev/input%ion_mass_kg)
+    tau0 = input%ion_temperature_ev/input%electron_temperature_ev
+    gamma = input%ion_polytropic_index
     m_perp = c_perp/cs
     m_para = u_para/cs
     y_val = slice%y_r(cell_index)
-    ln_p = oblique_log_density(m_perp, m_para, slice%x_r, y_val)
-    ln_m = oblique_log_density(m_perp, -m_para, slice%x_r, -y_val)
+    call polytropic_fan_state(m_perp, m_para, tau0, gamma, slice%x_r, y_val, ln_p, r_p, sig_p)
+    call polytropic_fan_state(m_perp, -m_para, tau0, gamma, slice%x_r, -y_val, ln_m, r_m, sig_m)
     n_p = input%density_m3*exp(ln_p)
     n_m = input%density_m3*exp(ln_m)
-    u_p = cs*(m_para + ln_p)
-    u_m = cs*(m_para - ln_m)
+    u_p = cs*(m_para + r_p)
+    u_m = cs*(m_para - r_m)
+    if (input%ion_temperature_ev <= 0._dp) then
+      ti_p = 0._dp
+      ti_m = 0._dp
+    else
+      ti_p = input%ion_temperature_ev*exp(max(-700._dp, (gamma - 1._dp)*ln_p))
+      ti_m = input%ion_temperature_ev*exp(max(-700._dp, (gamma - 1._dp)*ln_m))
+    end if
     phi_bg = slice%background_v(cell_index)
     phi_tot = phi_bg + slice%mode_v(cell_index)
     j1 = max(1, cell_index - 1)
@@ -1541,10 +1588,12 @@ contains
     boundary%n_ion_streams = 2_i32
     boundary%ion_streams(1) = field_line_ion_stream( &
         density_m3=n_p, parallel_speed_mps=u_p, normal_speed_mps=abs(u_p), &
-        tangential_speed_mps=c_perp, entry_potential_v=phi_bg, flux_m2_s=n_p*abs(u_p))
+        tangential_speed_mps=c_perp, entry_potential_v=phi_bg, flux_m2_s=n_p*abs(u_p), &
+        temperature_ev=ti_p)
     boundary%ion_streams(2) = field_line_ion_stream( &
         density_m3=n_m, parallel_speed_mps=u_m, normal_speed_mps=abs(u_m), &
-        tangential_speed_mps=c_perp, entry_potential_v=phi_bg, flux_m2_s=n_m*abs(u_m))
+        tangential_speed_mps=c_perp, entry_potential_v=phi_bg, flux_m2_s=n_m*abs(u_m), &
+        temperature_ev=ti_m)
     boundary%zenith_photo_flux_m2_s = input%zenith_photo_flux_m2_s
     boundary%local_photo_flux_m2_s = 0._dp
     boundary%source_flux_m2_s = 0._dp

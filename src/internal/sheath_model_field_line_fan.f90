@@ -1,13 +1,15 @@
 ! SPDX-License-Identifier: MIT
 !> Finite Debye length in the rarefaction fan of a moving intersection.
-!! Independent check on the sonic estimate. Close the cold ion response
-!! locally along the tangent rays. The ion trajectories and the reflected
-!! electron modes do not feed back into the positions of these rays.
+!! Independent check on the sonic estimate. Close the cold or polytropic ion
+!! response locally along the tangent rays. The ion trajectories and the
+!! reflected electron modes do not feed back into the positions of these rays.
 module sheath_model_field_line_fan
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   use sheath_model_constants, only: dp, i32, qe, eps0
   use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT, SHEATH_NUMERICAL_FAILURE, SHEATH_NO_PHYSICAL_SOLUTION
-  use sheath_model_field_line, only: field_line_input, validate_field_line, validate_oblique_cone
+  use sheath_model_field_line, only: field_line_input, validate_field_line, validate_oblique_cone, &
+      polytropic_sound_speed_ratio, polytropic_fan_solve, polytropic_fan_state, polytropic_fan_head_y
+  use sheath_model_ions, only: polytropic_ion_response
   implicit none
   private
   public :: field_line_fan, solve_fan
@@ -25,38 +27,15 @@ module sheath_model_field_line_fan
 
 contains
 
-  !> R = (1+2D)**(-1/2) - exp(-D), derivative and primitive from zero.
-  !! D is the extra potential drop relative to the simple wave, in Te.
-  !! With a = sqrt(1+2D)-1 and D=a+a**2/2, the quadratic term cancels
-  !! in I = a + exp(-D) - 1. Evaluate the cubic remainder directly.
-  pure subroutine response(drop, charge, slope, action)
-    real(dp), intent(in) :: drop
-    real(dp), intent(out) :: charge, slope, action
-    real(dp) :: a, t
-    integer :: k
-    a = 2*drop/(1 + sqrt(1 + 2*drop))
-    if (drop < 0.5_dp) then
-      t = 1
-      do k = 18, 4, -1
-        t = 1 - drop*t/k
-      end do
-      action = a*a*(drop + a)/4 - drop**3*t/6
-    else
-      action = a - (1 - exp(-drop))
-    end if
-    charge = a*a/(1 + a) - action
-    slope = 2*drop/(1 + a)**3 - charge
-  end subroutine
-
-  !> y'' = -exp(t)*R(t-y), in local Debye lengths and Te relative to
+  !> y'' = -exp(t)*R(t-y; tau_i, gamma), in local Debye lengths and Te relative to
   !! the edge. y(0)=t(0)=0. Outside the fan t is constant. Its exact
   !! outgoing slope sqrt(2 exp(t) I) closes the mesh without a finite
   !! distant electrode. Linearize and eliminate faces from right to
   !! left: the derivative immediately to the left of node j is B-A*y_j.
   !! This avoids subtracting large neighboring gradients at the origin.
-  subroutine integrate(z, t, y, electric, iterations, error, ok)
-    real(dp), intent(in) :: z(0:), t(0:)
-    real(dp), intent(out) :: y(0:), electric(0:), error
+  subroutine integrate(z, t, tau_node, gamma, y, electric, r_ratio, iterations, error, ok)
+    real(dp), intent(in) :: z(0:), t(0:), tau_node(0:), gamma
+    real(dp), intent(out) :: y(0:), electric(0:), r_ratio(0:), error
     integer, intent(out) :: iterations
     logical, intent(out) :: ok
     real(dp) :: h(ubound(t, 1)), v(size(h)), a(size(h)), b(size(h)), rho(size(h)), dr(size(h))
@@ -70,11 +49,12 @@ contains
     ok = .false.
     if (.not. all(h > 0)) return
     y = t
+    r_ratio = 1._dp
     do k = 1, 80
       do i = 1, n
         gap = t(i) - y(i)
         if (gap < -1.e-11_dp) return
-        call response(max(0._dp, gap), rho(i), dr(i), integral)
+        call polytropic_ion_response(max(0._dp, gap), tau_node(i), gamma, rho(i), dr(i), integral, r_ratio(i))
         w = exp(t(i))
         rho(i) = rho(i)*w
         dr(i) = dr(i)*w
@@ -102,6 +82,11 @@ contains
         iterations = k
         error = abs(residual)
         y = next
+        r_ratio(0) = 1._dp
+        do i = 1, n
+          call polytropic_ion_response(max(0._dp, t(i) - y(i)), tau_node(i), gamma, rho(i), dr(i), integral, r_ratio(i))
+          rho(i) = rho(i)*exp(t(i))
+        end do
         electric(n) = -flux
         do i = n, 2, -1
           electric(i - 1) = electric(i) - h(i)*(rho(i) + rho(i - 1))/2
@@ -120,10 +105,9 @@ contains
   end subroutine
 
   !> At a point with tangent log density l, let D = l - phi/Te.
-  !! Accelerate the cold ions relative to their own outgoing ray,
-  !! preserving its flux: n_i/n0 = exp(l)/sqrt(1+2D). Electrons in
-  !! the background obey n_e/n0 = exp(phi/Te). This is a stationary
-  !! response about the rarefaction wave, not a time-dependent ion orbit.
+  !! Accelerate the cold or polytropic ions relative to their own outgoing ray,
+  !! preserving its flux. Electrons in the background obey n_e/n0 = exp(phi/Te).
+  !! This is a stationary response about the rarefaction wave, not a time-dependent ion orbit.
   subroutine solve_fan(input, x_r, fan, status, message, cells, cone_angle_deg, side)
     type(field_line_input), intent(in) :: input
     real(dp), intent(in) :: x_r
@@ -133,8 +117,9 @@ contains
     integer, optional, intent(in) :: cells
     real(dp), optional, intent(in) :: cone_angle_deg
     integer(i32), optional, intent(in) :: side
-    real(dp) :: cs, m_perp, m_out, s, head, depth, lambda, frac, h, error, cone, cone_rad, c_perp, u_para, a_head
-    real(dp), allocatable :: z(:), t(:), y(:), electric(:), speed(:)
+    real(dp) :: cs_cold, m_perp, m_out, s, head, depth, lambda, frac, h, error
+    real(dp) :: cone, cone_rad, c_perp, u_para, tau0, gamma, ln0, r0, sig0, ln_i, r_i, sig_i, arg
+    real(dp), allocatable :: z(:), t(:), y(:), electric(:), r_ratio(:), tau_node(:), r_inv(:), sig_node(:)
     integer :: n, i, iterations
     integer(i32) :: s_side
     logical :: ok
@@ -150,49 +135,60 @@ contains
     if (present(cells)) n = cells
     status = SHEATH_INVALID_ARGUMENT
     message = 'Expected a supersonic wind, a contact on the circle, and at least eight fan cells.'
-    cs = sqrt(qe*input%electron_temperature_ev/input%ion_mass_kg)
-    m_perp = c_perp/cs
-    m_out = real(s_side, dp)*u_para/cs
-    if (m_perp <= 1 .or. abs(x_r) >= 1 .or. n < 8) return
+    cs_cold = sqrt(qe*input%electron_temperature_ev/input%ion_mass_kg)
+    tau0 = input%ion_temperature_ev/input%electron_temperature_ev
+    gamma = input%ion_polytropic_index
+    m_perp = c_perp/cs_cold
+    m_out = real(s_side, dp)*u_para/cs_cold
+    if (m_perp <= polytropic_sound_speed_ratio(0._dp, tau0, gamma) .or. abs(x_r) >= 1 .or. n < 8) return
     s = sqrt((1 - x_r)*(1 + x_r))
-    depth = max(0._dp, 1._dp + m_out + m_perp*x_r/s)
+    call polytropic_fan_solve(-m_perp*x_r/s - m_out, tau0, gamma, ln0, r0, sig0)
+    depth = max(0._dp, -ln0)
     status = SHEATH_NO_PHYSICAL_SOLUTION
     message = 'No separation of the sonic transition and the ion fan.'
     if (depth > -log(tiny(1._dp))) return
     lambda = sqrt(eps0*input%electron_temperature_ev/(qe*input%density_m3))*exp(depth/2)
-    if (depth > 0 .and. 2*m_perp**2*(lambda/input%radius_m) >= s**3) return
+    if (depth > 0 .and. 2*(m_perp/sig0)**2*(lambda/input%radius_m) >= s**3) return
     ! With no fan the background is the uniform plasma everywhere.
     if (depth <= 0) n = 0
-    allocate (z(0:n), t(0:n), y(0:n), electric(0:n), speed(0:n))
+    allocate (z(0:n), t(0:n), y(0:n), electric(0:n), r_ratio(0:n), tau_node(0:n), r_inv(0:n), sig_node(0:n))
     z(0) = 0
     t(0) = 0
+    r_inv(0) = r0
+    sig_node(0) = sig0
+    arg = (gamma - 1._dp)*ln0
+    tau_node(0) = merge(0._dp, tau0*exp(max(-700._dp, arg)), tau0 <= 0._dp)
     if (n == 0) then
       y = 0
       electric = 0
+      r_ratio = 1._dp
     else
-      ! Rationalized height and slope at the curved foot. Both ends
-      ! of the fan are resolved on a mesh that clusters quadratically.
-      a_head = (1._dp + m_out)/m_perp
-      head = (s*depth/m_perp)**2/(sqrt(1._dp + a_head**2) + s - a_head*x_r)
+      head = max(0._dp, polytropic_fan_head_y(m_perp, m_out, tau0, gamma, x_r) - s)
       do i = 1, n
         frac = real(i, dp)/n
         h = head*frac**2/(frac**2 + (1 - frac)**2)
         z(i) = h*input%radius_m/lambda
-        if (x_r > 0._dp) then
-          t(i) = min(depth, m_perp*h*(2._dp/s + h)/(sqrt(h*(2*s + h)) + x_r*h))
+        if (i == n) then
+          ln_i = 0._dp
+          r_i = 0._dp
+          sig_i = polytropic_sound_speed_ratio(0._dp, tau0, gamma)
         else
-          t(i) = min(depth, m_perp*(sqrt(h*(2*s + h)) - x_r*h)/s**2)
+          call polytropic_fan_state(m_perp, m_out, tau0, gamma, x_r, s + h, ln_i, r_i, sig_i)
         end if
+        t(i) = max(0._dp, min(depth, ln_i - ln0))
+        r_inv(i) = r_i
+        sig_node(i) = sig_i
+        arg = (gamma - 1._dp)*(t(i) - depth)
+        tau_node(i) = merge(0._dp, tau0*exp(max(-700._dp, arg)), tau0 <= 0._dp)
       end do
       t(n) = depth
-      call integrate(z, t, y, electric, iterations, error, ok)
+      call integrate(z, t, tau_node, gamma, y, electric, r_ratio, iterations, error, ok)
       status = SHEATH_NUMERICAL_FAILURE
       message = 'No monotone finite-Debye solution of the tangent ion response.'
       if (.not. ok) return
       fan%iterations = iterations
       fan%gauss_error = error
     end if
-    speed = sqrt(1 + 2*(t - y))
     ! Use zero-based arrays so the neutral entrance is always node 0.
     allocate (fan%height_m(0:n), fan%potential_v(0:n), fan%field_v_m(0:n), fan%ion_density_m3(0:n), &
         fan%electron_density_m3(0:n), fan%ion_velocity_mps(0:n), fan%tangent_log_density(0:n))
@@ -200,9 +196,9 @@ contains
     fan%potential_v = input%electron_temperature_ev*(y - depth)
     fan%field_v_m = (input%electron_temperature_ev/lambda)*electric
     fan%tangent_log_density = t - depth
-    fan%ion_density_m3 = input%density_m3*exp(t - depth)/speed
+    fan%ion_density_m3 = input%density_m3*exp(t - depth)*r_ratio
     fan%electron_density_m3 = input%density_m3*exp(y - depth)
-    fan%ion_velocity_mps = cs*(m_out + (t - depth) + (1 - speed))
+    fan%ion_velocity_mps = cs_cold*(m_out + r_inv + sig_node*(1._dp - 1._dp/r_ratio))
     status = SHEATH_OK
     message = ''
   end subroutine

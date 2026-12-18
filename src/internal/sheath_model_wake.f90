@@ -4,7 +4,8 @@
 module sheath_model_wake
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   use sheath_model_constants, only: dp, i32, qe, eps0, pi
-  use sheath_model_field_line, only: field_line_input, validate_field_wind, tangent_slope
+  use sheath_model_field_line, only: field_line_input, validate_field_wind, tangent_slope, &
+      polytropic_sound_speed_ratio, polytropic_fan_solve
   use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT, SHEATH_NUMERICAL_FAILURE
   implicit none
   private
@@ -18,7 +19,7 @@ module sheath_model_wake
   end type
 
 contains
-  !> Two independent cold simple waves in the B, U_perp plane.
+  !> Two independent cold or polytropic simple waves in the B, U_perp plane.
   !! X measured along U_perp, Y along B. Positive tilt towards +B.
   !! Fluxes obey continuity for each unperturbed simple wave. The two
   !! streams do not respond to each other's field in this approximation.
@@ -28,7 +29,7 @@ contains
     type(wake_ion_fan_result), intent(out) :: fans
     integer(i32), intent(out) :: status
     character(*), intent(out) :: message
-    real(dp) :: cs, mach, cross, along, a, b
+    real(dp) :: cs, mach, cross, along, tau, gamma, ln_p, r_p, sig_p, ln_m, r_m, sig_m
     integer :: j, n
     call validate_field_wind(wind, status, message)
     if (status /= SHEATH_OK) return
@@ -37,21 +38,23 @@ contains
     if (.not. all(ieee_is_finite([x_r, tilt_rad])) .or. size(y_r) == 0 .or. .not. all(ieee_is_finite(y_r))) return
     if (x_r <= 1 .or. abs(tilt_rad) >= pi/2) return
     cs = sqrt(qe*wind%electron_temperature_ev/wind%ion_mass_kg)
+    tau = wind%ion_temperature_ev/wind%electron_temperature_ev
+    gamma = wind%ion_polytropic_index
     mach = wind%speed_mps/cs
     cross = mach*cos(tilt_rad)
     along = mach*sin(tilt_rad)
-    if (cross <= 1) return
+    if (cross <= polytropic_sound_speed_ratio(0._dp, tau, gamma)) return
     n = size(y_r)
     allocate (fans%plus_density_m3(n), fans%minus_density_m3(n), fans%plus_flux_m2_s(n), fans%minus_flux_m2_s(n))
     do j = 1, n
-      ! Keep the logarithms: u/cs = M_parallel +/- log(n/n0)
-      ! remains finite even if exp(log(n/n0)) underflows at the limb.
-      a = min(0._dp, cross*tangent_slope(x_r, y_r(j)) - along - 1)
-      b = min(0._dp, cross*tangent_slope(x_r, -y_r(j)) + along - 1)
-      fans%plus_density_m3(j) = wind%density_m3*exp(a)
-      fans%minus_density_m3(j) = wind%density_m3*exp(b)
-      fans%plus_flux_m2_s(j) = fans%plus_density_m3(j)*(cs*(along + a))
-      fans%minus_flux_m2_s(j) = fans%minus_density_m3(j)*(cs*(along - b))
+      ! Keep the logarithms: u/cs_cold = M_parallel +/- R(ln(n/n0))
+      ! remains finite even if exp(ln(n/n0)) underflows at the limb.
+      call polytropic_fan_solve(cross*tangent_slope(x_r, y_r(j)) - along, tau, gamma, ln_p, r_p, sig_p)
+      call polytropic_fan_solve(cross*tangent_slope(x_r, -y_r(j)) + along, tau, gamma, ln_m, r_m, sig_m)
+      fans%plus_density_m3(j) = wind%density_m3*exp(ln_p)
+      fans%minus_density_m3(j) = wind%density_m3*exp(ln_m)
+      fans%plus_flux_m2_s(j) = fans%plus_density_m3(j)*(cs*(along + r_p))
+      fans%minus_flux_m2_s(j) = fans%minus_density_m3(j)*(cs*(along - r_m))
     end do
     status = SHEATH_OK
     message = ''

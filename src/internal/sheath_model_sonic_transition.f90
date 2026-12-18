@@ -1,12 +1,12 @@
 ! SPDX-License-Identifier: MIT
-!> Estimate of the finite field at the entrance to a cold-ion layer
+!> Estimate of the finite field at the entrance to a cold or polytropic ion layer
 !! on a curved, moving absorber. For the field-line experiment only.
 module sheath_model_sonic_transition
   use sheath_model_constants, only: dp, pi
   use sheath_model_quadrature, only: gauss_legendre_unit
   implicit none
   private
-  public :: sonic_field
+  public :: sonic_field, sonic_field_polytropic
 
   ! Non-oscillatory solution of u'' = u**2 - r followed from the fan
   ! (large positive r) to the first u=0. At large r,
@@ -69,5 +69,27 @@ contains
     end do
     field = exp((lo + hi)/2)*curvature**0.6_dp
   end function sonic_field
+
+  !> Polytropic generalization of sonic_field for local tau = T_i_edge / Te >= 0
+  !! and polytropic index gamma >= 1, with chi = e*Te/(m_i*d^2).
+  !! At the Bohm sonic point (1/chi = 1 + gamma*tau), the quadratic charge term
+  !! is alpha2 = 1 + 0.5*gamma*(gamma + 1)*tau, which rescales D'' = alpha2*D^2 - eps*z
+  !! onto u'' = u^2 - r with effective curvature alpha2*eps and effective chi_eff = chi/(1 - gamma*chi*tau).
+  pure real(dp) function sonic_field_polytropic(curvature, chi, tau, gamma) result(field)
+    real(dp), intent(in) :: curvature, chi, tau, gamma
+    real(dp) :: alpha2, denom, chi_eff
+    if (tau <= 0._dp) then
+      field = sonic_field(curvature, chi)
+      return
+    end if
+    alpha2 = 1._dp + 0.5_dp*gamma*(gamma + 1._dp)*tau
+    denom = 1._dp - gamma*chi*tau
+    if (denom <= 0._dp) then
+      chi_eff = 1._dp
+    else
+      chi_eff = min(1._dp, chi/denom)
+    end if
+    field = sonic_field(alpha2*curvature, chi_eff)/alpha2
+  end function sonic_field_polytropic
 
 end module sheath_model_sonic_transition
