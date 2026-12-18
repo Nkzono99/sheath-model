@@ -1,0 +1,2198 @@
+
+<!doctype html>
+<html lang="ja" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="天体表面や粒子シミュレータの上端面のプラズマシースを解く Fortran ライブラリと Python パッケージ">
+      
+      
+      
+        <link rel="canonical" href="https://nkzono99.github.io/sheath-model/model/wake/">
+      
+      
+        <link rel="prev" href="../field-line/">
+      
+      
+        <link rel="next" href="../zhao/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>後流の運動論と対向流 - sheath-model</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../stylesheets/sheath.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="blue-grey" data-md-color-accent="blue">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#後流の運動論と対向イオンビーム" class="md-skip">
+          コンテンツにスキップ
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="ヘッダー">
+    <a href="../.." title="sheath-model" class="md-header__button md-logo" aria-label="sheath-model" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            sheath-model
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              後流の運動論と対向流
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="blue-grey" data-md-color-accent="blue"  aria-label="ダークモードへ"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="ダークモードへ" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="blue-grey" data-md-color-accent="light-blue"  aria-label="ライトモードへ"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="ライトモードへ" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="検索" placeholder="検索" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="検索">
+        
+        <button type="reset" class="md-search__icon md-icon" title="クリア" aria-label="クリア" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            検索を初期化
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/Nkzono99/sheath-model" title="リポジトリへ" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    Nkzono99/sheath-model
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="ナビゲーション" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="sheath-model" class="md-nav__button md-logo" aria-label="sheath-model" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    sheath-model
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/Nkzono99/sheath-model" title="リポジトリへ" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    Nkzono99/sheath-model
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ホーム
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    導入と最初の計算
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    物理モデル
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3" id="__nav_3_label" tabindex="">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    物理モデル
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_2" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../steady/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    横流れモデル（既定）
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3_2" id="__nav_3_2_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    横流れモデル（既定）
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../steady/inner-layer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    内層
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../steady/exterior/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    外側
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../steady/at-wall/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    壁電位を指定した解
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../steady/checks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    存在の検査と時間発展
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../steady/geometry/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    斜め磁場と三次元の幾何
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_3" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../rarefaction/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    希薄波モデル
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3_3" id="__nav_3_3_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    希薄波モデル
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../rarefaction/wave/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    希薄波
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../rarefaction/sheath/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    シースと壁電位
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../rarefaction/night/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    夜側の電子と空間電荷制限
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../diurnal/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    昼夜の切り替え
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../field-line/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    磁力線移流
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    後流の運動論と対向流
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    後流の運動論と対向流
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="目次">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      目次
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#なぜ巨視的ウェイク計算と-1d-vlasov-ズームインを分けるのか" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        なぜ巨視的ウェイク計算と 1D Vlasov ズームインを分けるのか
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#1-全磁力線の運動論的移流solve_kinetic_lineと軌道逆追跡" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. 全磁力線の運動論的移流（solve_kinetic_line）と軌道逆追跡
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-開いた磁力線の電子到達閉包と冷イオン-2-流発展" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. 開いた磁力線の電子到達閉包と冷イオン 2 流発展
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-対向イオンビームの分散関係と-1d-vlasov-ズームイン" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. 対向イオンビームの分散関係と 1D Vlasov ズームイン
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="3. 対向イオンビームの分散関係と 1D Vlasov ズームイン">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#なぜ電子の-landau-共鳴が不安定性を起こすのかsolve_wake_beam_modes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        なぜ電子の Landau 共鳴が不安定性を起こすのか（solve_wake_beam_modes）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#1d-vlasov-ズームインsolve_wake_beam_vlasov" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1D Vlasov ズームイン（solve_wake_beam_vlasov）
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_7" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../zhao/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Zhao モデル
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3_7" id="__nav_3_7_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Zhao モデル
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../zhao/background-electrons/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    背景電子
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../zhao/ions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    イオン流体
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../zhao/emission/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    放出電子
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../zhao/potential-types/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    電位の形（Type A / B / C）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../zhao/closures/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    閉じ方と未知数
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../zhao/admissibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    物理解の判定条件
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../zhao/upstream-band/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ドリフトのある A/C と上流の帯
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_8" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../fixed/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    遠方固定モデル
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3_8" id="__nav_3_8_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    遠方固定モデル
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fixed/populations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    入力と粒子集団
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fixed/branch-criterion/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    局所的な分岐判定
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fixed/binned-emission/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    bin スペクトルの連続再構成
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fixed/finite-column/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    有限箱
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fixed/presheath/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    外側領域付きモデル
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fixed/replacement/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    置換則
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fixed/branches/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    外側領域付きモデルの枝
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fixed/at-wall/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    壁電位を指定した解
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../limits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    適用範囲と限界
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../interpretation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    仮定と解釈
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../conventions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    共通の規約
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../coupling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    粒子シミュレータとの結合
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../numerics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    数値解法と検証
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    図と計算例
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    リファレンス
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    リファレンス
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../fortran-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fortran API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../python-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="目次">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      目次
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#なぜ巨視的ウェイク計算と-1d-vlasov-ズームインを分けるのか" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        なぜ巨視的ウェイク計算と 1D Vlasov ズームインを分けるのか
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#1-全磁力線の運動論的移流solve_kinetic_lineと軌道逆追跡" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. 全磁力線の運動論的移流（solve_kinetic_line）と軌道逆追跡
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-開いた磁力線の電子到達閉包と冷イオン-2-流発展" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. 開いた磁力線の電子到達閉包と冷イオン 2 流発展
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-対向イオンビームの分散関係と-1d-vlasov-ズームイン" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. 対向イオンビームの分散関係と 1D Vlasov ズームイン
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="3. 対向イオンビームの分散関係と 1D Vlasov ズームイン">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#なぜ電子の-landau-共鳴が不安定性を起こすのかsolve_wake_beam_modes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        なぜ電子の Landau 共鳴が不安定性を起こすのか（solve_wake_beam_modes）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#1d-vlasov-ズームインsolve_wake_beam_vlasov" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1D Vlasov ズームイン（solve_wake_beam_vlasov）
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="後流の運動論と対向イオンビーム">後流の運動論と対向イオンビーム<a class="headerlink" href="#後流の運動論と対向イオンビーム" title="Permanent link">&para;</a></h1>
+<p><a id="wake-models"></a></p>
+<p><a href="../field-line/">磁力線移流</a>と同じ幾何（太陽風に垂直な一様磁場 <span class="arithmatex">\(\mathbf{B} \perp \mathbf{v}_{\rm sw}\)</span> と半径 <span class="arithmatex">\(R\)</span> の吸収円）で、磁力線が円の背後へ抜けた<strong>後流（ウェイク、<span class="arithmatex">\(X \ge 1\)</span>）</strong>の電位、電子の到達分布、両側から流れ込むイオン流の運動、および対向イオンビームが駆動する静電不安定性を調べる<strong>試験モデル群</strong>です。</p>
+<table>
+<thead>
+<tr>
+<th>調べたい物理と空間スケール</th>
+<th>使う計算</th>
+<th>解く方程式と特徴</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>風上（<span class="arithmatex">\(X = -1\)</span>）から後流（<span class="arithmatex">\(X &gt; 1\)</span>）までの磁力線全体の 1D-1V 運動論移流（月半径 <span class="arithmatex">\(R \sim 10^3\)</span> km スケール）</td>
+<td><code>solve_kinetic_line</code>、<code>trace_wake_electrons</code></td>
+<td>移動する吸収円の外で風電子・光電子・イオンの速度分布と Poisson 電場を同時に時間発展させる（および得られた電場履歴の中で電子軌道を逆追跡する）</td>
+</tr>
+<tr>
+<td>開いた磁力線（<span class="arithmatex">\(X \ge 1\)</span>）での電子の到達方向閉包と、共通電場中の冷イオン 2 流発展（<span class="arithmatex">\(0.01 R \sim R\)</span> スケール）</td>
+<td><code>wake_ion_fans</code>、<code>solve_wake_response</code>、<code>wake_continuity_flux</code>、<code>solve_arrival_wake</code>、<code>evolve_arrival_wake</code></td>
+<td>円に遮られずに届く電子の方向別閉包で電位を求め、上下（<span class="arithmatex">\(\pm Y\)</span>）から入る冷イオンのラグランジュ・シートを共通の電場で進める</td>
+</tr>
+<tr>
+<td>後流中心で出会う対向イオンビームの局所線形不安定性（波長 <span class="arithmatex">\(\sim 10^2\)</span> m〜数 km のデバイ長スケール）</td>
+<td><code>solve_wake_beam_modes</code></td>
+<td>等密度・逆向きドリフト <span class="arithmatex">\(\pm V_b\)</span> の温かいイオン 2 ビームと運動論的 Maxwell 電子の縦波誘電関数 <span class="arithmatex">\(\varepsilon_L(k, \omega) = 0\)</span> の遅いビームモードを追跡する</td>
+</tr>
+<tr>
+<td>対向イオンビーム不安定性の成長・イオン捕捉・非線形飽和（<strong>1D Vlasov ズームイン</strong>、数百 m〜数 km の周期箱）</td>
+<td><code>solve_wake_beam_vlasov</code></td>
+<td>巨視的ウェイク格子では分解できないサブ km の波長を局所周期箱に切り出し、1D-1V イオン Vlasov–Poisson 方程式（運動論的電子の Landau 共鳴応答付き）で非線形飽和まで時間積分する</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="なぜ巨視的ウェイク計算と-1d-vlasov-ズームインを分けるのか">なぜ巨視的ウェイク計算と 1D Vlasov ズームインを分けるのか<a class="headerlink" href="#なぜ巨視的ウェイク計算と-1d-vlasov-ズームインを分けるのか" title="Permanent link">&para;</a></h2>
+<p>磁力線が円の後端（<span class="arithmatex">\(X = 1\)</span>）を離れると、それまで円に遮られていた上側（<span class="arithmatex">\(+Y\)</span>）と下側（<span class="arithmatex">\(-Y\)</span>）のプラズマが磁力線に沿って中心軸（<span class="arithmatex">\(Y = 0\)</span>）へ吹き込み、<span class="arithmatex">\(X &gt; 1\)</span> で<strong>超音速の対向イオン流</strong>となってすれ違います。例えば月の標準太陽風（<span class="arithmatex">\(n_0 = 8.7\text{ cm}^{-3}\)</span>、<span class="arithmatex">\(T_e = 12\text{ eV}\)</span>、<span class="arithmatex">\(U = 468\text{ km/s}\)</span>）では、<span class="arithmatex">\(X = 4\)</span>（後流側へ <span class="arithmatex">\(3R\)</span>）の軸上で上下の陽子ビームが約 <span class="arithmatex">\(\pm 146\text{ km/s}\)</span>（イオン音速 <span class="arithmatex">\(c_s \simeq 33.9\text{ km/s}\)</span> の約 <span class="arithmatex">\(4.3\)</span> 倍）で対向し、全密度は上流の約 1.89 %（局所 Debye 長 <span class="arithmatex">\(\lambda_D \simeq 63.5\text{ m}\)</span>）になります。</p>
+<p>この対向イオン流が作る静電不安定波の最大成長波長は <strong>約 <span class="arithmatex">\(8.6\,\lambda_D \simeq 547\text{ m}\)</span></strong>（<span class="arithmatex">\(k\lambda_D \simeq 0.73\)</span>）です。一方、磁力線全体（<span class="arithmatex">\(\pm 25 R \sim \pm 4\times 10^4\text{ km}\)</span>）を追う巨視的ウェイク計算の格子幅は数十 km（軸付近を 10 倍細かく引き伸ばしても数 km）あり、波長 547 m の波とデバイ長スケールの位相空間渦をそのまま全領域で解像しようとすると格子数が <span class="arithmatex">\(10^5\)</span> を超えてしまいます。</p>
+<p>そこで本ライブラリでは、<strong>多段階（マルチスケール）の役割分担</strong>を採っています。</p>
+<ol>
+<li><strong>巨視的ウェイク（<code>prepare_field_line</code>、<code>solve_kinetic_line</code>、<code>solve_arrival_wake</code>、<code>evolve_arrival_wake</code>）</strong> で、月半径スケールの電位構造、電子の到達・捕捉、および各位置 <span class="arithmatex">\((X, Y)\)</span> での局所密度 <span class="arithmatex">\(n_{\rm loc}\)</span> と対向ビーム速度 <span class="arithmatex">\(\pm V_b\)</span> を求める。</li>
+<li><strong>局所分散関係（<code>solve_wake_beam_modes</code>）</strong> にその <span class="arithmatex">\((n_{\rm loc}, V_b, T_i)\)</span> を渡し、どの波数 <span class="arithmatex">\(k\lambda_D\)</span> が不安定になるか（あるいはイオン温度 <span class="arithmatex">\(T_i\)</span> による Landau 減衰で安定化されるか）を判定する。</li>
+<li><strong>1D Vlasov ズームイン（<code>solve_wake_beam_vlasov</code>）</strong> で、不安定な波長に合わせた数百 m〜数 km の局所周期箱（顕微鏡）を置き、波の指数成長から陽子ビームの位相空間捕捉（渦形成）による非線形電位飽和までを直接解く。</li>
+</ol>
+<hr />
+<p><a id="kinetic-wake-line"></a></p>
+<h2 id="1-全磁力線の運動論的移流solve_kinetic_lineと軌道逆追跡">1. 全磁力線の運動論的移流（<code>solve_kinetic_line</code>）と軌道逆追跡<a class="headerlink" href="#1-全磁力線の運動論的移流solve_kinetic_lineと軌道逆追跡" title="Permanent link">&para;</a></h2>
+<p><a href="../field-line/">磁力線移流</a>の <code>prepare_field_line</code> が準中性の線形モードを運ぶ半解析モデルであるのに対し、<code>solve_kinetic_line</code> は <span class="arithmatex">\(X = -1\)</span>（風上での接触開始）から任意の <span class="arithmatex">\(X &gt; 1\)</span> まで、半直線 <span class="arithmatex">\(Y \ge Y_0(X)\)</span> 上の 1D-1V 分布関数（風の電子、表面から出た光電子、イオンの 3 集団）と電場を運動論的に時間発展させます。</p>
+<ul>
+<li><strong>空間格子と移動境界</strong>　円に接している間（<span class="arithmatex">\(-1 &lt; X &lt; 1\)</span>）は交点 <span class="arithmatex">\(Y_0(X) = \sqrt{1 - X^2}\)</span> の上に引き伸ばし格子（初項 <code>first_height_r</code>、公比 <code>growth</code>、上限刻み <code>max_height_step_r</code>、外端 <code>extent_r</code>）を張り、<span class="arithmatex">\(X \ge 1\)</span> では対称軸 <span class="arithmatex">\(Y = 0\)</span> を反射境界（反対側 <span class="arithmatex">\(-Y\)</span> から軸を越えて入る粒子を <code>opposite_*</code> として区別）とします。軸近傍の電位勾配を細かく見る場合は <code>first_height_r</code> と <code>max_height_step_r</code> を小さく取ります。</li>
+<li><strong>未分解シースの浮遊フィルタ</strong>　デバイ長より粗い第一セルでも表面電流がつり合うよう、交点座標系での単調エネルギーフィルタとして浮遊壁電位 <code>surface_wall_potential_v</code> を推定します（電位の谷を持つ Type A シースの内部構造は分解しません。精密な内層には <code>solve_field_line_contacts</code> を使います）。</li>
+<li><strong>陰的電流補正と保存診断</strong>　大きな時間刻みでもプラズマ振動が暴走しないよう、セル面積と局所遮蔽長の比に応じた重みで弾道電流を陰的に緩和して電場を更新します。粒子総数の保存誤差 <code>max_inventory_error</code>、Gauss の法則の残差 <code>max_gauss_error</code>、電流残差 <code>max_current_error</code> を解ごとに確認してください。</li>
+<li><strong>電子軌道の逆追跡（<code>trace_wake_electrons</code>）</strong>　<code>solve_kinetic_line</code> などで得た電場履歴 <span class="arithmatex">\(E_\parallel(X, Y)\)</span> の中で、最終断面 <span class="arithmatex">\(X \ge 1\)</span> の指定位置・速度から電子の特性曲線を過去へたどり、円に遮られた軌道（<code>origin = 0</code>）と上流の <span class="arithmatex">\(\pm B\)</span> 側から届いた軌道（<code>origin = +1, -1</code>）およびその位相空間密度を独立に検算できます。</li>
+</ul>
+<hr />
+<p><a id="arrival-wake"></a></p>
+<h2 id="2-開いた磁力線の電子到達閉包と冷イオン-2-流発展">2. 開いた磁力線の電子到達閉包と冷イオン 2 流発展<a class="headerlink" href="#2-開いた磁力線の電子到達閉包と冷イオン-2-流発展" title="Permanent link">&para;</a></h2>
+<p><span class="arithmatex">\(X \ge 1\)</span> で開いた磁力線の上では、円による遮蔽（幾何学的な接線条件）が電子の到達できる速度範囲を制限します。</p>
+<ul>
+<li><strong>独立な冷イオン膨張扇（<code>wake_ion_fans</code>）</strong>　電場の相互作用を無視した先頭近似として、<span class="arithmatex">\(+B\)</span> 側と <span class="arithmatex">\(-B\)</span> 側の 2 つの単純波の密度と粒子流束を返します（磁場の傾き <code>tilt_rad</code> も指定可）。</li>
+<li><strong>固定イオン密度への静的電子応答（<code>solve_wake_response</code>）と連続の式の流束（<code>wake_continuity_flux</code>）</strong>　与えられたイオン密度に対する静止電子（Boltzmann、1 次元周辺 κ 分布、または打ち切り Maxwell 分布）の Poisson 解と、連続する <span class="arithmatex">\(X\)</span> 断面の密度変化から粒子数保存が要求する磁力線方向の面流束を返します。</li>
+<li><strong>方向別の電子到達閉包（<code>solve_arrival_wake</code>）</strong>　直線接線が定める到達下限速度と、減速電位による折り返しを組み合わせて <span class="arithmatex">\(Y \ge 0\)</span> 上の電位と方向別電子密度（軸へ向かう <code>inward</code>、手前で跳ね返った <code>reflected</code>、反対側 <span class="arithmatex">\(-B\)</span> から届いた <code>opposite</code>）を解きます。<code>potential_weighted=True</code> では、接線の移動速度を減速電位差で重み平均してランプ速度を見積もります。</li>
+<li><strong>共通電場中での冷イオン 2 流の時間発展（<code>evolve_arrival_wake</code>）</strong>　<span class="arithmatex">\(X = 1\)</span> から下流へ向けて、上下両側から入る冷たいイオンをラグランジュ・シートとして同じ電場（各ステップで <code>solve_arrival_wake</code> が更新）の中で進めます。<code>front_debye_ratio</code> で初期の希薄先端（<span class="arithmatex">\(\lambda_D / L_n\)</span> が閾値を超える部分）を切ることも、<code>solve_kinetic_line</code> の <span class="arithmatex">\(X = 1\)</span> 断面（<code>opening_density_m3</code>, <code>opening_velocity_mps</code>）を引き継ぐこともできます。シートの折り返し（多価流）が起きる位置は <code>first_fold_x_r</code> に記録されます。</li>
+</ul>
+<hr />
+<p><a id="wake-beam-vlasov"></a></p>
+<h2 id="3-対向イオンビームの分散関係と-1d-vlasov-ズームイン">3. 対向イオンビームの分散関係と 1D Vlasov ズームイン<a class="headerlink" href="#3-対向イオンビームの分散関係と-1d-vlasov-ズームイン" title="Permanent link">&para;</a></h2>
+<h3 id="なぜ電子の-landau-共鳴が不安定性を起こすのかsolve_wake_beam_modes">なぜ電子の Landau 共鳴が不安定性を起こすのか（<code>solve_wake_beam_modes</code>）<a class="headerlink" href="#なぜ電子の-landau-共鳴が不安定性を起こすのかsolve_wake_beam_modes" title="Permanent link">&para;</a></h3>
+<p>後流中心付近で密度 <span class="arithmatex">\(n_{\rm loc}/2\)</span> ずつ、速度 <span class="arithmatex">\(\pm V_b\)</span>、平行温度 <span class="arithmatex">\(T_i\)</span> を持つ 2 本の対称なイオンビームが、温度 <span class="arithmatex">\(T_e\)</span> の Maxwell 電子の中で出会う局所一様系を考えます。縦波の線形誘電関数は</p>
+<div class="arithmatex">\[
+\varepsilon_L(k, \omega) = 1 + \frac{1}{(k\lambda_D)^2}\left[
+  A\!\left(\frac{\omega}{\sqrt{2}\,k v_{te}}\right)
+  + \frac{T_e}{2T_i}\,A\!\left(\frac{\omega - k V_b}{\sqrt{2}\,k v_{ti}}\right)
+  + \frac{T_e}{2T_i}\,A\!\left(\frac{\omega + k V_b}{\sqrt{2}\,k v_{ti}}\right)
+\right] = 0
+\]</div>
+<p>（<span class="arithmatex">\(A(\zeta) = 1 + \zeta Z(\zeta)\)</span>、<span class="arithmatex">\(Z\)</span> はプラズマ分散関数、<span class="arithmatex">\(\lambda_D = \sqrt{\varepsilon_0 T_e / (e n_{\rm loc})}\)</span>）です。</p>
+<p>ここで重要な物理的性質があります。</p>
+<ul>
+<li><strong>断熱 Boltzmann 電子（<span class="arithmatex">\(A_e \to 1\)</span>、Landau 共鳴なし）の場合</strong>　ビーム速度が有効音速を上回る超音速対向流（<span class="arithmatex">\(V_b &gt; c_s / \sqrt{2}\)</span>、月後流の <span class="arithmatex">\(X = 4\)</span> では <span class="arithmatex">\(V_b \simeq 4.3\,c_s\)</span>）では、4 つの根はすべて実数になり、<strong>二流体（流体的な二流）不安定性は起きません</strong>。</li>
+<li><strong>運動論的電子（Landau 共鳴あり）の場合</strong>　右向きビーム（<span class="arithmatex">\(+V_b\)</span>）に乗った遅い音波モードは、実験室系で見ると位相速度 <span class="arithmatex">\(\omega_r / k \approx V_b - c_s/\sqrt{2} &gt; 0\)</span> を持つ<strong>負エネルギー波</strong>になります。この位相速度で運動する風の電子が Landau 共鳴（<span class="arithmatex">\(\mathrm{Im}\,A_e &gt; 0\)</span>）によって波からエネルギーを吸い取ると、負エネルギー波の振幅は逆に増大します（イオン・イオン二流の電子 Landau 駆動モード）。</li>
+<li><strong>イオン温度 <span class="arithmatex">\(T_i\)</span> による安定化</strong>　各イオンビームに熱広がり <span class="arithmatex">\(T_i\)</span> があると、ビーム自身のイオン Landau 減衰が競合します。月の <span class="arithmatex">\(X = 4\)</span> 条件（<span class="arithmatex">\(n_{\rm loc} = 0.0189\,n_0\)</span>、<span class="arithmatex">\(V_b = 146.22\text{ km/s}\)</span>、<span class="arithmatex">\(T_e = 12\text{ eV}\)</span>）では、冷たいビーム（<span class="arithmatex">\(T_i = 0\)</span>）で <span class="arithmatex">\(k\lambda_D \simeq 0.73\)</span>（波長 <strong>546.6 m</strong>）に最大成長率 <span class="arithmatex">\(\gamma \simeq +8.01\text{ s}^{-1}\)</span> を持ち、<span class="arithmatex">\(T_i = 0.25\text{ eV}\)</span> で <span class="arithmatex">\(+6.28\text{ s}^{-1}\)</span>、<span class="arithmatex">\(T_i \simeq 0.44\text{ eV}\)</span> 付近で成長率が 0 を横切り、<span class="arithmatex">\(T_i = 0.50\text{ eV}\)</span> では減衰（<span class="arithmatex">\(-2.37\text{ s}^{-1}\)</span>、安定）になります（<a href="https://github.com/Nkzono99/sheath-model/blob/main/examples/wake_beams.py">実行例 <code>examples/wake_beams.py</code></a>）。</li>
+</ul>
+<h3 id="1d-vlasov-ズームインsolve_wake_beam_vlasov">1D Vlasov ズームイン（<code>solve_wake_beam_vlasov</code>）<a class="headerlink" href="#1d-vlasov-ズームインsolve_wake_beam_vlasov" title="Permanent link">&para;</a></h3>
+<p>線形分散関係は「波が成長するか減衰するか」と「波長・成長率」を教えますが、「成長した波が何ボルトで頭打ち（飽和）になり、イオンビームをどう加熱・捕捉するか」は非線形計算でなければ分かりません。<code>solve_wake_beam_vlasov</code> は、指定した波数 <span class="arithmatex">\(k\lambda_D\)</span> の波長 <span class="arithmatex">\(\lambda = 2\pi\lambda_D / (k\lambda_D)\)</span> の整数倍（<code>wavelengths</code> 個、既定 1 波長）を周期箱 <span class="arithmatex">\(y \in [0, L)\)</span> として切り出し、イオンの 1D-1V Vlasov–Poisson 系を時間積分します。</p>
+<ol>
+<li><strong>半ラグランジュ法による高精度位相空間輸送</strong>　空間（周期境界）と速度に 6 点（5 次精度）の保存型 Lagrange 補間を用い、Strang 分割（半ステップ空間移流 → 電場加速 → 半ステップ空間移流）で数値粘性を抑えて微細な位相空間フィラメントを追跡します。</li>
+<li><strong>電子 Landau 共鳴を含むスペクトル Poisson 解法</strong>　<code>kinetic_electrons=True</code>（既定）では、各空間 Fourier モード <span class="arithmatex">\(m\)</span> の電位を、イオン密度擾乱と因果的 2 極 Hammett–Perkins Padé 電子応答（線形極限で Maxwell 電子の位相速度 <span class="arithmatex">\(\omega / k\)</span> における Landau 散逸を再現）から解きます。対照実験として <code>kinetic_electrons=False</code> を指定すると断熱 Boltzmann 電子応答になり、同じ超音速ビームで波が成長せず中立振動にとどまることを直接確認できます。</li>
+<li><strong>得られる診断量</strong>　基本モード振幅の指数適合から求めた実測成長率 <code>fitted_growth_rate_per_s</code> と振動数 <code>fitted_frequency_rad_s</code>（線形解 <code>solve_wake_beam_modes</code> と直接照合可能）、時間ごとの電位振幅 <code>potential_span_v</code>（最大値 <code>max_potential_span_v</code>）と静電場エネルギー密度 <code>field_energy_j_m3</code>、粒子数保存誤差 <code>mass_error</code>、および最終時刻の空間電位・密度とイオン位相空間分布 <code>final_ion_vdf_s_m4(y, v)</code> を返します。</li>
+</ol>
+<p>例えば上の <span class="arithmatex">\(X = 4\)</span>・<span class="arithmatex">\(k\lambda_D = 0.73\)</span>（1 波長 546.6 m、2 波長箱 1.093 km）・<span class="arithmatex">\(T_i = 0.10\text{ eV}\)</span> の不安定条件を <code>end_time_s = 1.6</code> 秒まで解くと、初期の微小擾乱が線形理論どおりの成長率（線形 <span class="arithmatex">\(\gamma = +7.62\text{ s}^{-1}\)</span>、Vlasov 実測 <span class="arithmatex">\(+7.43\text{ s}^{-1}\)</span>）で指数成長したのち、電位の山谷差が <strong>7.44 V</strong> に達し、遅いビームモードの位相速度のまわりに陽子捕捉渦（phase-space hole / vortex）を作って非線形飽和します。同じ条件で <code>kinetic_electrons=False</code>（断熱 Boltzmann 電子）にすると成長率は 0 となり、波は増幅しません。</p>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">sheath_model</span><span class="w"> </span><span class="kn">import</span> <span class="n">FieldLineWind</span><span class="p">,</span> <span class="n">solve_wake_beam_modes</span><span class="p">,</span> <span class="n">solve_wake_beam_vlasov</span>
+
+<span class="n">wind</span> <span class="o">=</span> <span class="n">FieldLineWind</span><span class="p">(</span><span class="mf">1737.4e3</span><span class="p">,</span> <span class="mf">8.7e6</span><span class="p">,</span> <span class="mf">12.0</span><span class="p">,</span> <span class="mf">468.0e3</span><span class="p">)</span>
+<span class="n">n_loc</span> <span class="o">=</span> <span class="mf">0.0189</span> <span class="o">*</span> <span class="n">wind</span><span class="o">.</span><span class="n">density_m3</span>
+<span class="n">v_beam</span> <span class="o">=</span> <span class="mf">146.22e3</span>
+
+<span class="n">linear</span> <span class="o">=</span> <span class="n">solve_wake_beam_modes</span><span class="p">(</span><span class="n">wind</span><span class="p">,</span> <span class="n">n_loc</span><span class="p">,</span> <span class="n">v_beam</span><span class="p">,</span> <span class="mf">0.10</span><span class="p">,</span> <span class="p">[</span><span class="mf">0.73</span><span class="p">])</span>
+<span class="n">zoom</span> <span class="o">=</span> <span class="n">solve_wake_beam_vlasov</span><span class="p">(</span><span class="n">wind</span><span class="p">,</span> <span class="n">n_loc</span><span class="p">,</span> <span class="n">v_beam</span><span class="p">,</span> <span class="mf">0.10</span><span class="p">,</span> <span class="mf">0.73</span><span class="p">,</span> <span class="n">end_time_s</span><span class="o">=</span><span class="mf">1.6</span><span class="p">,</span> <span class="n">wavelengths</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"linear gamma = </span><span class="si">{</span><span class="n">linear</span><span class="o">.</span><span class="n">growth_rate_per_s</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="si">:</span><span class="s2">+.2f</span><span class="si">}</span><span class="s2"> /s, Vlasov fit = </span><span class="si">{</span><span class="n">zoom</span><span class="o">.</span><span class="n">fitted_growth_rate_per_s</span><span class="si">:</span><span class="s2">+.2f</span><span class="si">}</span><span class="s2"> /s"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"wavelength = </span><span class="si">{</span><span class="n">zoom</span><span class="o">.</span><span class="n">wavelength_m</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2"> m, saturation delta_phi = </span><span class="si">{</span><span class="n">zoom</span><span class="o">.</span><span class="n">max_potential_span_v</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> V"</span><span class="p">)</span>
+</code></pre></div>
+<p><a href="../../fortran-api/#field-line">Fortran API</a> ／ <a href="../../python-api/#field-line">Python API</a> ／ <a href="https://github.com/Nkzono99/sheath-model/blob/main/examples/wake_beams.py">実行例 <code>examples/wake_beams.py</code></a>・<a href="https://github.com/Nkzono99/sheath-model/blob/main/examples/kinetic_wake.py"><code>examples/kinetic_wake.py</code></a>・<a href="https://github.com/Nkzono99/sheath-model/blob/main/examples/arrival_wake.py"><code>examples/arrival_wake.py</code></a></p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  ページトップへ戻る
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="フッター" >
+        
+          
+          <a href="../field-line/" class="md-footer__link md-footer__link--prev" aria-label="前: 磁力線移流">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                前
+              </span>
+              <div class="md-ellipsis">
+                磁力線移流
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../zhao/" class="md-footer__link md-footer__link--next" aria-label="次: Zhao モデル（半無限・無衝突シース）">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                次
+              </span>
+              <div class="md-ellipsis">
+                Zhao モデル（半無限・無衝突シース）
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.sections", "navigation.indexes", "navigation.top", "navigation.footer", "toc.follow", "content.code.copy"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "\u30b3\u30d4\u30fc\u3057\u307e\u3057\u305f", "clipboard.copy": "\u30af\u30ea\u30c3\u30d7\u30dc\u30fc\u30c9\u3078\u30b3\u30d4\u30fc", "search.result.more.one": "\u3053\u306e\u30da\u30fc\u30b8\u5185\u306b\u3082\u30461\u4ef6\u898b\u3064\u304b\u308a\u307e\u3057\u305f", "search.result.more.other": "\u3053\u306e\u30da\u30fc\u30b8\u5185\u306b\u3042\u3068#\u4ef6\u898b\u3064\u304b\u308a\u307e\u3057\u305f", "search.result.none": "\u4f55\u3082\u898b\u3064\u304b\u308a\u307e\u305b\u3093\u3067\u3057\u305f", "search.result.one": "1\u4ef6\u898b\u3064\u304b\u308a\u307e\u3057\u305f", "search.result.other": "#\u4ef6\u898b\u3064\u304b\u308a\u307e\u3057\u305f", "search.result.placeholder": "\u691c\u7d22\u30ad\u30fc\u30ef\u30fc\u30c9\u3092\u5165\u529b\u3057\u3066\u304f\u3060\u3055\u3044", "search.result.term.missing": "\u691c\u7d22\u306b\u542b\u307e\u308c\u306a\u3044", "select.version": "\u30d0\u30fc\u30b8\u30e7\u30f3\u5207\u308a\u66ff\u3048"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../../javascripts/mathjax.js"></script>
+      
+        <script src="https://unpkg.com/mathjax@3/es5/tex-mml-chtml.js"></script>
+      
+        <script src="../../javascripts/sheath-widgets.js"></script>
+      
+    
+  </body>
+</html>
