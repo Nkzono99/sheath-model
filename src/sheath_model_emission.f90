@@ -27,9 +27,12 @@ module sheath_model_emission
   end type rarefaction_secondaries
 
   !> Outward boundary distribution: analytic Maxwellian or piecewise constant dGamma/dK.
-  !! Construct with maxwellian_emission, binned_emission or lambertian_emission.
+  !! Construct with maxwellian_emission, binned_emission or lambertian_emission; the components are not part of the API.
+  !! They are public, and the types that hold a source declare it without an initializer, because Intel Fortran
+  !! (ifort 2021.10, ifx 2023.2 to 2025.3) rejects a structure constructor of an enclosing type that omits a source with
+  !! private components, and never deallocates the edges and fluxes of a component that has an explicit initializer when
+  !! a local variable holding it goes out of scope (one spectrum leaked per evaluation).
   type :: emission_source
-    private
     logical :: binned = .false.
     real(dp) :: density_m3 = 0.0_dp
     real(dp) :: temperature_ev = 2.2_dp
@@ -43,8 +46,7 @@ module sheath_model_emission
     procedure :: mean_normal_energy
   end type
 
-  !> Immutable zero-emission default for opaque sources nested in physical inputs.
-  !! Explicit component initialization keeps enclosing constructors portable across compilers.
+  !> Immutable zero-emission source, the default of every source nested in a physical input.
   type(emission_source), parameter, public :: DEFAULT_EMISSION = emission_source()
 
   !> Defaults of log_energy_edges: [0, 1 meV) followed by 24 log bins per decade over 6 decades to 1 keV.

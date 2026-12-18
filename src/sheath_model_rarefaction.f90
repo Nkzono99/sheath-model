@@ -41,7 +41,7 @@ module sheath_model_rarefaction
   !! Maxwellians or kappa distributions (kappa above 1.5) without drift.
   type :: rarefaction_input
     type(reservoir_electrons), allocatable :: electrons(:)
-    type(emission_source) :: emission = DEFAULT_EMISSION
+    type(emission_source) :: emission
     type(rarefaction_secondaries) :: secondaries
     real(dp) :: ion_speed_mps = 0.0_dp
     real(dp) :: ion_temperature_ev = 0.0_dp
@@ -85,7 +85,7 @@ module sheath_model_rarefaction
   ! temperature, beta = B(kappa - 1/2, 1/2) and floor_flux, its flux through wall_v at unit normalization
   ! over sqrt(2 e / m_e). The secondaries pass wall_v as a half Maxwellian of density secondary_half.
   type :: electron_state
-    type(emission_source) :: source = DEFAULT_EMISSION
+    type(emission_source) :: source
     real(dp) :: electron_mass_kg = electron_mass
     real(dp), allocatable :: density(:), temperature(:), flux_speed(:), kappa(:), spread(:), beta(:)
     real(dp), allocatable :: floor_flux(:)
