@@ -185,7 +185,7 @@ def compute_2d_fields(shape=(520, 620)):
             )
             y_coords[i] = sl.y_r
             phi_arr[i] = sl.background_v + sl.mode_v
-            ni_arr[i] = (sl.ion_density_m3 + sl.opposite_density_m3) / DENSITY_M3
+            ni_arr[i] = sl.ion_density_m3 / DENSITY_M3  # total of both ion streams
             nph_arr[i] = sl.photo_density_m3 / DENSITY_M3
         return y_coords, phi_arr, ni_arr, nph_arr
 
@@ -266,7 +266,7 @@ def compute_2d_fields(shape=(520, 620)):
         "x_r": 2.0,
         "y_min_r": float(sl_w2.y_r[i_min]),
         "phi_min_v": float(w2_phi[i_min]),
-        "ni_min_ratio": float((sl_w2.ion_density_m3[i_min] + sl_w2.opposite_density_m3[i_min]) / DENSITY_M3),
+        "ni_min_ratio": float(sl_w2.ion_density_m3[i_min] / DENSITY_M3),
     }
     return px_vals * RADIUS_KM, py_vals * RADIUS_KM, phi_grid, ni_grid, nph_grid, wake_info
 
