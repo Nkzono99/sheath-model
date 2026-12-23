@@ -248,6 +248,21 @@ program test_steady_matching
           'plane root reproduces the surface field')
       if (i == 1) call near(plane%electron_path_minimum_v, direct%minimum_potential_v, 1e-6_dp, &
           'plane below the valley keeps it')
+      ! Following the surface and the plane root of a nearby reservoir gives the same plane.
+      associate (moved => reservoir)
+        moved%ion_entry_speed_mps = 0.999_dp*400e3_dp
+        moved%electrons = [maxwellian_electrons(20e6_dp, 12.0_dp, moved%ion_entry_speed_mps)]
+        call other%initialize_from_wall(moved, solver, height, status, message)
+        call ok('surface of a nearby reservoir')
+        moved%ion_entry_speed_mps = 400e3_dp
+        moved%electrons = [maxwellian_electrons(20e6_dp, 12.0_dp, 400e3_dp)]
+      end associate
+      call restored%initialize_from_wall(reservoir, solver, height, status, message, start=other)
+      call ok('initialize_from_wall from a nearby reservoir')
+      after = restored%conditions()
+      call check(after%branch == plane%branch, 'followed surface keeps the branch')
+      call near(after%plane_potential_v, plane%plane_potential_v, 1e-6_dp, 'followed surface potential')
+      call near(after%electron_inward_flux_m2_s, plane%electron_inward_flux_m2_s, 1e-6_dp, 'followed surface inward flux')
     end associate
   end do
   call iteration%initialize_from_wall(reservoir, solver, 1e5_dp, status, message)

@@ -140,6 +140,8 @@ module sheath_model_fixed_matching
     type(finite_column_result) :: column
     type(presheath_result) :: presheath
     type(inner_layer) :: steady
+    !> Layer of the surface below the plane, from initialize_from_wall with a cross-flow closure; empty otherwise.
+    type(inner_layer) :: surface
     type(rarefaction_sheath) :: wave
     type(fixed_reservoir_matching_conditions) :: matching
     integer(i32) :: solves = 0_i32
@@ -779,8 +781,9 @@ contains
   !! plane lies in the inner layer of the surface root, and the electrons that turn below the plane come from its
   !! edge distribution. In the rarefaction closure the plane lies in the Debye sheath below the edge of the wave,
   !! which has no finite height: the sheath is sampled to within 1e-4 of the wall-to-edge voltage span.
+  !! start is as for initialize; the surface root is followed only when start also came from initialize_from_wall.
   subroutine initialize_from_wall(self, reservoir, solver_in, plane_height_m, status, message, initial_order, &
-      potential_tolerance_v)
+      potential_tolerance_v, start)
     class(fixed_reservoir_matching_iteration), intent(out) :: self
     type(fixed_reservoir_input), intent(in) :: reservoir
     type(fixed_reservoir_solver), intent(in) :: solver_in
@@ -790,10 +793,11 @@ contains
     character(len=*), intent(out) :: message
     character(len=*), intent(in), optional :: initial_order
     real(dp), intent(in), optional :: potential_tolerance_v
+    type(fixed_reservoir_matching_iteration), intent(in), optional :: start
     type(fixed_reservoir_solver) :: surface_solver
     type(finite_column_result) :: column
     type(presheath_result) :: presheath
-    type(inner_layer) :: steady
+    type(inner_layer) :: steady, near
     type(rarefaction_sheath) :: wave
     type(rarefaction_input) :: wind
     type(rarefaction_profile) :: sheath
@@ -828,8 +832,9 @@ contains
       call default_order(surface_solver, reservoir, order, status, message)
       if (status /= SHEATH_OK) return
     end if
+    if (present(start)) near = start%surface
     call solve_in_order(surface_solver, reservoir, order, no_seed, .false., column, presheath, steady, wave, surface, &
-        status, message)
+        status, message, near)
     if (status /= SHEATH_OK) then
       message = 'Surface solve: '//trim(message)
       return
@@ -880,8 +885,9 @@ contains
     if (status /= SHEATH_OK) return
 
     self%solver = solver
+    if (present(start)) near = start%steady
     call solve_in_order(solver, self%reservoir, branch, presheath%seed, trim(branch) == 'B_out', self%column, &
-        self%presheath, self%steady, self%wave, self%matching, status, message)
+        self%presheath, self%steady, self%wave, self%matching, status, message, near)
     if (status /= SHEATH_OK) then
       message = 'Plane solve: '//trim(message)
       self%matching = empty
@@ -896,6 +902,7 @@ contains
       self%matching = empty
       return
     end if
+    if (crossflow_closure(solver%closure)) self%surface = steady
     self%current = self%matching%branch
     self%solves = 1_i32
     self%change = 0.0_dp
