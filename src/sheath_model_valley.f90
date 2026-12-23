@@ -79,6 +79,9 @@ module sheath_model_valley
     logical :: reduced_wind = .false.
     real(dp) :: start_a, start_b
     real(dp), allocatable :: start_shift(:)
+    ! Nodes and weights of the nearby layer that start_shift belongs to (follow); not allocated for the shift of
+    ! predict_contact, whose panels coincide with those of m.
+    real(dp), allocatable :: start_speed(:), start_weight(:)
     ! (cs_cold / ion entry speed)^2 inside an accelerating layer, zero for frozen ions.
     real(dp) :: ion_response = 0
     ! Polytropic ion temperature ratio T_i_edge / Te and polytropic index gamma >= 1.
@@ -98,6 +101,8 @@ module sheath_model_valley
   end type trial
 
   integer, parameter :: intervals = 128, predictor_order = 6
+  ! Quadrature orders of the two grids that must agree. The second one is that of the returned layer.
+  integer, parameter :: grid_orders(2) = [12, 16]
 
   ! The dark C solution is independent of density when expressed in
   ! local units. Save the Poisson integral on the entire Simpson grid,
@@ -219,13 +224,18 @@ contains
   !! incoming modes, on which solve_crossflow_sphere and solve_crossflow_disk
   !! build their exterior. A root cannot establish existence of the
   !! exterior profile or its stability.
-  subroutine solve_crossflow_layer(input, result, status, message, exterior, secondaries)
+  !! start is a layer of a nearby input, such as the previous step of a
+  !! slowly moving sun. Both grids first follow its root (branch A or C,
+  !! same exterior) and make every test on the result; when that fails, the
+  !! search runs as without start. Another layer only costs that attempt.
+  subroutine solve_crossflow_layer(input, result, status, message, exterior, secondaries, start)
     type(fixed_reservoir_input), intent(in) :: input
     type(inner_layer), intent(out) :: result
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
     character(len=*), intent(in), optional :: exterior
     type(crossflow_secondaries), intent(in), optional :: secondaries
+    type(inner_layer), intent(in), optional :: start
     type(valley_model) :: m
     logical :: linear
     linear = .false.
@@ -235,15 +245,16 @@ contains
       if (trim(exterior) /= 'nonlinear' .and. trim(exterior) /= 'linear') return
       linear = trim(exterior) == 'linear'
     end if
-    call fit_valley(input, linear, m, result, status, message, secondaries)
+    call fit_valley(input, linear, m, result, status, message, secondaries, start=start)
   end subroutine solve_crossflow_layer
 
   subroutine fit_valley(input, linear_exterior, m, result, status, message, secondaries, line_mobile_ions, line_field, &
-      actions, mobile_ions)
+      actions, mobile_ions, start)
     type(crossflow_secondaries), intent(in), optional :: secondaries
     type(dark_action), optional, intent(out) :: actions(2)
     logical, intent(in), optional :: line_mobile_ions, mobile_ions
     real(dp), intent(in), optional :: line_field
+    type(inner_layer), intent(in), optional :: start
     type(fixed_reservoir_input), intent(in) :: input
     logical, intent(in) :: linear_exterior
     type(valley_model), intent(out) :: m
@@ -345,9 +356,11 @@ contains
     ! is below one electron temperature. Near a vanishing reflected
     ! beam the two full solves start independently.
     if (m%line_contact .and. m%drift < sqrt(2._dp)) call predict_contact(m)
+    if (present(start) .and. .not. m%line_contact) call follow(m, start)
     call both(.false.)
     if (allocated(m%start_shift)) then
       deallocate (m%start_shift)
+      if (allocated(m%start_speed)) deallocate (m%start_speed, m%start_weight)
       if (status /= SHEATH_OK) call both(.false.)
     end if
     if (status /= SHEATH_OK .and. allocated(original_tail)) then
@@ -410,7 +423,7 @@ contains
       integer :: k
       logical :: together
       models = m
-      models%order = [12, 16]
+      models%order = grid_orders
       ! A small barrier is particularly sensitive to velocity quadrature.
       if (m%reduced_wind) models%order = [20, 24]
       m%order = models(2)%order
@@ -826,6 +839,72 @@ contains
     end do
   end subroutine
 
+  !> Start both grids from the root of a nearby layer: its barriers and the shift of its incident speeds. The layer
+  !! is not used when its grid is not that of a returned A or C layer with the same exterior.
+  subroutine follow(m, start)
+    type(valley_model), intent(inout) :: m
+    type(inner_layer), intent(in) :: start
+    integer, parameter :: order = grid_orders(2)
+    real(dp) :: x(order), w(order)
+    integer :: i, n
+    if (start%branch /= 'A' .and. start%branch /= 'C') return
+    if (trim(start%exterior) /= trim(merge('linear   ', 'nonlinear', m%linear_exterior))) return
+    if (.not. (allocated(start%inward_speed_mps) .and. allocated(start%speed_weights_mps) .and. &
+        allocated(start%wind_inward_speed_mps))) return
+    n = size(start%inward_speed_mps)
+    if (n < order .or. mod(n, order) /= 0) return
+    if (size(start%speed_weights_mps) /= n .or. size(start%wind_inward_speed_mps) /= n) return
+    if (.not. all(ieee_is_finite(start%wind_inward_speed_mps))) return
+    call gauss_legendre_unit(order, x, w)
+    do i = 0, n - order, order
+      associate (panel => start%speed_weights_mps(i + 1:i + order))
+        if (.not. all(abs(panel - w*sum(panel)) <= 1.e-8_dp*sum(panel))) return
+      end associate
+    end do
+    m%start_a = (start%wall_potential_v - start%minimum_potential_v)/m%temp
+    m%start_b = sqrt(max(0.0_dp, 2*(start%edge_potential_v - start%minimum_potential_v)/m%temp))
+    if (.not. (m%start_a >= 0 .and. m%start_b > 0)) return
+    m%start_speed = start%inward_speed_mps/m%v0
+    m%start_weight = start%speed_weights_mps/m%v0
+    m%start_shift = (start%wind_inward_speed_mps - start%inward_speed_mps)/m%v0
+  end subroutine follow
+
+  !> The shift of the followed layer at ascending speeds u, from the polynomial through the Gauss nodes of the panel
+  !! that holds each speed. The panels need not be those of the new grid.
+  function followed_shift(m, u) result(value)
+    type(valley_model), intent(in) :: m
+    real(dp), intent(in) :: u(:)
+    integer, parameter :: order = grid_orders(2)
+    real(dp) :: value(size(u))
+    real(dp) :: x(order), w(order), bary(order), distance(order), upper
+    integer :: i, k, last
+    call gauss_legendre_unit(order, x, w)
+    bary = sqrt(w*x*(1 - x))
+    bary(2 :: 2) = -bary(2 :: 2)
+    k = 0
+    last = size(m%start_speed) - order
+    upper = panel_end(k)
+    do i = 1, size(u)
+      do while (u(i) > upper .and. k < last)
+        k = k + order
+        upper = panel_end(k)
+      end do
+      distance = u(i) - m%start_speed(k + 1:k + order)
+      if (any(distance == 0)) then
+        value(i) = m%start_shift(k + minloc(abs(distance), dim=1))
+      else
+        value(i) = sum(bary/distance*m%start_shift(k + 1:k + order))/sum(bary/distance)
+      end if
+    end do
+
+  contains
+
+    pure real(dp) function panel_end(offset)
+      integer, intent(in) :: offset
+      panel_end = m%start_speed(offset + order) + (1 - x(order))*m%start_weight(offset + order)/w(order)
+    end function panel_end
+  end function followed_shift
+
   !> The panels in u/b below the barrier and u-b above it coincide.
   !! Transfer each panel polynomial to the new Gauss nodes separately.
   function refine_shift(coarse, order) result(value)
@@ -1075,7 +1154,9 @@ contains
     wall_minimum = a <= 0
     converged = .false.
     call panels([b*m%inner, b + m%tail], m%order, u, w)
-    if (present(prediction)) then
+    if (allocated(m%start_speed)) then
+      start = followed_shift(m, u)
+    else if (present(prediction)) then
       start = refine_shift(prediction, m%order)
     else if (present(seed_u) .and. present(seed_shift)) then
       start = interpolate(seed_u, seed_shift, u)
@@ -1089,7 +1170,7 @@ contains
     end if
     n = size(x)
     allocate (r(n + 1), rp(n + 1), rm(n + 1), jac(n + 1, n), h(n), scale(n), step(n))
-    direct = m%line_contact .and. m%drift < sqrt(2._dp)
+    direct = m%line_contact .and. m%drift < sqrt(2._dp) .or. allocated(m%start_speed)
     if (.not. direct) allocate (normal(n, n), jt(n, n + 1))
     call evaluate(m, x, wall_minimum, s, r, jac)
     do iter = 1, 24

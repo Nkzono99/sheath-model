@@ -18,6 +18,7 @@
    - [横流れモデルの面の条件](#steady-coupling)
    - [希薄波モデルの面の条件](#rarefaction-coupling)
    - [表面の解から始める](#fixed-init-from-wall)
+   - [前の解から始める](#fixed-start)
    - [方式 B（壁電位を指定した候補）](#fixed-combined)
 8. [MPI での運用と利用側の責務](#mpi-での使い方)
 
@@ -393,7 +394,7 @@ fpm run --example fixed_matching_plane -- presheath
 - **入ってくる電子**：外側の電場を受けて変わった端の分布から入ります。遠方の Maxwell 分布の半分ではありません。条件の `exterior_inward_energy_edges_ev` と `exterior_inward_flux_m2_s` がその表で、障壁（谷）の速さが bin の境界になっています。位置 $`\phi_{\mathrm{loc}}`$ に届くのは $`E \ge K_{\mathrm{acc},e} = -\min(\phi_{\mathrm{loc}}, \phi_{\mathrm{path}})`$ の電子で（`plane_electron_access_energy_ev`。横流れモデルでは 0 V で切らない）、到達流束 `plane_electron_inward_flux_m2_s` は表のうちこのエネルギー以上の和です（境界をまたぐ bin は $`E`$ について一様として按分）。注入では、この範囲の bin を流束に比例して選び、bin の中で $`E`$ を一様に取り、法線エネルギー $`K = E + \phi_{\mathrm{loc}}`$ で入れます。
 - **出ていく電子**：置換がないので、[第 3 節](#粒子の注入反射除去) と同じ 2 区分です（`plane_electron_reflection_threshold_ev` は `plane_electron_escape_threshold_ev` に等しい）。
 - **枝**：1 つの放出源に返す零電流の根は 1 つ（受理された最初の根）です。`'crossflow'` では `A`、`B`、`C` のどれか、`'crossflow_linear'` では `A` か `C` です。`branch` は `'auto'`（既定）とこれらの枝名を受け付け、枝を明示して根が違う枝なら `SHEATH_NO_PHYSICAL_SOLUTION` です。閉じ方にない枝名は `SHEATH_INVALID_ARGUMENT` です。
-- **Type B の根**：風が冷たいと、面が最高電位で端へ単調に下がる `B` になります（[Type B](model/steady/inner-layer.md#steady-type-b)）。経路の最低電位は端の電位で、面電場は正です。面を出た放出電子のうち、面と端の電位差を越えたものは抜けた電子として除去します。その一部は外側で向きを変えて戻ってきますが、戻ってきた電子は入ってくる電子の表の最も低い bin に入っているので、注入・反射・除去の手順は `A`・`C` と同じです。零電流は、表の全流束（風の電子と戻ってきた放出電子）と、抜けた放出電子・イオンの流束でつり合います。`A` と `B` の境のすぐ近くでは、戻る電子のない `B`（表は風の電子だけ。[形の判定](model/steady/inner-layer.md#steady-branch-decision)）が根になります。根を 1 回解く時間は、どの枝でも 0.3〜2 s です（release・1 コア）。
+- **Type B の根**：風が冷たいと、面が最高電位で端へ単調に下がる `B` になります（[Type B](model/steady/inner-layer.md#steady-type-b)）。経路の最低電位は端の電位で、面電場は正です。面を出た放出電子のうち、面と端の電位差を越えたものは抜けた電子として除去します。その一部は外側で向きを変えて戻ってきますが、戻ってきた電子は入ってくる電子の表の最も低い bin に入っているので、注入・反射・除去の手順は `A`・`C` と同じです。零電流は、表の全流束（風の電子と戻ってきた放出電子）と、抜けた放出電子・イオンの流束でつり合います。`A` と `B` の境のすぐ近くでは、戻る電子のない `B`（表は風の電子だけ。[形の判定](model/steady/inner-layer.md#steady-branch-decision)）が根になります。根を最初から 1 回解く時間は、条件によって 0.1〜2 s です（release・1 コア）。上流条件が少しずつ変わる計算では、[前の解から始める](#fixed-start) と短くなります。
 - **解けない入力**：`'crossflow'` の Type B は、風が冷たい側に解ける下限があり（[Type B の制約](model/steady/inner-layer.md#steady-type-b)）、`'crossflow_linear'` には Type B がありません。そこでは `SHEATH_NO_PHYSICAL_SOLUTION` か `SHEATH_NUMERICAL_FAILURE` です。遠方の風は中性・電流 0 の Maxwell 成分の和である必要があります（[適用範囲](model/steady/index.md#steady-limits)）。
 - **面電位を指定した候補**：零電流の根は面電位を 1 つに決めます。面電位を指定した候補が要る方式 B では、`matching_states_at` が、零電流解の外側を固定したまま内層だけを指定した電位で解いた状態を返します（[方式 B](#fixed-combined)）。Type B の根の外側は固定できないので、根が `B` になる条件では方式 A（零電流の根への反復）を使います。
 
@@ -456,6 +457,7 @@ end if
 
 型束縛手続きと失敗時の扱いは [第 5 節](#外部解を更新する) と同じです（`initialize(reservoir, solver, ...)`、`read_state(unit, reservoir, solver, ...)`）。
 
+- **`start`**：上流条件を少しずつ変えて初期化し直すときに、前の反復を渡せます（[前の解から始める](#fixed-start)）。
 - **`branch`**：`'auto'`（既定）または閉じ方の枝の 1 つ。明示した枝だけを試します。横流れモデルと希薄波モデルは放出源ごとに 1 回解き、根の枝を確かめます。
 - **初回の試行順（`auto`）**：`initial_order` に枝名を空白区切りで渡せます（例：`'B_out B_nw A C'`）。省略時は、有限箱では `solve_finite_column` の既定の探索（0 V で全放出が脱出するなら `C`、そうでなければ `B` の単調解を試し、箱の高さに届かなければ谷のある `A`）、外側領域では `solve_presheath` の `'auto'` と同じ順（[試す順](model/fixed/branches.md#presheath-branches)）です。
 - **更新**：現在の枝を先頭に、それと連続につながる枝を次に試し、残りを続けます。負の面では `A`（谷が面の上）と `C`（面が最低点）は $`E(H^+) = 0`$ でつながる 1 つの零電流の族なので、負の面の `A` は `C` を、`C` は `A`（外側領域では次に `B_nw`）を 2 番目に試します。fold 端の `B_out` は前回の解の `seed` から解き始め、それで収束しなければ初期値なしで解き直します。
@@ -470,7 +472,7 @@ end if
 
 ```fortran
 call outer%initialize_from_wall(reservoir, solver, plane_height_m, status, message &
-    [, initial_order, potential_tolerance_v])
+    [, initial_order, potential_tolerance_v, start])
 ```
 
 | 引数 | 意味 |
@@ -480,6 +482,7 @@ call outer%initialize_from_wall(reservoir, solver, plane_height_m, status, messa
 | `plane_height_m` | 表面から面までの高さ [m]（正）。外側領域付きモデルでは表面の解の無衝突シースの中（`sheath_z_m` の範囲内）、横流れモデルでは内層の中（`layer%z_m` の範囲内）、希薄波モデルでは表面のシースの標本（壁と端の電位差の $`10^{-4}`$ 倍まで端に近づく高さ）の中にある必要がある |
 | `initial_order` | 表面からの解の試行順（`initialize` と同じ） |
 | `potential_tolerance_v` | 面の零電流根と表面の解の面電位の許容差 [V]（既定 `1e-3`） |
+| `start` | 近い上流条件で初期化した反復（[前の解から始める](#fixed-start)） |
 
 1. 表面の放出源で、表面から零電流解を解く。
 2. その解の面での電位 $`\phi_H`$・電場と、表面から面までの最低電位を求める。
@@ -495,6 +498,26 @@ call outer%initialize_from_wall(reservoir, solver, plane_height_m, status, messa
 - 外側領域と置換されて戻る電子の表（`replaced_return_*`。谷が正の `A`、`B_out`、`B_nw`）は、表面の解と同じものになります。置換された電子は面を下向きに通って表面へ吸収され、面を再び上向きには横切りません。
 - 失敗した場合（表面の解・面の解が得られない、面がシースの外、根が一致しない）は初期化されません（`conditions()%valid` が偽）。
 - 計算時間の目安（release・1 コア）：有限箱（`column_points = 2049`、遠方 10 eV・面 8.5 m の例）で約 0.9 s です。外側領域は表面と面の零電流解を 1 回ずつ解くので、その 2 回分かかります（枝ごとの時間は [ソルバーの目安](fortran-api.md#fixed-reservoir-solver)）。どの枝も解を持たない窓では、全枝の失敗を待つ分だけ長くなります。
+
+<a id="fixed-start"></a>
+
+### 前の解から始める（`start`）
+
+太陽の高度が少しずつ変わる計算のように、上流条件を変えながら `initialize` か `initialize_from_wall` を繰り返すときは、直前の反復を `start` に渡せます。横流れモデルの閉じ方では、その根から反復を始めるので、決まった初期値から探すより短い時間で解けます。
+
+```fortran
+type(fixed_reservoir_matching_iteration) :: outer, next
+! outer は前の上流条件で初期化した反復。reservoir を新しい条件に替えてから
+call next%initialize(reservoir, solver, status, message, start=outer)
+if (status == SHEATH_OK) outer = next
+```
+
+- **受理の条件は同じ**：`start` は反復の初期値だけを決めます。求積の次数の一致やプロファイルの検査は、`start` がないときと同じです。前の根から始めて受理されなければ、`start` がないときと同じ探索をします。遠い条件の解を渡しても、その試行の分だけ時間が延びるだけです。
+- **使われる条件**：前の根が Type A か C で、閉じ方の端の条件が同じときです。`initialize_from_wall` では、表面の根と面の根の両方が前の解から始まります（表面の根は、`start` も `initialize_from_wall` で初期化したものであるとき）。希薄波モデルと遠方固定モデルでは使いません。
+- **結果の違い**：根は許容差の範囲で一致しますが、`start` の有無で bit 単位には一致しません。複数の根がある条件では、前の根に続く根が返ることがあります。
+- **同じ変数は渡せません**：`start` と初期化する反復には別の変数を使います。
+- **`update` と `read_state`**：`start` を取りません。放出源だけの更新と checkpoint からの復元は、いつも決まった初期値から解きます。
+- 計算時間の例（太陽高度 30〜31° を 0.01° ずつ、release・1 コア）：`initialize` は 66 ms が 11 ms、`initialize_from_wall` は 126 ms が 22 ms になります。
 
 <a id="fixed-combined"></a>
 
