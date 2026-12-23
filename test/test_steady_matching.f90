@@ -44,6 +44,27 @@ program test_steady_matching
   call near(before%emitted_escape_flux_m2_s, direct%escaping_flux_m2_s, 1e-9_dp, 'escape over the valley')
   call check(before%plane_field_v_m > 0.0_dp, 'A field points away from the wall')
   call plane_checks(before, 'default')
+  ! An iteration of a nearby reservoir leads to the same conditions, and one that was never solved to the same bits.
+  call other%initialize(reservoir, solver, status, message, start=restored)
+  call ok('start without a solution')
+  plane = other%conditions()
+  call near(plane%plane_potential_v, before%plane_potential_v, 0.0_dp, 'start without a solution')
+  associate (moved => reservoir)
+    moved%ion_entry_speed_mps = 0.999_dp*400e3_dp
+    moved%electrons = [maxwellian_electrons(20e6_dp, 12.0_dp, moved%ion_entry_speed_mps)]
+    call other%initialize(moved, solver, status, message)
+    call ok('nearby reservoir')
+    moved%ion_entry_speed_mps = 400e3_dp
+    moved%electrons = [maxwellian_electrons(20e6_dp, 12.0_dp, 400e3_dp)]
+  end associate
+  call restored%initialize(reservoir, solver, status, message, start=other)
+  call ok('initialize from a nearby reservoir')
+  plane = restored%conditions()
+  call plane_checks(plane, 'followed')
+  call check(trim(plane%branch) == 'A' .and. restored%accepted_solves() == 1, 'followed root')
+  call near(plane%plane_potential_v, before%plane_potential_v, 1e-7_dp, 'followed plane potential')
+  call near(plane%plane_field_v_m, before%plane_field_v_m, 1e-7_dp, 'followed plane field')
+  call near(plane%electron_inward_flux_m2_s, before%electron_inward_flux_m2_s, 1e-7_dp, 'followed inward flux')
   ! The deprecated keyword solves the same closure and reports its current name.
   solver%closure = 'steady'
   call other%initialize(reservoir, solver, status, message)

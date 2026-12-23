@@ -219,7 +219,73 @@ program test_valley
       [235, 903, 5153], 2.84_dp, -3.95012944_dp, -5.44350868_dp)
   call check_beam([5107200, 776000, 11600], [11.18_dp, 53.64_dp, 1.03_dp], &
       [302, 809, 4699], 3.74_dp, -3.21651047_dp, -5.53449415_dp)
+  call check_start()
 contains
+  !> A start changes the way to the root, not the root: from the layer of a slightly moved sun, from a layer of the
+  !! other branch, and from layers that cannot be followed.
+  subroutine check_start()
+    type(fixed_reservoir_input) :: day
+    type(inner_layer) :: fresh(2), near(2), followed, unusable
+    character(len=9), parameter :: exteriors(2) = ['nonlinear', 'linear   ']
+    ! The weaker emission of the second case leaves no valley.
+    real(dp), parameter :: elevation(2) = [60.0_dp, 25.0_dp], emission(2) = [64.e6_dp, 4.e6_dp]
+    integer :: i, j
+    do j = 1, 2
+      do i = 1, 2
+        call sunlit(day, elevation(i) + 0.05_dp, emission(i))
+        call solve_crossflow_layer(day, near(i), status, message, exterior=exteriors(j))
+        if (status /= SHEATH_OK) error stop 'nearby layer'
+        call sunlit(day, elevation(i), emission(i))
+        call solve_crossflow_layer(day, fresh(i), status, message, exterior=exteriors(j))
+        if (status /= SHEATH_OK .or. fresh(i)%branch /= merge('A', 'C', i == 1)) error stop 'layer without start'
+        call solve_crossflow_layer(day, followed, status, message, exterior=exteriors(j), start=near(i))
+        call same(fresh(i), followed, 'nearby start')
+        if (abs(near(i)%wall_potential_v - fresh(i)%wall_potential_v) < 1.e-3_dp) error stop 'start is not the solution'
+      end do
+      do i = 1, 2
+        call sunlit(day, elevation(i), emission(i))
+        call solve_crossflow_layer(day, followed, status, message, exterior=exteriors(j), start=near(3 - i))
+        call same(fresh(i), followed, 'start of the other branch')
+      end do
+      ! The search is that without a start when there is nothing to follow.
+      do i = 1, 3
+        unusable = near(1)
+        if (i == 1) unusable%speed_weights_mps(3) = 2*unusable%speed_weights_mps(3)
+        if (i == 2) unusable%exterior = exteriors(3 - j)
+        if (i == 3) deallocate (unusable%wind_inward_speed_mps)
+        call sunlit(day, elevation(1), emission(1))
+        call solve_crossflow_layer(day, followed, status, message, exterior=exteriors(j), start=unusable)
+        if (status /= SHEATH_OK .or. followed%wall_potential_v /= fresh(1)%wall_potential_v) error stop 'unusable start'
+      end do
+    end do
+  end subroutine check_start
+
+  subroutine sunlit(day, degrees, zenith_density)
+    type(fixed_reservoir_input), intent(inout) :: day
+    real(dp), intent(in) :: degrees, zenith_density
+    real(dp) :: sine
+    sine = sin(degrees*acos(-1.0_dp)/180)
+    day%ion_density_m3 = 5.e6_dp
+    day%ion_entry_speed_mps = 400.e3_dp*sine
+    day%ion_temperature_ev = 10.0_dp
+    day%electrons = [maxwellian_electrons(5.e6_dp, 10.0_dp, 400.e3_dp*sine)]
+    day%emission = maxwellian_emission(zenith_density*sine, 2.2_dp)
+  end subroutine sunlit
+
+  subroutine same(a, b, what)
+    type(inner_layer), intent(in) :: a, b
+    character(len=*), intent(in) :: what
+    if (status /= SHEATH_OK) error stop what
+    if (a%branch /= b%branch) error stop what//': branch'
+    if (abs(a%wall_potential_v - b%wall_potential_v) > 1.e-6_dp) error stop what//': wall'
+    if (abs(a%edge_potential_v - b%edge_potential_v) > 1.e-6_dp) error stop what//': edge'
+    if (abs(a%minimum_potential_v - b%minimum_potential_v) > 1.e-6_dp) error stop what//': minimum'
+    if (abs(a%electric_field_v_m(1) - b%electric_field_v_m(1)) > 1.e-6_dp*abs(a%electric_field_v_m(1))) &
+        error stop what//': wall field'
+    if (maxval(abs(a%inward_vdf_s_m4 - b%inward_vdf_s_m4)) > 1.e-6_dp*maxval(a%inward_vdf_s_m4)) &
+        error stop what//': incident distribution'
+  end subroutine same
+
   subroutine check_layer()
     real(dp), parameter :: eps0 = 8.8541878128e-12_dp
     real(dp) :: y, photo, area, potential, dz

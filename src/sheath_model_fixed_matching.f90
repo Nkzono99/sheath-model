@@ -631,12 +631,13 @@ contains
 
   !> The zero-current inner layer of solver%closure: crossflow has the nonlinear edge condition, crossflow_linear the
   !! linear exterior.
-  subroutine solve_crossflow(solver, input, root, status, message)
+  subroutine solve_crossflow(solver, input, root, status, message, start)
     type(fixed_reservoir_solver), intent(in) :: solver
     type(fixed_reservoir_input), intent(in) :: input
     type(inner_layer), intent(out) :: root
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
+    type(inner_layer), intent(in), optional :: start
     type(fixed_reservoir_input) :: expanded
     type(crossflow_secondaries) :: sec
     character(len=9) :: exterior
@@ -646,9 +647,9 @@ contains
     if (input%secondaries%peak_yield > 0.0_dp) then
       sec = crossflow_secondaries(input%secondaries%peak_yield, input%secondaries%peak_energy_ev, &
           input%secondaries%temperature_ev, 0.0_dp)
-      call solve_crossflow_layer(expanded, root, status, message, exterior=exterior, secondaries=sec)
+      call solve_crossflow_layer(expanded, root, status, message, exterior=exterior, secondaries=sec, start=start)
     else
-      call solve_crossflow_layer(expanded, root, status, message, exterior=exterior)
+      call solve_crossflow_layer(expanded, root, status, message, exterior=exterior, start=start)
     end if
   end subroutine solve_crossflow
 
@@ -720,8 +721,10 @@ contains
   !! signed and may be below the sound speed, and the electron drifts are not used.
   !! initial_order lists branches separated by spaces for auto; the default is the column's monotone-first search
   !! or, for the presheath, the order of presheath_branch_order (that of solve_presheath with branch auto). A cross-flow
-  !! closure solves once and accepts its root when it is in the order.
-  subroutine initialize(self, reservoir, solver_in, status, message, branch, initial_order)
+  !! closure solves once and accepts its root when it is in the order. start is an iteration of a nearby reservoir,
+  !! such as the previous step of a slowly moving sun, and must not be self: a cross-flow closure first follows its
+  !! root (solve_crossflow_layer) and searches as without start when that fails. The other closures do not use it.
+  subroutine initialize(self, reservoir, solver_in, status, message, branch, initial_order, start)
     class(fixed_reservoir_matching_iteration), intent(out) :: self
     type(fixed_reservoir_input), intent(in) :: reservoir
     type(fixed_reservoir_solver), intent(in) :: solver_in
@@ -729,8 +732,10 @@ contains
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
     character(len=*), intent(in), optional :: branch, initial_order
+    type(fixed_reservoir_matching_iteration), intent(in), optional :: start
     character(len=64) :: order
     type(outer_well_seed) :: no_seed
+    type(inner_layer) :: near
 
     solver = current_closure(solver_in)
     self%reservoir = reservoir
@@ -751,8 +756,9 @@ contains
       call default_order(self%solver, self%reservoir, order, status, message)
       if (status /= SHEATH_OK) return
     end if
+    if (present(start)) near = start%steady
     call solve_in_order(self%solver, self%reservoir, order, no_seed, .false., self%column, self%presheath, &
-        self%steady, self%wave, self%matching, status, message)
+        self%steady, self%wave, self%matching, status, message, near)
     if (status /= SHEATH_OK) return
     self%current = self%matching%branch
     self%solves = 1_i32
@@ -1182,7 +1188,7 @@ contains
   !> Try branches in order and return the first root with valid conditions. A cross-flow closure and the rarefaction
   !! closure solve once and accept the root when auto or its branch is in the order.
   subroutine solve_in_order(solver, input, order, seed, use_seed, column, presheath, steady, wave, matching, status, &
-      message)
+      message, near)
     type(fixed_reservoir_solver), intent(in) :: solver
     type(fixed_reservoir_input), intent(in) :: input
     character(len=*), intent(in) :: order
@@ -1195,6 +1201,8 @@ contains
     type(fixed_reservoir_matching_conditions), intent(out) :: matching
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
+    !> Root of a nearby cross-flow input, followed first.
+    type(inner_layer), intent(in), optional :: near
     type(fixed_reservoir_matching_conditions) :: empty
     type(rarefaction_input) :: wind
     character(len=5) :: words(8)
@@ -1206,7 +1214,7 @@ contains
     status = SHEATH_NUMERICAL_FAILURE
     if (crossflow_closure(solver%closure) .or. trim(solver%closure) == 'rarefaction') then
       if (crossflow_closure(solver%closure)) then
-        call solve_crossflow(solver, input, steady, status, message)
+        call solve_crossflow(solver, input, steady, status, message, near)
         if (status == SHEATH_OK) call evaluate_matching_conditions(input, steady, matching, status, message)
       else
         call rarefaction_wind(input, wind, status, message)
