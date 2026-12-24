@@ -530,7 +530,8 @@ contains
       v%emission = maxwellian_emission(0._dp, input%photo_temperature_ev)
     end if
     field_unit = sqrt(qe*p%density_m3*input%electron_temperature_ev/eps0)
-    call field_line_modes(v, o, status, message, p%transition /= 'frozen', -p%edge_field_v_m/field_unit, actions)
+    call field_line_modes(v, o, status, message, p%transition /= 'frozen', -p%edge_field_v_m/field_unit, actions, &
+        reflection=input%reflection)
     if (status /= SHEATH_OK) then
       if (p%transition == 'poisson' .and. tail_flux(b_e, 0._dp) <= 1.e-4_dp*sqrt(2*pi)*b_e .and. &
           p%source_flux_m2_s <= 1.e-6_dp*p%ion_flux_m2_s) then
@@ -542,8 +543,8 @@ contains
       call check_width(input, p, l%z_m(size(l%z_m)), status, message)
       if (status /= SHEATH_OK) return
       cut = 2*qe*(l%edge_potential_v - l%minimum_potential_v)/input%electron_mass_kg
-      p%electron_flux_m2_s = s*sum(l%inward_speed_mps*l%inward_vdf_s_m4*l%speed_weights_mps, &
-          mask=l%inward_speed_mps**2 >= cut)
+      p%electron_flux_m2_s = s*(sum(l%inward_speed_mps*l%inward_vdf_s_m4*l%speed_weights_mps, &
+          mask=l%inward_speed_mps**2 >= cut) - l%reflected_flux_m2_s)
       p%escaping_flux_m2_s = s*l%escaping_flux_m2_s
       p%edge_v = p%background_v + l%edge_potential_v
       p%minimum_v = p%background_v + l%minimum_potential_v
@@ -571,6 +572,7 @@ contains
       o%outward_speed_mps = [sqrt(qe*input%electron_temperature_ev/input%electron_mass_kg)]
       o%outward_weights_mps = 2._dp*o%outward_speed_mps
       o%outward_vdf_s_m4 = [0._dp]
+      o%reflected_vdf_s_m4 = [0._dp]
       o%mode_voltage_v = [0._dp]
       allocate (o%layer%z_m(2), o%layer%potential_v(2), o%layer%electric_field_v_m(2), &
           o%layer%electron_density_m3(2), o%layer%emitted_electron_density_m3(2))
@@ -833,8 +835,10 @@ contains
     allocate (s%edge(0:n), s%slope(n), s%area(2, n), s%tail(2, n + 1), s%moment(2, 0:n))
     s%area(1, :) = o%mode_voltage_v
     cut = 2*qe*(o%layer%edge_potential_v - o%layer%minimum_potential_v)/input%electron_mass_kg
-    ! Below cut the outward distribution is the reflected wind.
-    s%area(2, :) = merge(o%outward_weights_mps*o%outward_vdf_s_m4/input%density_m3, 0._dp, o%outward_speed_mps**2 >= cut)
+    ! Below cut the outward distribution is the wind the valley turns back; above it, the wind electrons a
+    ! reflecting surface sent back are not part of the photoelectron tracer.
+    s%area(2, :) = merge(o%outward_weights_mps*(o%outward_vdf_s_m4 - o%reflected_vdf_s_m4)/input%density_m3, 0._dp, &
+        o%outward_speed_mps**2 >= cut)
     s%edge(0) = 0
     s%moment(:, 0) = 0
     s%tail(:, n + 1) = 0

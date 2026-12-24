@@ -9,7 +9,7 @@ module sheath_model_crossflow_emission
   use sheath_model_quadrature, only: gauss_legendre_unit
   implicit none
   private
-  public :: crossflow_secondaries, crossflow_emission, impact_flux
+  public :: crossflow_secondaries, crossflow_reflection, crossflow_emission, impact_flux
 
   !> A positive perpendicular temperature is common to the incoming wind; zero gives each
   !! incoming Maxwellian component its own isotropic temperature. No transverse bulk energy.
@@ -18,6 +18,18 @@ module sheath_model_crossflow_emission
     real(dp) :: perpendicular_temperature_ev = 0.0_dp
   contains
     procedure :: valid
+  end type
+
+  !> Fraction of the wind electrons striking the wall that leave it again with the same normal energy,
+  !! tabulated against that energy at the wall. Between the tabulated energies the fraction is a monotone
+  !! cubic with zero slope at both ends; outside them it keeps the end values. One entry is a constant
+  !! fraction and an unallocated table an absorbing wall.
+  type :: crossflow_reflection
+    real(dp), allocatable :: energy_ev(:), fraction(:)
+  contains
+    procedure :: valid => valid_reflection
+    procedure :: active
+    procedure :: at
   end type
 
   type, extends(fixed_emission) :: crossflow_emission
@@ -38,6 +50,72 @@ contains
     valid = all(ieee_is_finite([self%peak_yield, self%peak_energy_ev, self%temperature_ev, &
         self%perpendicular_temperature_ev])) .and. min(self%peak_yield, self%perpendicular_temperature_ev) >= 0 &
         .and. min(self%peak_energy_ev, self%temperature_ev) > 0
+  end function
+
+  pure logical function active(self)
+    class(crossflow_reflection), intent(in) :: self
+    active = .false.
+    if (allocated(self%fraction)) active = any(self%fraction > 0)
+  end function
+
+  pure logical function valid_reflection(self) result(valid)
+    class(crossflow_reflection), intent(in) :: self
+    integer :: n
+    valid = allocated(self%energy_ev) .eqv. allocated(self%fraction)
+    if (.not. valid .or. .not. allocated(self%fraction)) return
+    n = size(self%fraction)
+    valid = n > 0 .and. size(self%energy_ev) == n
+    if (.not. valid) return
+    valid = all(ieee_is_finite(self%energy_ev)) .and. all(ieee_is_finite(self%fraction))
+    if (.not. valid) return
+    valid = self%energy_ev(1) >= 0 .and. all(self%energy_ev(2:) > self%energy_ev(:n - 1)) .and. &
+        minval(self%fraction) >= 0 .and. maxval(self%fraction) <= 1
+  end function
+
+  !> Reflected fraction at wall normal energy energy [eV].
+  elemental real(dp) function at(self, energy) result(value)
+    class(crossflow_reflection), intent(in) :: self
+    real(dp), intent(in) :: energy
+    real(dp) :: h, t, d(2)
+    integer :: i, j, n
+    value = 0
+    if (.not. allocated(self%fraction)) return
+    n = size(self%fraction)
+    associate (x => self%energy_ev, y => self%fraction)
+      if (energy <= x(1)) then
+        value = y(1)
+      else if (energy >= x(n)) then
+        value = y(n)
+      else
+        i = 1
+        j = n
+        do while (j - i > 1)
+          if (x((i + j)/2) <= energy) then
+            i = (i + j)/2
+          else
+            j = (i + j)/2
+          end if
+        end do
+        d = [knot_slope(x, y, i), knot_slope(x, y, j)]
+        h = x(j) - x(i)
+        t = (energy - x(i))/h
+        value = y(i)*(1 + 2*t)*(1 - t)**2 + y(j)*t*t*(3 - 2*t) + h*t*(1 - t)*(d(1)*(1 - t) - d(2)*t)
+      end if
+    end associate
+  end function
+
+  ! Fritsch-Carlson slope at knot i: the weighted harmonic mean of the two secants where they agree in sign.
+  pure real(dp) function knot_slope(x, y, i) result(d)
+    real(dp), intent(in) :: x(:), y(:)
+    integer, intent(in) :: i
+    real(dp) :: left, right, hl, hr
+    d = 0
+    if (i == 1 .or. i == size(x)) return
+    hl = x(i) - x(i - 1)
+    hr = x(i + 1) - x(i)
+    left = (y(i) - y(i - 1))/hl
+    right = (y(i + 1) - y(i))/hr
+    if (left*right > 0) d = 3*(hl + hr)/((2*hr + hl)/left + (hr + 2*hl)/right)
   end function
 
   pure real(dp) function tail_temperature(self) result(t)

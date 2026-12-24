@@ -12,6 +12,7 @@ module sheath_model_field_line
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   use sheath_model_constants, only: dp, i32, pi, qe, electron_mass, proton_mass
   use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT
+  use sheath_model_crossflow_emission, only: crossflow_reflection
   implicit none
   private
   public :: validate_field_wind, validate_field_line, validate_oblique_cone
@@ -40,6 +41,9 @@ module sheath_model_field_line
     real(dp) :: zenith_photo_flux_m2_s = 0, photo_temperature_ev = 2.2_dp
     real(dp) :: ion_mass_kg = proton_mass, electron_mass_kg = electron_mass
     real(dp) :: ion_temperature_ev = 0.0_dp, ion_polytropic_index = 1.0_dp
+    ! Fraction of the wind electrons striking the surface that it sends back along the field with their
+    ! energy, against that energy in the frame of the contact. Not allocated: an absorbing surface.
+    type(crossflow_reflection) :: reflection
   end type field_line_input
 
 contains
@@ -222,6 +226,8 @@ contains
       message = 'Expected nonnegative ion_temperature_ev and ion_polytropic_index >= 1.'
       if (.not. ieee_is_finite(w%ion_temperature_ev) .or. w%ion_temperature_ev < 0._dp) return
       if (.not. ieee_is_finite(w%ion_polytropic_index) .or. w%ion_polytropic_index < 1._dp) return
+      message = 'Surface reflection requires increasing energies >= 0 and fractions between 0 and 1.'
+      if (.not. w%reflection%valid()) return
     end associate
     status = SHEATH_OK
     message = ''

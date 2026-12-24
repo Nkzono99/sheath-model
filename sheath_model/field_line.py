@@ -9,6 +9,7 @@ import numpy as np
 
 from ._constants import ME, MP
 from ._native import _Sink, _collect, bind, error_ptr, vec
+from .valley import WallReflection
 
 
 @dataclass(frozen=True)
@@ -25,6 +26,9 @@ class FieldLineWind:
     electron_mass_kg: float = ME
     ion_temperature_ev: float = 0.0
     ion_polytropic_index: float = 1.0
+    # Fraction of the wind electrons striking the surface that it sends back along the field with their
+    # energy, against that energy in the frame of the contact. None is an absorbing surface.
+    reflection: WallReflection | None = None
 
 
 @dataclass(frozen=True)
@@ -226,7 +230,16 @@ def _params(wind):
     return np.array([wind.radius_m, wind.density_m3, wind.electron_temperature_ev, wind.speed_mps,
                      wind.zenith_photo_flux_m2_s, wind.photo_temperature_ev,
                      wind.ion_mass_kg, wind.electron_mass_kg,
-                     wind.ion_temperature_ev, wind.ion_polytropic_index], dtype=float)
+                     wind.ion_temperature_ev, wind.ion_polytropic_index,
+                     *_reflection(getattr(wind, "reflection", None))], dtype=float)
+
+
+def _reflection(law):
+    if law is None:
+        return (0.,)
+    if not isinstance(law, WallReflection):
+        raise ValueError("expected WallReflection or None")
+    return (float(len(law.fraction)), *law.energy_ev, *law.fraction)
 
 
 def _contact(transition, data):

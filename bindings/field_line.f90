@@ -10,10 +10,15 @@ module field_line_bindings
 
 contains
 
+  ! p: ten scalars of field_line_input, then the number n of entries of the surface reflection table, its n
+  ! energies and its n fractions.
   function wind(p)
-    real(c_double), intent(in) :: p(10)
+    real(c_double), intent(in) :: p(*)
     type(field_line_input) :: wind
+    integer :: n
     wind = field_line_input(p(1), p(2), p(3), p(4), p(5), p(6), p(7), p(8), p(9), p(10))
+    n = nint(p(11))
+    if (n > 0) wind%reflection = crossflow_reflection(p(12:11 + n), p(12 + n:11 + 2*n))
   end function
 
   subroutine send_contact(c, code, send)
@@ -84,7 +89,7 @@ contains
   subroutine sm_field_line_contacts(error, params, n, x, bins, mode, profile, single, cone, side, send) bind(c)
     type(error_info), intent(out) :: error
     integer(c_int), value :: n, bins, mode, side
-    real(c_double), intent(in) :: params(10), x(n)
+    real(c_double), intent(in) :: params(*), x(n)
     real(c_double), value :: cone
     logical(c_bool), value :: profile, single
     procedure(sink) :: send
@@ -129,7 +134,7 @@ contains
 
   subroutine sm_prepare_field_line(error, params, panels, bins, mode, partial, cone, send, owner) bind(c)
     type(error_info), intent(out) :: error
-    real(c_double), intent(in) :: params(10)
+    real(c_double), intent(in) :: params(*)
     real(c_double), value :: cone
     integer(c_int), value :: panels, bins, mode
     logical(c_bool), value :: partial
@@ -204,7 +209,7 @@ contains
 
   subroutine sm_field_line_boundary(error, params, x, bins, mode, cone, side, with_gyro, send) bind(c)
     type(error_info), intent(out) :: error
-    real(c_double), intent(in) :: params(10)
+    real(c_double), intent(in) :: params(*)
     real(c_double), value :: x, cone
     integer(c_int), value :: bins, mode, side
     logical(c_bool), value :: with_gyro
@@ -226,7 +231,7 @@ contains
   subroutine sm_field_line_wake_boundary(error, params, cone, side, x, n, y_r, bg_v, mode_v, ne_m3, &
       cell_index, bins, send) bind(c)
     type(error_info), intent(out) :: error
-    real(c_double), intent(in) :: params(10), y_r(n), bg_v(n), mode_v(n), ne_m3(n)
+    real(c_double), intent(in) :: params(*), y_r(n), bg_v(n), mode_v(n), ne_m3(n)
     real(c_double), value :: cone, x
     integer(c_int), value :: side, n, cell_index, bins
     procedure(sink) :: send
@@ -261,7 +266,7 @@ contains
   subroutine sm_wake_response(error, p, n, faces, ions, symmetric, kappa, cutoff, send) bind(c)
     type(error_info), intent(out) :: error
     integer(c_int), value :: n
-    real(c_double), intent(in) :: p(10), faces(n + 1), ions(n)
+    real(c_double), intent(in) :: p(*), faces(n + 1), ions(n)
     logical(c_bool), value :: symmetric
     real(c_double), value :: kappa, cutoff
     procedure(sink) :: send
@@ -279,7 +284,7 @@ contains
   subroutine sm_wake_ion_fans(error, p, x, n, y, tilt, send) bind(c)
     type(error_info), intent(out) :: error
     integer(c_int), value :: n
-    real(c_double), intent(in) :: p(10), y(n)
+    real(c_double), intent(in) :: p(*), y(n)
     real(c_double), value :: x, tilt
     procedure(sink) :: send
     type(wake_ion_fan_result) :: fans
@@ -315,7 +320,7 @@ contains
     integer(c_int), value :: n, nv, order
     logical(c_bool), value :: supplied, weighted
     real(c_double), value :: x
-    real(c_double), intent(in) :: p(10), faces(n + 1), ions(*), edges(*)
+    real(c_double), intent(in) :: p(*), faces(n + 1), ions(*), edges(*)
     procedure(sink) :: send
     type(arrival_wake_result) :: r
     real(dp), allocatable :: ion_density(:), velocity_edges(:)
@@ -344,7 +349,7 @@ contains
     integer(c_int), value :: nx, n, sub, order, passes
     logical(c_bool), value :: weighted, finite_front, supplied, allow_folds
     real(c_double), value :: step, ratio
-    real(c_double), intent(in) :: p(10), x(nx), faces(n + 1), density(*), velocity(*)
+    real(c_double), intent(in) :: p(*), x(nx), faces(n + 1), density(*), velocity(*)
     procedure(sink) :: send
     type(arrival_evolution) :: r
     real(dp), allocatable :: front, initial_density(:), initial_velocity(:)
@@ -383,7 +388,7 @@ contains
     type(error_info), intent(out) :: error
     integer(c_int), value :: nx, ny, ns, nv
     real(c_double), value :: step
-    real(c_double), intent(in) :: p(10), x(nx), grid(ny, nx), field(ny, nx), y(ns), v(nv)
+    real(c_double), intent(in) :: p(*), x(nx), grid(ny, nx), field(ny, nx), y(ns), v(nv)
     procedure(sink) :: send
     type(wake_trace_result) :: r
     integer(i32) :: status
@@ -402,7 +407,7 @@ contains
     type(error_info), intent(out) :: error
     integer(c_int), value :: n
     real(c_double), value :: density, speed, temp
-    real(c_double), intent(in) :: p(10), k(n)
+    real(c_double), intent(in) :: p(*), k(n)
     procedure(sink) :: send
     type(wake_beam_modes) :: r
     integer(i32) :: status
@@ -418,7 +423,7 @@ contains
 
   subroutine sm_wake_beam_vlasov(error, p, density, speed, temp, k_val, end_t, seed, ny, nv, nw, nsnap, kinetic, send) bind(c)
     type(error_info), intent(out) :: error
-    real(c_double), intent(in) :: p(10)
+    real(c_double), intent(in) :: p(*)
     real(c_double), value :: density, speed, temp, k_val, end_t, seed
     integer(c_int), value :: ny, nv, nw, nsnap
     logical(c_bool), value :: kinetic
@@ -449,7 +454,7 @@ contains
   subroutine sm_kinetic_line(error, p, n, x, bins, opts, sonic, moving, send) bind(c)
     type(error_info), intent(out) :: error
     integer(c_int), value :: n, bins
-    real(c_double), intent(in) :: p(10), x(n), opts(10)
+    real(c_double), intent(in) :: p(*), x(n), opts(10)
     logical(c_bool), value :: sonic, moving
     procedure(sink) :: send
     type(kinetic_line_options) :: o
