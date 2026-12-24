@@ -12,7 +12,7 @@ module sheath_model_advected_modes
   use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT, SHEATH_NUMERICAL_FAILURE, SHEATH_NO_PHYSICAL_SOLUTION
   use sheath_model_field_line, only: field_line_input, validate_field_line, validate_oblique_cone, &
       boltzmann, boltzmann_full, polytropic_sound_speed_ratio, polytropic_fan_solve, &
-      polytropic_fan_head_x, polytropic_fan_head_y, polytropic_fan_state, polytropic_debye_ratio
+      polytropic_fan_head_x, polytropic_fan_head_y, polytropic_fan_state, polytropic_debye_ratio, gl8_x, gl8_w
   use sheath_model_ions, only: polytropic_ion_density_ratio
   use sheath_model_reservoir, only: fixed_reservoir_input, maxwellian_electrons
   use sheath_model_emission, only: emission_source, binned_emission, maxwellian_emission
@@ -41,6 +41,9 @@ module sheath_model_advected_modes
     real(dp) :: ion_flux_m2_s, source_flux_m2_s, escaping_flux_m2_s, electron_flux_m2_s
     real(dp) :: cone_angle_deg = 90._dp, solar_elevation_deg = 0._dp, magnetic_tilt_rad = 0._dp
     real(dp) :: ion_temperature_ev = 0._dp
+    ! With a shadow table the wall, the minimum and the branch are those of the lit part, the fluxes and the
+    ! edge are means over the surface, and these are the unlit share and its own edge and wall.
+    real(dp) :: shadow_fraction = 0._dp, shadow_edge_v = 0._dp, shadow_wall_v = 0._dp
     integer(i32) :: side = 1_i32
     character :: branch = ''
     logical :: thin = .false., resolved = .false.
@@ -58,8 +61,14 @@ module sheath_model_advected_modes
 
   !> Normalized speeds u/C in the moving frame (C = U sin(theta_B)). Row 1 transports
   !! mode voltage in V. Row 2 is a separate ballistic photoelectron tracer in units n0.
-  type :: spectrum
+  type :: ladder
     real(dp), allocatable :: edge(:), slope(:), area(:, :), tail(:, :), moment(:, :)
+  end type
+
+  !> What one contact launches. The unlit part of a rough surface has its own speeds; both ladders then
+  !! carry their share of the surface in the areas.
+  type :: spectrum
+    type(ladder) :: lit, unlit
   end type
 
   type :: dark_reference
@@ -191,6 +200,37 @@ contains
     else
       g = max(0._dp, exp(-0.5_dp*x*x) - b*sqrt(pi/2)*erfc(x/sqrt(2._dp)))
     end if
+  end function
+
+  !> Photoelectron flux faster than z that crosses a point moving at b thermal speeds, per unit flux leaving
+  !! the surface at rest. kappa = 0 is the Maxwellian of tail_flux. Otherwise the normal speeds follow
+  !! (1 + u**2/(2 kappa))**(-kappa): the part of x = u + b integrates in closed form and the part of -b,
+  !! with x = sqrt(2 kappa)/tan(t), is the integral of sin(t)**(2 kappa - 2) up to atan(sqrt(2 kappa)/(z + b)).
+  !! That integrand piles up at the upper end as kappa grows, so the panels halve towards it.
+  pure elemental real(dp) function photo_tail(kappa, b, z) result(g)
+    real(dp), intent(in) :: kappa, b, z
+    integer, parameter :: panels = 16
+    real(dp) :: x, top, part, low, width
+    integer :: i, j
+    if (kappa <= 0) then
+      g = tail_flux(b, z)
+      return
+    end if
+    x = z + b
+    g = (1 + x*x/(2*kappa))**(1 - kappa)
+    if (b <= 0) return
+    top = atan2(sqrt(2*kappa), x)
+    part = 0
+    low = 0
+    do j = 1, panels
+      width = top - low
+      if (j < panels) width = width/2
+      do i = 1, 8
+        part = part + width*gl8_w(i)*sin(low + width*gl8_x(i))**(2*kappa - 2)
+      end do
+      low = low + width
+    end do
+    g = max(0._dp, g - b*(kappa - 1)/kappa*sqrt(2*kappa)*part)
   end function
 
   !> Stretched finite-Debye Poisson background on [Y0, Ymax] for all -1 < X_perp < 1.
@@ -400,7 +440,8 @@ contains
       p%transition = transition
     end if
     sigma = sqrt(qe*input%photo_temperature_ev/input%electron_mass_kg)
-    p%source_flux_m2_s = s*input%zenith_photo_flux_m2_s*max(0._dp, sin_alpha)*tail_flux(max(0._dp, w_geom/sigma), 0._dp)
+    p%source_flux_m2_s = s*input%zenith_photo_flux_m2_s*max(0._dp, sin_alpha)* &
+        photo_tail(input%photo_kappa, max(0._dp, w_geom/sigma), 0._dp)
     lambda_r = sqrt(eps0*input%electron_temperature_ev/(qe*input%density_m3))/input%radius_m
     if (p%transition == 'poisson') then
       call solve_poisson_fan(input, x, fan, status, message, cone_angle_deg=cone, side=s_side)
@@ -512,13 +553,19 @@ contains
     if (p%source_flux_m2_s > epsilon(1._dp)*p%ion_flux_m2_s) then
       sigma_ph = sqrt(qe*input%photo_temperature_ev/input%electron_mass_kg)
       b = max(0._dp, w_geom/sigma_ph)
-      if (b <= 0._dp) then
+      if (b <= 0._dp .and. input%photo_kappa <= 0) then
         v%emission = maxwellian_emission(1._dp, input%photo_temperature_ev)
         v%emission = v%emission%with_outward_flux(sin_alpha*input%zenith_photo_flux_m2_s, input%electron_mass_kg)
       else
-        z_top = min(8._dp, max(0.5_dp, 28._dp/max(1._dp, b)))
-        z = [(z_top*j/bins, j=0, bins)]
-        tail = sin_alpha*input%zenith_photo_flux_m2_s*tail_flux(b, z)
+        if (input%photo_kappa > 0) then
+          ! The power-law tail needs bins far beyond the core: quadratic spacing keeps the core resolved.
+          z_top = 24
+          z = [(z_top*(real(j, dp)/bins)**2, j=0, bins)]
+        else
+          z_top = min(8._dp, max(0.5_dp, 28._dp/max(1._dp, b)))
+          z = [(z_top*j/bins, j=0, bins)]
+        end if
+        tail = sin_alpha*input%zenith_photo_flux_m2_s*photo_tail(input%photo_kappa, b, z)
         flux = max(0._dp, tail(:bins) - tail(2:))
         if (sum(flux) > epsilon(1._dp)*p%ion_flux_m2_s/s) then
           v%emission = binned_emission(input%photo_temperature_ev*z**2/2, flux)
@@ -791,7 +838,7 @@ contains
     type(crossflow_sheath) :: o
     type(field_line_fan) :: fan
     logical :: reused
-    real(dp) :: cone, sin_t, cos_t, x_term, c_perp
+    real(dp) :: cone, sin_t, cos_t, x_term, c_perp, share
     integer(i32) :: s_side
 
     cone = 90._dp
@@ -811,24 +858,74 @@ contains
     if (reused) then
       if (present(mode)) mode = dark%modes
     else
-      call launch(input, point, bins, o, status, message)
-      if (status /= SHEATH_OK) return
-      if (present(mode)) call make_spectrum(input, c_perp, o, mode, status, message)
-      if (present(profile)) call copy_profile(input, point, o, profile)
+      share = 0
+      if (point%solar_elevation_deg > 0 .and. point%source_flux_m2_s > 0) then
+        share = input%shadow(90 - point%solar_elevation_deg)
+      end if
+      if (share > 0) then
+        call rough()
+      else
+        call launch(input, point, bins, o, status, message)
+        if (status /= SHEATH_OK) return
+        if (present(mode)) call make_spectrum(input, c_perp, o, mode%lit, status, message)
+        if (present(profile)) call copy_profile(input, point, o, profile)
+      end if
     end if
     if (present(profile)) profile%fan = fan
+  contains
+    !> A rough surface: its unlit share emits nothing and floats on its own, and the lit share emits all the
+    !! photoelectrons. The exterior is linear, so the two launch their modes side by side.
+    subroutine rough()
+      type(field_line_input) :: part
+      type(field_line_contact) :: lit, unlit
+      type(crossflow_sheath) :: od
+      real(dp) :: edge
+      part = input
+      part%zenith_photo_flux_m2_s = input%zenith_photo_flux_m2_s/(1 - share)
+      lit = point
+      lit%source_flux_m2_s = point%source_flux_m2_s/(1 - share)
+      call launch(part, lit, bins, o, status, message)
+      if (status /= SHEATH_OK) return
+      part%zenith_photo_flux_m2_s = 0
+      unlit = point
+      unlit%source_flux_m2_s = 0
+      call launch(part, unlit, bins, od, status, message)
+      if (status /= SHEATH_OK) return
+      lit%source_flux_m2_s = point%source_flux_m2_s
+      point = lit
+      point%electron_flux_m2_s = (1 - share)*lit%electron_flux_m2_s + share*unlit%electron_flux_m2_s
+      point%escaping_flux_m2_s = (1 - share)*lit%escaping_flux_m2_s + share*unlit%escaping_flux_m2_s
+      point%edge_v = (1 - share)*lit%edge_v + share*unlit%edge_v
+      point%shadow_fraction = share
+      point%shadow_edge_v = unlit%edge_v
+      point%shadow_wall_v = unlit%wall_v
+      if (present(profile)) call copy_profile(input, point, o, profile)
+      if (.not. present(mode)) return
+      call make_spectrum(input, c_perp, o, mode%lit, status, message, 1 - share)
+      if (status /= SHEATH_OK) return
+      call make_spectrum(input, c_perp, od, mode%unlit, status, message, share)
+      if (status /= SHEATH_OK) return
+      ! The modes of both parts must add up to the mean of the two edges found from the pressure balance.
+      edge = (1 - share)*o%layer%edge_potential_v + share*od%layer%edge_potential_v
+      if (abs(mode%lit%tail(1, 1) + mode%unlit%tail(1, 1) - edge) > 1.e-5_dp*input%electron_temperature_ev) then
+        status = SHEATH_NUMERICAL_FAILURE
+        message = 'The modes of the lit and the unlit surface do not add up to their edge potentials.'
+      end if
+    end subroutine
   end subroutine
 
   !> Replace each Gauss weight by a speed interval of the same width
   !! with linear density of the same mass and centroid. This integrates
   !! narrow moving packets instead of sampling discrete delta fronts.
-  subroutine make_spectrum(input, c_perp, o, s, status, message)
+  subroutine make_spectrum(input, c_perp, o, s, status, message, share)
     type(field_line_input), intent(in) :: input
     real(dp), intent(in) :: c_perp
     type(crossflow_sheath), intent(in) :: o
-    type(spectrum), intent(out) :: s
+    type(ladder), intent(out) :: s
     integer(i32), intent(out) :: status
     character(*), intent(out) :: message
+    ! Share of the surface that launches this ladder.
+    real(dp), optional, intent(in) :: share
     integer :: i, n
     real(dp) :: v, h, cut
     n = size(o%mode_voltage_v)
@@ -854,6 +951,11 @@ contains
     message = 'Velocity reconstruction lost positivity or photoelectron flux.'
     if (.not. all(ieee_is_finite(s%slope)) .or. any(abs(s%slope) > 2)) return
     if (abs(s%moment(2, n) - o%layer%escaping_flux_m2_s/(input%density_m3*c_perp)) > 1.e-7_dp) return
+    if (present(share)) then
+      s%area = share*s%area
+      s%tail = share*s%tail
+      s%moment = share*s%moment
+    end if
     status = SHEATH_OK
     message = ''
   end subroutine
@@ -880,7 +982,7 @@ contains
     if (status /= SHEATH_OK) return
     call launch(input, dark%zero, bins, o, status, message, dark%actions)
     if (status /= SHEATH_OK .or. dark%zero%branch /= 'C') return
-    call make_spectrum(input, c_perp, o, dark%modes, status, message)
+    call make_spectrum(input, c_perp, o, dark%modes%lit, status, message)
     if (status /= SHEATH_OK) return
     call copy_profile(input, dark%zero, o, dark%layer)
     dark%ready = .true.
@@ -1027,6 +1129,14 @@ contains
   !! single forward sweep. sign=+1 turns a source on, -1 turns it off.
   subroutine fronts(s, h0, dy, age, sign, cumulative)
     type(spectrum), intent(in) :: s
+    real(dp), intent(in) :: h0, dy, age, sign
+    real(dp), intent(inout) :: cumulative(:, 0:)
+    call sweep(s%lit, h0, dy, age, sign, cumulative)
+    if (allocated(s%unlit%slope)) call sweep(s%unlit, h0, dy, age, sign, cumulative)
+  end subroutine
+
+  subroutine sweep(s, h0, dy, age, sign, cumulative)
+    type(ladder), intent(in) :: s
     real(dp), intent(in) :: h0, dy, age, sign
     real(dp), intent(inout) :: cumulative(:, 0:)
     integer :: i, j, n, k, last, top
@@ -1412,6 +1522,11 @@ contains
       message = 'Expected a positive, representable emission bin count.'
       return
     end if
+    if (allocated(input%shadow_fraction)) then
+      status = SHEATH_INVALID_ARGUMENT
+      message = 'The boundary conditions are those of one field line: no shadow table.'
+      return
+    end if
     call contact_geometry(input, x_r, p, status, message, transition, cone_angle_deg=cone, side=s_side)
     if (status /= SHEATH_OK) return
     call launch(input, p, m, o, status, message)
@@ -1474,10 +1589,11 @@ contains
     boundary%local_photo_flux_m2_s = input%zenith_photo_flux_m2_s*sin_alpha
     boundary%source_flux_m2_s = p%source_flux_m2_s
     boundary%escaping_flux_m2_s = p%escaping_flux_m2_s
-    boundary%geometric_escape_fraction = s*tail_flux(max(0._dp, w_geom/sigma_ph), 0._dp)
+    boundary%geometric_escape_fraction = s*photo_tail(input%photo_kappa, max(0._dp, w_geom/sigma_ph), 0._dp)
     boundary%gyro_escape_fraction = boundary%geometric_escape_fraction
     boundary%gyro_escape_resolved = .false.
-    if (do_gyro) then
+    ! The gyro escape is that of a Maxwellian.
+    if (do_gyro .and. input%photo_kappa <= 0) then
       normal_vec = [x_r*sin_t + real(s_side, dp)*s*cos_t, -x_r*cos_t + real(s_side, dp)*s*sin_t, 0._dp]
       obs_vec = input%radius_m*normal_vec
       wind_vec = [input%speed_mps, 0._dp, 0._dp]

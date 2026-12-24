@@ -10,15 +10,21 @@ module field_line_bindings
 
 contains
 
-  ! p: ten scalars of field_line_input, then the number n of entries of the surface reflection table, its n
-  ! energies and its n fractions.
+  ! p: eleven scalars of field_line_input, then the number n of entries of the surface reflection table, its n
+  ! energies and its n fractions, then the number m of entries of the shadow table, its m zenith angles and
+  ! its m fractions.
   function wind(p)
     real(c_double), intent(in) :: p(*)
     type(field_line_input) :: wind
-    integer :: n
-    wind = field_line_input(p(1), p(2), p(3), p(4), p(5), p(6), p(7), p(8), p(9), p(10))
-    n = nint(p(11))
-    if (n > 0) wind%reflection = crossflow_reflection(p(12:11 + n), p(12 + n:11 + 2*n))
+    integer :: n, m
+    wind = field_line_input(p(1), p(2), p(3), p(4), p(5), p(6), p(7), p(8), p(9), p(10), p(11))
+    n = nint(p(12))
+    if (n > 0) wind%reflection = crossflow_reflection(p(13:12 + n), p(13 + n:12 + 2*n))
+    m = nint(p(13 + 2*n))
+    if (m > 0) then
+      wind%shadow_zenith_deg = p(14 + 2*n:13 + 2*n + m)
+      wind%shadow_fraction = p(14 + 2*n + m:13 + 2*n + 2*m)
+    end if
   end function
 
   subroutine send_contact(c, code, send)
@@ -26,11 +32,12 @@ contains
     integer(i32), intent(in) :: code
     procedure(sink) :: send
     call send('case'//c_null_char, 1, [c%x_r])
-    call send('point'//c_null_char, 27, [real(code, dp), real(iachar(c%branch), dp), merge(1._dp, 0._dp, c%thin), &
+    call send('point'//c_null_char, 30, [real(code, dp), real(iachar(c%branch), dp), merge(1._dp, 0._dp, c%thin), &
         c%x_r, c%y_r, c%background_v, c%density_m3, c%relative_speed_mps, c%debye_to_gradient, c%edge_field_v_m, &
         c%curvature, c%layer_height_m, c%layer_to_curvature, c%wall_v, c%minimum_v, c%edge_v, c%parallel_field_v_m, &
         c%ion_density_change, c%ion_flux_m2_s, c%source_flux_m2_s, c%escaping_flux_m2_s, c%electron_flux_m2_s, &
-        c%cone_angle_deg, real(c%side, dp), c%solar_elevation_deg, c%magnetic_tilt_rad, c%ion_temperature_ev])
+        c%cone_angle_deg, real(c%side, dp), c%solar_elevation_deg, c%magnetic_tilt_rad, c%ion_temperature_ev, &
+        c%shadow_fraction, c%shadow_edge_v, c%shadow_wall_v])
   end subroutine
 
   subroutine send_boundary(b, send)

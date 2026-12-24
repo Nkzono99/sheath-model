@@ -659,6 +659,8 @@ contains
     call validate_field_wind(input, status, message)
     if (status /= SHEATH_OK) return
     status = SHEATH_INVALID_ARGUMENT
+    message = 'The kinetic field line takes an absorbing, smooth surface with Maxwellian photoelectrons.'
+    if (input%reflection%active() .or. input%photo_kappa /= 0 .or. allocated(input%shadow_fraction)) return
     message = 'Expected increasing finite positions from X = -1 or later.'
     k = size(x_r)
     if (k == 0 .or. .not. all(ieee_is_finite(x_r))) return
