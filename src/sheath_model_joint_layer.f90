@@ -652,7 +652,7 @@ contains
 
   !> Residuals of a trial and their derivatives with respect to the steps, a, b and the front: the density and the weighted
   !! pressure at the knots 1..n-1, then the four rows of the edge.
-  subroutine evaluate(m, e, smooth, r, ok, jac, usable)
+  recursive subroutine evaluate(m, e, smooth, r, ok, jac, usable)
     type(valley_model), intent(in) :: m
     type(joint_state), intent(inout) :: e
     real(dp), intent(in) :: smooth
