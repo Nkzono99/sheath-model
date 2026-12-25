@@ -540,10 +540,11 @@ contains
     real(dp) :: phi(0:size(e%drop)), density(0:size(e%drop)), flux(0:size(e%drop)), stress(0:size(e%drop))
     real(dp) :: dd(0:size(e%drop), size(e%drop) - 1), ds(0:size(e%drop), size(e%drop) - 1)
     real(dp) :: density_slope(0:size(e%drop), size(e%drop)), stress_slope(0:size(e%drop), size(e%drop))
-    real(dp) :: rows(5), other(5), sense, h
+    real(dp) :: rows(5), h
     real(dp) :: shifted(size(r))
     real(dp) :: xi(0:size(e%drop)), bend(size(e%drop) - 1)
     integer :: n, k
+    logical :: fine
 
     n = size(e%drop)
     phi = joint_potential(e)
@@ -577,25 +578,13 @@ contains
     if (.not. ok .or. .not. present(jac)) return
     jac = 0
     h = 1.e-6_dp
+    !$omp parallel do schedule(dynamic) private(fine) reduction(.and.: ok)
     do k = 1, n
-      ! A step of cell k moves its slope and every potential below it.
-      sense = merge(1.0_dp, -1.0_dp, k <= e%low)
-      associate (width => xi(k) - xi(k - 1))
-        jac(:n - 1, k) = -sense*density_slope(1:n - 1, k)/width
-        jac(n:2*n - 2, k) = weight*sense*stress_slope(1:n - 1, k)/width
-      end associate
-      jac(n:n + k - 2, k) = jac(n:n + k - 2, k) + weight*sense
-      associate (width => xi(k) - xi(k - 1))
-        if (k > 1) jac(2*n + 2 + k, k) = -bend(k - 1)*sense/width
-        if (k < n) jac(2*n + 3 + k, k) = bend(k)*sense/width
-      end associate
-      near = e
-      near%drop(k) = e%drop(k) + h
-      phi = joint_potential(near)
-      call joint_moments(m, near, s, phi, other, ok)
-      if (.not. ok) return
-      jac(2*n - 1:2*n + 3, k) = (other - rows)*[1.0_dp, 1.0_dp, balance, 1.0_dp, response]/h
+      call step_column(k, fine)
+      ok = ok .and. fine
     end do
+    !$omp end parallel do
+    if (.not. ok) return
     do k = n + 1, n + 3
       if (.not. usable(k)) cycle
       near = e
@@ -607,6 +596,28 @@ contains
       jac(:, k) = (shifted - r)/h
     end do
     ok = all(ieee_is_finite(jac))
+
+  contains
+
+    !> Derivatives with respect to the step of cell k, which moves its slope and every potential below it.
+    subroutine step_column(k, fine)
+      integer, intent(in) :: k
+      logical, intent(out) :: fine
+      type(joint_state) :: moved
+      real(dp) :: potential(0:n), other(5), sense, width
+      sense = merge(1.0_dp, -1.0_dp, k <= e%low)
+      width = xi(k) - xi(k - 1)
+      jac(:n - 1, k) = -sense*density_slope(1:n - 1, k)/width
+      jac(n:2*n - 2, k) = weight*sense*stress_slope(1:n - 1, k)/width
+      jac(n:n + k - 2, k) = jac(n:n + k - 2, k) + weight*sense
+      if (k > 1) jac(2*n + 2 + k, k) = -bend(k - 1)*sense/width
+      if (k < n) jac(2*n + 3 + k, k) = bend(k)*sense/width
+      moved = e
+      moved%drop(k) = e%drop(k) + h
+      potential = joint_potential(moved)
+      call joint_moments(m, moved, s, potential, other, fine)
+      if (fine) jac(2*n - 1:2*n + 3, k) = (other - rows)*[1.0_dp, 1.0_dp, balance, 1.0_dp, response]/h
+    end subroutine step_column
   end subroutine evaluate
 
   !> Potential, field and densities of the layer from the wall to the edge, by integrating Poisson's equation with the
