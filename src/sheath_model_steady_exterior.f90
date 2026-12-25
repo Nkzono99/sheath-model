@@ -23,6 +23,8 @@ module sheath_model_steady_exterior
   public :: crossflow_exterior, solve_crossflow_exterior, exterior_of_layer, similarity_modes
   ! The discretization, for tests of the moments at given knot potentials.
   public :: similarity, similarity_setup, similarity_moments, similarity_fit, cell_step
+  ! Shared internally with the layer that is solved together with its exterior.
+  public :: population, critical, emission_cuts, side, insert_cuts, solve_positive
 
   !> Similarity profile of the exterior. speed_mps are the knots of height over elapsed time, from the edge
   !! (zero) to the undisturbed wind, and potential_v the potential there relative to the wind; between knots it
@@ -219,12 +221,14 @@ contains
     integer, intent(out) :: origin
     real(dp), intent(out) :: label
     real(dp), intent(out), optional :: dy, dg(:)
+    real(dp), parameter :: slowest = 0.02_dp, crest = 0.05_dp
     real(dp) :: y, out, a, b, ty, t(s%n), d
     integer :: lev, step, cell, next
-    logical :: turned, want
+    logical :: turned, before, want
     want = present(dy) .and. present(dg)
     y = y0
     lev = lev0
+    before = .false.
     origin = 0
     label = 0
     ty = 1
@@ -245,6 +249,13 @@ contains
             y = -y
             ty = -ty
             if (want) t = -t
+            ! Between the valley and a fall of slope g an electron turns about 1.5 |g|/y times before it is fast
+            ! enough to pass. The slowest carry nearly the same value: they start where the turns can be followed.
+            if (g(1) < 0 .and. y < slowest*abs(g(1))) then
+              y = slowest*abs(g(1))
+              ty = 0
+              if (want) t = 0
+            end if
             cycle
           else
             origin = 2
@@ -271,12 +282,100 @@ contains
       end if
       if (.not. turned) lev = next
       y = out
+      ! The corner of the profile at a crest holds the slowest electrons, which turn on both sides of it many times.
+      ! A smooth crest of the exterior is too flat to hold any. They start where the turns can be followed.
+      if (turned .and. before .and. abs(y) < crest*abs(g(cell))) then
+        y = sign(crest*abs(g(cell)), y)
+        ty = 0
+        if (want) t = 0
+      end if
+      before = turned
     end do
     if (want) then
       dy = ty
       dg = t
     end if
   end subroutine trace
+
+  !> Distribution at knot lev0 and speed y0, followed backwards in time through every reflection at the wall. An
+  !! orbit that reaches the edge left the wall: it carries the emission there and the reflected fraction of the
+  !! electrons that struck the wall with the same speed, which are followed on. With dy and dg, the derivatives
+  !! with respect to the starting speed and to the slopes of the cells. ok is false where the orbit is not
+  !! resolved.
+  subroutine population(s, g, y0, lev0, f, ok, dy, dg)
+    type(similarity), intent(in) :: s
+    real(dp), intent(in) :: g(:), y0
+    integer, intent(in) :: lev0
+    real(dp), intent(out) :: f
+    logical, intent(out) :: ok
+    real(dp), intent(out), optional :: dy, dg(:)
+    integer, parameter :: bounces = 200
+    real(dp), parameter :: negligible = 1.e-14_dp
+    real(dp) :: y, label, part, energy, source(1), slope(1), share, dshare, r, dr, h, ds, dlabel, ty, py
+    real(dp) :: t(s%n), tangent(s%n), pg(s%n)
+    integer :: lev, origin, k
+    logical :: want
+    want = present(dy) .and. present(dg)
+    f = 0
+    ok = .false.
+    if (want) then
+      dy = 0
+      dg = 0
+    end if
+    y = y0
+    lev = lev0
+    share = 1
+    ! Derivatives of the current speed (ty, t) and of the share (py, pg) with respect to y0 and the slopes.
+    ty = 1
+    t = 0
+    py = 0
+    pg = 0
+    do k = 1, bounces
+      if (want) then
+        call trace(s, g, y, lev, origin, label, dlabel, tangent)
+        t = dlabel*t + tangent
+        ty = dlabel*ty
+      else
+        call trace(s, g, y, lev, origin, label)
+      end if
+      if (origin == 0) return
+      if (origin == 1) then
+        call incident(s%m, [label], source, slope)
+        f = f + share*source(1)
+        if (want) then
+          dy = dy + py*source(1) + share*slope(1)*ty
+          dg = dg + pg*source(1) + share*slope(1)*t
+        end if
+        ok = .true.
+        return
+      end if
+      energy = s%a + 0.5_dp*(label**2 - s%b**2)
+      if (want) then
+        part = emitted_vdf(s%m, energy, ds)
+        f = f + share*part
+        dy = dy + py*part + share*ds*label*ty
+        dg = dg + pg*part + share*ds*label*t
+      else
+        f = f + share*emitted_vdf(s%m, energy)
+      end if
+      ok = .true.
+      if (.not. s%m%reflection%active()) return
+      r = s%m%reflection%at(s%m%temp*energy)
+      if (share*r < negligible) return
+      if (want) then
+        h = 1.e-4_dp*max(1.0_dp, energy)
+        dr = (s%m%reflection%at(s%m%temp*(energy + h)) - s%m%reflection%at(s%m%temp*(energy - h)))/(2*h)
+        dshare = share*dr*label
+        py = r*py + dshare*ty
+        pg = r*pg + dshare*t
+      end if
+      share = share*r
+      ! The electron came in with the speed it left with.
+      y = label
+      lev = 0
+      ok = .false.
+    end do
+  end subroutine population
 
   !> Speeds y at the knots from..to of the orbit that passes knot from with speed y0 (upwards if to > from),
   !! and their derivatives with respect to the slopes of the cells. Zero from the knot where the orbit turns.
@@ -317,10 +416,12 @@ contains
   !! the same height. Follow the outgoing orbit and, when it turns,
   !! the inward branch back through the lower knots. An orbit that
   !! stops in a flat interval supplies no cut beyond that interval.
-  pure subroutine emission_cuts(s, g, speed, cuts, dcuts)
+  !! dspeed are the derivatives of the launch speed with respect to the slopes, if it moves with them.
+  pure subroutine emission_cuts(s, g, speed, cuts, dcuts, dspeed)
     type(similarity), intent(in) :: s
     real(dp), intent(in) :: g(:), speed
     real(dp), intent(out) :: cuts(0:, :), dcuts(0:, :, :)
+    real(dp), intent(in), optional :: dspeed(:)
     real(dp) :: y, out, a, b, t(s%n)
     integer :: k, i
     logical :: turned
@@ -329,6 +430,8 @@ contains
     cuts(0, 1) = speed
     y = -speed
     t = 0
+    if (present(dspeed)) t = -dspeed
+    dcuts(0, :, 1) = -t
     do k = 1, s%n
       call cell_step(y, g(k), s%xi(k) - s%xi(k - 1), out, turned, a, b)
       t = a*t
@@ -463,7 +566,14 @@ contains
   !! The knots are independent of each other: the loop over them runs in parallel when built with OpenMP.
   !! During a fit, previous and weight allow a trial that already costs more than the last accepted
   !! residual to be discarded (ok = false) before all the knots have been traced.
-  subroutine similarity_moments(s, phi, first, last, density, flux, stress, ok, ddensity, dstress, returned, previous, weight)
+  !! With a reflecting wall every orbit is followed through its reflections (population), and the electrons that
+  !! come back from the exterior and are reflected add the images of returned as boundaries.
+  !! Where the potential falls again towards the last knot, the electrons at rest there bound the wind electrons on
+  !! the incoming side.
+  !! density_slope and stress_slope (i, k), with ddensity and dstress, are the derivatives with respect to the
+  !! slope of cell k.
+  subroutine similarity_moments(s, phi, first, last, density, flux, stress, ok, ddensity, dstress, returned, previous, &
+      weight, density_slope, stress_slope)
     type(similarity), intent(in) :: s
     real(dp), intent(in) :: phi(0:)
     integer, intent(in) :: first, last
@@ -471,10 +581,14 @@ contains
     logical, intent(out) :: ok
     real(dp), intent(out), optional :: ddensity(0:, :), dstress(0:, :), returned
     real(dp), intent(in), optional :: previous(:), weight
+    real(dp), intent(out), optional :: density_slope(0:, :), stress_slope(0:, :)
     real(dp) :: g(s%n), kink(0:s%n), jump(0:s%n), up(0:s%n), down(0:s%n), width(s%n)
     real(dp) :: dkink(0:s%n, s%n), djump(0:s%n, s%n), dup(0:s%n, s%n), ddown(0:s%n, s%n)
-    real(dp) :: mirror(0:s%n, 2), dmirror(0:s%n, s%n, 2)
+    real(dp) :: mirror(0:s%n, 2), dmirror(0:s%n, s%n, 2), fall(0:s%n), dfall(0:s%n, s%n)
     real(dp), allocatable :: cuts(:, :, :), dcuts(:, :, :, :)
+    ! Images of the limit of the returned electrons after one, two, ... reflections at the wall.
+    integer, parameter :: images = 4
+    real(dp) :: image(0:s%n, 2, images), dimage(0:s%n, s%n, 2, images)
     integer :: i, lo, hi, j, priority(first:last), n
     real(dp) :: score(first:last), partial, bound, cost, abscissae(order), weights(order)
     logical :: want, resolved(first:last), limited
@@ -519,12 +633,24 @@ contains
       ! the incoming side as well.
       call critical(s, g, hi, 0, tiny(1.0_dp), down, ddown)
       call critical(s, g, lo, s%n, -tiny(1.0_dp), up, dup)
+      ! Where the potential first rises from the edge, the electrons at rest there are a boundary too.
+      if (g(1) > 0) call critical(s, g, 0, s%n, -tiny(1.0_dp), kink, dkink)
       if (s%b > 0) call emission_cuts(s, g, s%b, mirror, dmirror)
     end if
+    call critical(s, g, s%n, 0, tiny(1.0_dp), fall, dfall)
     allocate (cuts(0:s%n, 2, size(s%launch)), dcuts(0:s%n, s%n, 2, size(s%launch)))
     do j = 1, size(s%launch)
       call emission_cuts(s, g, s%launch(j), cuts(:, :, j), dcuts(:, :, :, j))
     end do
+    image = 0
+    dimage = 0
+    if ((s%m%reflection%active() .or. s%b > 0) .and. s%low > 0) then
+      if (down(0) > tiny(1.0_dp)) call emission_cuts(s, g, down(0), image(:, :, 1), dimage(:, :, :, 1), ddown(0, :))
+      do j = 2, images
+        if (image(0, 2, j - 1) <= tiny(1.0_dp)) exit
+        call emission_cuts(s, g, image(0, 2, j - 1), image(:, :, j), dimage(:, :, :, j), dimage(0, :, 2, j - 1))
+      end do
+    end if
     call gauss_legendre_unit(order, abscissae, weights)
     limited = present(previous) .and. present(weight)
     if (limited) limited = size(previous) == 2*(last - first + 1)
@@ -569,7 +695,7 @@ contains
     subroutine at_knot(i, fine_orbits)
       integer, intent(in) :: i
       logical, intent(out) :: fine_orbits
-      real(dp) :: breaks(2), dbreaks(s%n, 2), none(s%n, 0), x, df, dn(s%n), dp_(s%n), dlabel(s%n)
+      real(dp) :: breaks(3), dbreaks(s%n, 3), x, df, dn(s%n), dp_(s%n), dlabel(s%n)
       real(dp), allocatable :: edges(:), dedges(:, :), yo(:), wo(:), dyo(:, :), dwo(:, :), yi(:), wi(:), dyi(:, :)
       real(dp), allocatable :: dwi(:, :), y(:), w(:), dy(:, :), dw(:, :), f(:), label(:), far(:), dfar(:)
       real(dp), allocatable :: tangent(:, :), start(:)
@@ -592,7 +718,9 @@ contains
         call side(breaks(:nb), dbreaks(:, :nb), s%tail_out, edges, dedges)
         call insert_cuts(edges, dedges, cuts(i, 1, :), dcuts(i, :, 1, :))
         call nodes(edges, dedges, abscissae, weights, yo, wo, dyo, dwo)
-        call side(breaks(:0), none, s%tail_in, edges, dedges)
+        nb = 0
+        if (i < s%n) call add_break(fall(i), dfall(i, :), nb, breaks, dbreaks)
+        call side(breaks(:nb), dbreaks(:, :nb), s%tail_in, edges, dedges)
         call nodes(edges, dedges, abscissae, weights, yi, wi, dyi, dwi)
       else
         if (-up(i) > 0 .and. i > lo) then
@@ -607,12 +735,16 @@ contains
         end if
         if (nb == 2) then
           if (breaks(1) > breaks(2)) then
-            breaks = breaks(2:1:-1)
-            dbreaks = dbreaks(:, 2:1:-1)
+            breaks(:2) = breaks(2:1:-1)
+            dbreaks(:, :2) = dbreaks(:, 2:1:-1)
           end if
         end if
+        call add_break(-kink(i), -dkink(i, :), nb, breaks, dbreaks)
         call side(breaks(:nb), dbreaks(:, :nb), s%tail_out, edges, dedges)
         call insert_cuts(edges, dedges, cuts(i, 1, :), dcuts(i, :, 1, :))
+        do j = images, 1, -1
+          call insert_cuts(edges, dedges, image(i, 1, j:j), dimage(i, :, 1, j:j))
+        end do
         call nodes(edges, dedges, abscissae, weights, yo, wo, dyo, dwo)
         nb = 0
         if (down(i) > 0 .and. i < hi) then
@@ -627,12 +759,16 @@ contains
         end if
         if (nb == 2) then
           if (breaks(1) > breaks(2)) then
-            breaks = breaks(2:1:-1)
-            dbreaks = dbreaks(:, 2:1:-1)
+            breaks(:2) = breaks(2:1:-1)
+            dbreaks(:, :2) = dbreaks(:, 2:1:-1)
           end if
         end if
+        if (i < s%n) call add_break(fall(i), dfall(i, :), nb, breaks, dbreaks)
         call side(breaks(:nb), dbreaks(:, :nb), s%tail_in, edges, dedges)
         call insert_cuts(edges, dedges, cuts(i, 2, :), dcuts(i, :, 2, :))
+        do j = images, 1, -1
+          call insert_cuts(edges, dedges, image(i, 2, j:j), dimage(i, :, 2, j:j))
+        end do
         call nodes(edges, dedges, abscissae, weights, yi, wi, dyi, dwi)
       end if
       ! The panels up to a boundary at rest in a flat cell have no width. They open with the slope of that cell,
@@ -649,39 +785,56 @@ contains
       end do
       dw(:, :size(yo)) = dwo
       dw(:, size(yo) + 1:) = dwi
-      allocate (origin(k), label(k), f(k), tangent(s%n, k), start(k), far(k), dfar(k))
-      do j = 1, k
-        if (want) then
-          call trace(s, g, y(j), i, origin(j), label(j), start(j), tangent(:, j))
-        else
-          call trace(s, g, y(j), i, origin(j), label(j))
-        end if
-      end do
-      fine_orbits = all(origin /= 0)
-      if (.not. fine_orbits) return
-      call incident(s%m, label, far, dfar)
+      allocate (f(k), tangent(s%n, k), start(k))
       dn = 0
       dp_ = 0
-      do j = 1, k
-        if (origin(j) == 1) then
-          f(j) = far(j)
-          df = dfar(j)
-        else
-          energy = s%a + 0.5_dp*(label(j)**2 - s%b**2)
+      if (s%m%reflection%active()) then
+        do j = 1, k
           if (want) then
-            f(j) = emitted_vdf(s%m, energy, df)
-            df = label(j)*df
+            call population(s, g, y(j), i, f(j), fine_orbits, start(j), tangent(:, j))
           else
-            f(j) = emitted_vdf(s%m, energy)
+            call population(s, g, y(j), i, f(j), fine_orbits)
           end if
-        end if
-        if (want) then
+          if (.not. fine_orbits) return
+          if (.not. want) cycle
           x = y(j) - s%xi(i)
           dlabel = start(j)*dy(:, j) + tangent(:, j)
-          dn = dn + dw(:, j)*f(j) + w(j)*df*dlabel
-          dp_ = dp_ + dw(:, j)*x*x*f(j) + w(j)*(2*x*dy(:, j)*f(j) + x*x*df*dlabel)
-        end if
-      end do
+          dn = dn + dw(:, j)*f(j) + w(j)*dlabel
+          dp_ = dp_ + dw(:, j)*x*x*f(j) + w(j)*(2*x*dy(:, j)*f(j) + x*x*dlabel)
+        end do
+      else
+        allocate (origin(k), label(k), far(k), dfar(k))
+        do j = 1, k
+          if (want) then
+            call trace(s, g, y(j), i, origin(j), label(j), start(j), tangent(:, j))
+          else
+            call trace(s, g, y(j), i, origin(j), label(j))
+          end if
+        end do
+        fine_orbits = all(origin /= 0)
+        if (.not. fine_orbits) return
+        call incident(s%m, label, far, dfar)
+        do j = 1, k
+          if (origin(j) == 1) then
+            f(j) = far(j)
+            df = dfar(j)
+          else
+            energy = s%a + 0.5_dp*(label(j)**2 - s%b**2)
+            if (want) then
+              f(j) = emitted_vdf(s%m, energy, df)
+              df = label(j)*df
+            else
+              f(j) = emitted_vdf(s%m, energy)
+            end if
+          end if
+          if (want) then
+            x = y(j) - s%xi(i)
+            dlabel = start(j)*dy(:, j) + tangent(:, j)
+            dn = dn + dw(:, j)*f(j) + w(j)*df*dlabel
+            dp_ = dp_ + dw(:, j)*x*x*f(j) + w(j)*(2*x*dy(:, j)*f(j) + x*x*df*dlabel)
+          end if
+        end do
+      end if
       y = y - s%xi(i)
       density(i) = sum(w*f)
       flux(i) = sum(w*y*f)
@@ -692,8 +845,29 @@ contains
           ddensity(i, j) = dn(j)/width(j) - dn(j + 1)/width(j + 1)
           dstress(i, j) = dp_(j)/width(j) - dp_(j + 1)/width(j + 1)
         end do
+        if (present(density_slope)) density_slope(i, :) = dn
+        if (present(stress_slope)) stress_slope(i, :) = dp_
       end if
     end subroutine at_knot
+
+    !> Add the boundary value to the ordered breaks, unless it is at rest.
+    subroutine add_break(value, derivative, nb, breaks, dbreaks)
+      real(dp), intent(in) :: value, derivative(:)
+      integer, intent(inout) :: nb
+      real(dp), intent(inout) :: breaks(:), dbreaks(:, :)
+      integer :: j
+      if (value <= tiny(1.0_dp)) return
+      j = nb
+      do while (j > 0)
+        if (breaks(j) <= value) exit
+        breaks(j + 1) = breaks(j)
+        dbreaks(:, j + 1) = dbreaks(:, j)
+        j = j - 1
+      end do
+      breaks(j + 1) = value
+      dbreaks(:, j + 1) = derivative
+      nb = nb + 1
+    end subroutine add_break
   end subroutine similarity_moments
 
   !> Grids for a solved layer: knots (xi(0) = 0 at the edge) with the lowest one at index low.

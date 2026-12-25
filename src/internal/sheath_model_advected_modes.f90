@@ -495,43 +495,24 @@ contains
     end if
   end subroutine
 
-  subroutine launch(input, p, bins, o, status, message, actions)
-    type(dark_action), optional, intent(out) :: actions(2)
+  !> The wind in the frame of a contact, and the photoelectrons that overtake it.
+  function contact_wind(input, p, bins) result(v)
     type(field_line_input), intent(in) :: input
-    type(field_line_contact), intent(inout) :: p
+    type(field_line_contact), intent(in) :: p
     integer, intent(in) :: bins
-    type(crossflow_sheath), intent(out) :: o
-    integer(i32), intent(out) :: status
-    character(*), intent(out) :: message
     type(fixed_reservoir_input) :: v
-    type(crossflow_secondaries) :: law
     real(dp), allocatable :: z(:), tail(:), flux(:)
-    real(dp) :: b, b_e, d, cut, field_unit, z_top, s, sin_t, cos_t, c_perp, sin_alpha, w_geom, sigma_ph
+    real(dp) :: b, z_top, s, sin_t, cos_t, sin_alpha, w_geom, sigma_ph
     integer :: j
     s = abs(p%y_r)
     call cone_trig(p%cone_angle_deg, sin_t, cos_t)
-    c_perp = input%speed_mps*sin_t
     sin_alpha = max(0._dp, contact_sin_alpha(p%x_r, s, p%cone_angle_deg, p%side))
-    w_geom = -c_perp*p%x_r/s
-    d = p%relative_speed_mps
-    b_e = d/sqrt(qe*input%electron_temperature_ev/input%electron_mass_kg)
-    ! A nonzero but negligible photo tail cannot resolve a floating
-    ! voltage when both counter-fluxes are below one ulp of the beam.
-    if (tail_flux(b_e, 0._dp) <= sqrt(2*pi)*b_e*epsilon(1._dp) .and. &
-        p%source_flux_m2_s <= epsilon(1._dp)*p%ion_flux_m2_s) then
-      if (p%transition == 'poisson') then
-        call beam_neutral_layer()
-        return
-      end if
-      status = SHEATH_NUMERICAL_FAILURE
-      message = 'Unresolvable return current at the leading tangent.'
-      return
-    end if
-    v%electrons = [maxwellian_electrons(p%density_m3, input%electron_temperature_ev, d)]
+    w_geom = -input%speed_mps*sin_t*p%x_r/s
+    v%electrons = [maxwellian_electrons(p%density_m3, input%electron_temperature_ev, p%relative_speed_mps)]
     v%ion_density_m3 = p%density_m3
     v%ion_mass_kg = input%ion_mass_kg
     v%electron_mass_kg = input%electron_mass_kg
-    v%ion_entry_speed_mps = d
+    v%ion_entry_speed_mps = p%relative_speed_mps
     v%ion_temperature_ev = p%ion_temperature_ev
     v%ion_pressure_factor = input%ion_polytropic_index
     if (p%source_flux_m2_s > epsilon(1._dp)*p%ion_flux_m2_s) then
@@ -560,6 +541,37 @@ contains
     else
       v%emission = maxwellian_emission(0._dp, input%photo_temperature_ev)
     end if
+  end function contact_wind
+
+  subroutine launch(input, p, bins, o, status, message, actions)
+    type(dark_action), optional, intent(out) :: actions(2)
+    type(field_line_input), intent(in) :: input
+    type(field_line_contact), intent(inout) :: p
+    integer, intent(in) :: bins
+    type(crossflow_sheath), intent(out) :: o
+    integer(i32), intent(out) :: status
+    character(*), intent(out) :: message
+    type(fixed_reservoir_input) :: v
+    type(crossflow_secondaries) :: law
+    real(dp) :: b_e, d, cut, field_unit, s, sin_t, cos_t, w_geom
+    s = abs(p%y_r)
+    call cone_trig(p%cone_angle_deg, sin_t, cos_t)
+    w_geom = -input%speed_mps*sin_t*p%x_r/s
+    d = p%relative_speed_mps
+    b_e = d/sqrt(qe*input%electron_temperature_ev/input%electron_mass_kg)
+    ! A nonzero but negligible photo tail cannot resolve a floating
+    ! voltage when both counter-fluxes are below one ulp of the beam.
+    if (tail_flux(b_e, 0._dp) <= sqrt(2*pi)*b_e*epsilon(1._dp) .and. &
+        p%source_flux_m2_s <= epsilon(1._dp)*p%ion_flux_m2_s) then
+      if (p%transition == 'poisson') then
+        call beam_neutral_layer()
+        return
+      end if
+      status = SHEATH_NUMERICAL_FAILURE
+      message = 'Unresolvable return current at the leading tangent.'
+      return
+    end if
+    v = contact_wind(input, p, bins)
     field_unit = sqrt(qe*p%density_m3*input%electron_temperature_ev/eps0)
     ! The surface is at rest, the contact climbs the field line at w_geom, and a field line inclined to the
     ! surface takes along the cosine of the emission, as in the photo flux.
