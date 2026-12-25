@@ -49,7 +49,8 @@ module sheath_model_valley
   !! With a reflecting wall (crossflow_reflection) reflected_flux_m2_s is the wind electron flux the wall
   !! sends back. It crosses the minimum outward at the speeds it came in with, and is counted with the wind
   !! in electron_density_m3 and not in emitted_electron_density_m3 or escaping_flux_m2_s. The wall current
-  !! vanishes with the wind flux less reflected_flux_m2_s absorbed.
+  !! vanishes with the wind flux less reflected_flux_m2_s absorbed. Emitted electrons that turn before the
+  !! minimum are sent back as well; that is in emitted_electron_density_m3 only.
   !! Speeds are positive inward. The nodes and weights integrate over speed
   !! at the edge; wind_inward_speed_mps is the speed in the unperturbed wind
   !! of the orbit that enters at each node (with the linear exterior, to
@@ -247,8 +248,8 @@ contains
   !! slowly moving sun. Both grids first follow its root (branch A or C,
   !! same exterior) and make every test on the result; when that fails, the
   !! search runs as without start. Another layer only costs that attempt.
-  !! reflection makes the wall send back a fraction of the wind electrons that strike it, at the normal
-  !! energy they arrive with. The layer is then a valley or rises from the wall (branch A or C); the falling
+  !! reflection makes the wall send back a fraction of the electrons that strike it, wherever they come from, at the
+  !! normal energy they arrive with. The layer is then a valley or rises from the wall (branch A or C); the falling
   !! layer (branch B) and the similarity test are not implemented with it.
   subroutine solve_crossflow_layer(input, result, status, message, exterior, secondaries, start, reflection)
     type(fixed_reservoir_input), intent(in) :: input
@@ -348,7 +349,7 @@ contains
     call m%source%initialize(input%emission, input%electron_mass_kg, m%n0*m%v0)
     status = SHEATH_INVALID_ARGUMENT
     if (present(reflection)) then
-      message = 'Wall reflection requires increasing energies >= 0 and fractions between 0 and 1.'
+      message = 'Wall reflection requires increasing energies >= 0 and fractions from 0 to below 1.'
       if (.not. reflection%valid()) return
       if (reflection%active()) m%reflection = reflection
     end if
@@ -1679,12 +1680,13 @@ contains
   end subroutine correct_threshold
 
   !> Wall electrons which turn before the minimum. Split the local
-  !! velocity integral at every boundary in the source spectrum.
+  !! velocity integral at every boundary in the source spectrum. A
+  !! reflecting wall returns its share of them each time they come back.
   subroutine returning(m, h, cut, a, x, w, density, pressure)
     type(valley_model), intent(in) :: m
     real(dp), intent(in) :: h, cut, a, x(:), w(:)
     real(dp), intent(out) :: density, pressure
-    real(dp) :: left, right, p, part, edge
+    real(dp) :: left, right, p, part, edge, energy
     integer :: i, j, n
     density = 0
     pressure = 0
@@ -1703,7 +1705,8 @@ contains
       end if
       do j = 1, size(x)
         p = left + (right - left)*x(j)
-        part = 2*(right - left)*w(j)*m%temp*m%source%differential(m%temp*(cut + 0.5_dp*p*p))
+        energy = m%temp*(cut + 0.5_dp*p*p)
+        part = 2*(right - left)*w(j)*m%temp*m%source%differential(energy)/(1 - m%reflection%at(energy))
         density = density + part
         pressure = pressure + part*p*p
       end do

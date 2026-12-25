@@ -1128,13 +1128,12 @@ contains
       end do
     end subroutine crossing
 
-    !> Density of the emitted electrons that turn before the minimum, y above it. Behind a valley the wall absorbs them:
-    !! whether it returns some changes neither the currents nor the potentials. Without a valley they go on into those that
-    !! turn in the exterior, and the wall returns both alike.
+    !> Density of the emitted electrons that turn before the minimum, y above it. The wall returns its share of them each
+    !! time they come back, as it does with the electrons that come from above.
     subroutine trapped(y, value)
       real(dp), intent(in) :: y
       real(dp), intent(out) :: value
-      real(dp) :: from, to, energy, cut, p, kept
+      real(dp) :: from, to, energy, cut, p
       integer :: k, l, count
       value = 0
       cut = max(0.0_dp, e%a - y)
@@ -1152,8 +1151,7 @@ contains
         do l = 1, 32
           p = from + (to - from)*x32(l)
           energy = cut + 0.5_dp*p*p
-          kept = merge(0.0_dp, m%reflection%at(m%temp*energy), e%b > 0)
-          value = value + 2*(to - from)*w32(l)*emitted_vdf(m, energy)/(1 - kept)
+          value = value + 2*(to - from)*w32(l)*emitted_vdf(m, energy)/(1 - m%reflection%at(m%temp*energy))
         end do
         from = to
       end do

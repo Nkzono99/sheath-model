@@ -89,7 +89,7 @@ class FieldLineWind:
     electron_mass_kg: float = ME
     ion_temperature_ev: float = 0.0
     ion_polytropic_index: float = 1.0
-    # Fraction of the electrons striking the surface from above the layer that it sends back along the field with
+    # Fraction of the electrons striking the surface, wherever they come from, that it sends back along the field with
     # their energy, against that energy in the frame of the contact. None is an absorbing surface.
     reflection: WallReflection | None = None
     # Kappa of the photoelectron speeds normal to the surface, (1 + v**2/(2 kappa sigma**2))**(-kappa) with

@@ -39,7 +39,7 @@ class CrossflowSecondaries:
 
 @dataclass(frozen=True)
 class WallReflection:
-    """Fraction of the electrons striking the wall from above the layer that leave it again with the same normal energy.
+    """Fraction of the electrons striking the wall that leave it again with the same normal energy.
 
     fraction is tabulated against the normal energy at the wall, energy_ev. Between the entries it is a
     monotone cubic with zero slope at both ends; outside them it keeps the end values. One entry is a
@@ -47,8 +47,9 @@ class WallReflection:
 
     The absorbed electrons still have to carry the ion flux and the escaping emission: when the wall
     returns more than the difference between the electron and ion fluxes onto it, no steady layer exists.
-    Emitted electrons that turn before a potential minimum count as absorbed: the wall returning them would
-    change neither the currents nor the potentials.
+    The wall does not tell emitted electrons that come back from those of the wind. The ones that turn
+    before a potential minimum change neither the currents nor the potentials, but with every return
+    they add to the density next to the wall. Fractions have to stay below 1.
     """
 
     energy_ev: tuple[float, ...]
@@ -59,8 +60,8 @@ class WallReflection:
         fraction = np.array(self.fraction, dtype=float, ndmin=1)
         if (energy.ndim != 1 or energy.shape != fraction.shape or not energy.size
                 or not (np.isfinite(energy).all() and np.isfinite(fraction).all())
-                or energy[0] < 0 or (np.diff(energy) <= 0).any() or fraction.min() < 0 or fraction.max() > 1):
-            raise ValueError("wall reflection requires increasing energies >= 0 and matching fractions between 0 and 1")
+                or energy[0] < 0 or (np.diff(energy) <= 0).any() or fraction.min() < 0 or fraction.max() >= 1):
+            raise ValueError("wall reflection requires increasing energies >= 0 and matching fractions from 0 to below 1")
         object.__setattr__(self, "energy_ev", tuple(energy.tolist()))
         object.__setattr__(self, "fraction", tuple(fraction.tolist()))
 
@@ -83,7 +84,8 @@ class InnerLayer:
     by the absorbed wind electron flux. With a WallReflection, reflected_flux_m2_s
     is the wind electron flux the wall sends back; these electrons are counted
     with the wind in electron_density_m3, and not in escaping_flux_m2_s or
-    emitted_electron_density_m3.
+    emitted_electron_density_m3. Emitted electrons that turn before the minimum
+    are sent back as well; that is in emitted_electron_density_m3 only.
 
     In branch B the exterior returns the slowest of the escaping emitted
     electrons to the edge. returned_flux_m2_s is their flux and
@@ -198,11 +200,11 @@ def solve_crossflow_layer(reservoir: FixedReservoir, emission: MaxwellianEmissio
     is solved together with the sheath, excluding reflected wind electrons
     and recaptured emission from the impacting population.
 
-    Optional reflection makes the wall send back a fraction of the wind
-    electrons that strike it (WallReflection). The layer is then a valley or
-    rises from the wall (branch A or C); the falling layer (branch B) and the
-    similarity test are not implemented with it. Secondaries follow the
-    absorbed electrons only.
+    Optional reflection makes the wall send back a fraction of the electrons
+    that strike it, wherever they come from (WallReflection). The layer is
+    then a valley or rises from the wall (branch A or C); the falling layer
+    (branch B) and the similarity test are not implemented with it.
+    Secondaries follow the absorbed wind electrons only.
 
     Raises ValueError for inputs outside the model and ArithmeticError when
     no layer is found or the root fails a physical test. A root does not

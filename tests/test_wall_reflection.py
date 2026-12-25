@@ -37,7 +37,7 @@ class WallReflectionTest(unittest.TestCase):
     def test_table(self):
         self.assertEqual(TABLE.energy_ev, (10., 30., 100., 300.))
         self.assertEqual(WallReflection(0., 0.3).fraction, (0.3,))
-        for energy, value in (([1., 0.], [0.1, 0.2]), ([0., 1.], [0.1]), ([-1.], [0.1]), ([0.], [1.2]), ([], [])):
+        for energy, value in (([1., 0.], [0.1, 0.2]), ([0., 1.], [0.1]), ([-1.], [0.1]), ([0.], [1.2]), ([0.], [1.]), ([], [])):
             with self.assertRaises(ValueError):
                 WallReflection(energy, value)
 

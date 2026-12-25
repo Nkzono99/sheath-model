@@ -1,5 +1,5 @@
 ! SPDX-License-Identifier: MIT
-!> A wall that sends back part of the wind electrons striking it. The layer is checked through its own
+!> A wall that sends back part of the electrons striking it. The layer is checked through its own
 !! incident quadrature: zero wall current, neutrality and the pressure balance at the edge.
 program test_wall_reflection
   use sheath_model
@@ -190,6 +190,8 @@ program test_wall_reflection
   if (status /= SHEATH_INVALID_ARGUMENT) error stop 'repeated energy'
   call solve_crossflow_layer(wind, s, status, message, reflection=crossflow_reflection([1.0_dp], [1.5_dp]))
   if (status /= SHEATH_INVALID_ARGUMENT) error stop 'fraction above one'
+  call solve_crossflow_layer(wind, s, status, message, reflection=crossflow_reflection([1.0_dp], [1.0_dp]))
+  if (status /= SHEATH_INVALID_ARGUMENT) error stop 'fraction of one'
   call solve_crossflow_layer(wind, s, status, message, reflection=crossflow_reflection([-1.0_dp], [0.5_dp]))
   if (status /= SHEATH_INVALID_ARGUMENT) error stop 'negative energy'
 
@@ -227,13 +229,15 @@ contains
     end if
   end subroutine check_currents
 
-  !> With the Maxwellian emission of wind, also neutrality and the pressure balance at the edge.
+  !> With the Maxwellian emission of wind, also neutrality and the pressure balance at the edge, and the density of the
+  !! emission at the wall.
   subroutine check_layer(layer, law, label, loose)
     type(inner_layer), intent(in) :: layer
     type(crossflow_reflection), intent(in) :: law
     character(*), intent(in) :: label
     real(dp), intent(in) :: loose
-    real(dp) :: a, b, u, w, f, r, tau, flux, density, stress, passing
+    real(dp) :: a, b, u, w, f, r, tau, flux, density, stress, passing, v, step
+    integer, parameter :: steps = 4000
     integer :: j
     call check_currents(layer, law, label, loose)
     a = (layer%wall_potential_v - layer%minimum_potential_v)/te
@@ -264,6 +268,19 @@ contains
     end if
     if (layer%branch == 'A') then
       if (abs(layer%electron_density_m3(size(layer%z_m))/n - 1) > 1.e-2_dp) error stop 'profile at the edge'
+    end if
+    ! Emission at the wall: what escapes passes it once, what turns before the minimum twice, and again with every
+    ! return from the wall.
+    density = sqrt(0.5_dp*pi*tau)*erfc(sqrt(a/tau))
+    step = sqrt(2*a)/steps
+    do j = 1, steps
+      v = step*(j - 0.5_dp)
+      density = density + step*2*exp(-0.5_dp*v*v/tau)/(1 - law%at(0.5_dp*te*v*v))
+    end do
+    density = density*flux/tau*exp(a/tau)
+    if (abs(layer%emitted_electron_density_m3(1)/(n*density) - 1) > 1.e-4_dp + loose) then
+      print *, label, layer%emitted_electron_density_m3(1)/n, density
+      error stop 'emission at the wall'
     end if
   end subroutine check_layer
 end program test_wall_reflection

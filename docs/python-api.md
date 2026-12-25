@@ -190,7 +190,7 @@ disk = sheath.reproject(radius_m=1e6, transverse_speed_mps=3e5)
 - `reservoir`：`FixedReservoir`。電子は `MaxwellianElectrons` の和に限り（$`\kappa`$ 分布は不可）、遠方で中性かつ電流 0（電子密度の和 $`=`$ `ion_density_m3`、電子の内向き流束の和 $`=`$ イオンの流束、どちらも相対 $`10^{-12}`$ 以内）が必要です。イオンは高マッハ数として密度一定で扱います。
 - `emission`：正の外向き流束を持つ `MaxwellianEmission` か `BinnedEmission`。表面の実面積あたりで、照射角による減衰を含めた量を与えます（関数の中で余弦を掛けません）。全運動エネルギーのスペクトルは、各区間で位相空間密度が一定で流束の角分布が余弦則に従う場合に `lambertian_emission` で法線エネルギーへ写せます。
 - `secondaries`（省略可）：`CrossflowSecondaries(peak_yield, peak_energy_ev=350.0, temperature_ev=3.0, perpendicular_temperature_ev=0.0)`。吸収された風の電子による Sternglass 二次電子放出を同時に解きます（`perpendicular_temperature_ev=0.0` では各成分の温度を垂直熱運動温度に使い、正の値では共通の垂直温度を設定）。`BinnedEmission` と組み合わせられるのは `exterior="linear"` だけです。
-- `reflection`（省略可）：`WallReflection(energy_ev, fraction)`。壁に当たった風の電子のうち、同じ法線エネルギーで戻る割合を、壁での法線エネルギー [eV]（0 以上で昇順）の表で渡します。割合は 0〜1 で、間は単調な 3 次式、外は端の値です。`WallReflection(0., 0.2)` のように 1 組だけ渡すと一定の割合になります（[式と適用範囲](model/surface.md#surface-reflection)）。
+- `reflection`（省略可）：`WallReflection(energy_ev, fraction)`。壁に当たった電子のうち、同じ法線エネルギーで戻る割合を、壁での法線エネルギー [eV]（0 以上で昇順）の表で渡します。割合は 0 以上 1 未満で、間は単調な 3 次式、外は端の値です。`WallReflection(0., 0.2)` のように 1 組だけ渡すと一定の割合になります（[式と適用範囲](model/surface.md#surface-reflection)）。
 
 ### 求解関数
 
@@ -222,7 +222,7 @@ disk = sheath.reproject(radius_m=1e6, transverse_speed_mps=3e5)
 | `escaping_flux_m2_s` | 最低点を越えて内層を出る放出電子の数流束 [m⁻² s⁻¹]。Type C では全放出。Type B では、外側から戻る分を引く前の値 |
 | `secondary_flux_m2_s`, `secondary_yield` | 再捕獲前に壁から出た二次電子の数流束 [m⁻² s⁻¹] と、吸収された風の電子流束に対する比（二次電子なしのとき 0） |
 | `returned_flux_m2_s`, `returned_speed_mps` | Type B で、外側から端へ戻ってくる放出電子の数流束 [m⁻² s⁻¹] と、その速さの上限 $`c v_0`$ [m/s]。端に入る電子のうち、これより遅いものが戻ってきた放出電子、速いものが風の電子。Type A・C と、境界の層の `"B"` では 0 |
-| `reflected_flux_m2_s` | 壁が反射した電子の数流束 [m⁻² s⁻¹]。`escaping_flux_m2_s` には入らない。反射がなければ 0 |
+| `reflected_flux_m2_s` | 内層の上から来た電子のうち、壁が反射した分の数流束 [m⁻² s⁻¹]。`escaping_flux_m2_s` には入らない。反射がなければ 0 |
 | `ion_density_change` | 得た電位を定常のイオン流体に戻したときの最大 $`\lvert n_i/n_0 - 1\rvert`$（[イオン](model/steady/inner-layer.md#steady-ions)） |
 | `inward_speed_mps`, `speed_weights_mps`, `inward_vdf_s_m4` | 端で壁へ向かう分布の求積の速さ [m/s]、重み [m/s]、分布 [s m⁻⁴] |
 | `wind_inward_speed_mps` | 各節点に入る軌道の、未擾乱の風での速さ [m/s]。`"linear"` では端の擾乱の 1 次まで。Type B では、戻ってきた放出電子の節点（速さが `returned_speed_mps` 未満）は NaN で、風の節点は負（風の中で壁から遠ざかっていた）になりうる |
@@ -871,7 +871,7 @@ for hour, point in zip(hours, points):
 
 | 項目 | 渡すもの |
 | --- | --- |
-| `reflection` | `WallReflection`。面に当たった風の電子のうち戻る割合の、交点とともに動く系での磁場方向のエネルギーに対する表 |
+| `reflection` | `WallReflection`。面に当たった電子のうち戻る割合の、交点とともに動く系での磁場方向のエネルギーに対する表 |
 | `photo_kappa` | 光電子の法線方向の速さの $`\kappa`$。0 は Maxwell 分布、使うなら 2 より大きい値 |
 | `shadow` | `SurfaceShadow(zenith_deg, fraction)`。太陽天頂角 [°]（0〜90 で昇順）と、凹凸で日の当たらない割合（0 以上 1 未満）の表。`SurfaceShadow.smith(rms_slope_deg, zenith_deg=None)` は、斜面の傾きの rms [°] から表を作る（角を省くと 0〜89.5° の 180 点） |
 | `secondaries` | `CrossflowSecondaries`。`exterior="linear"` だけ |

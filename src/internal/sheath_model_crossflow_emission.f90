@@ -29,10 +29,10 @@ module sheath_model_crossflow_emission
     procedure :: outrun
   end type
 
-  !> Fraction of the electrons striking the wall from above the layer that leave it again with the same
-  !! normal energy, tabulated against that energy at the wall. Between the tabulated energies the fraction
-  !! is a monotone cubic with zero slope at both ends; outside them it keeps the end values. One entry is a
-  !! constant fraction and an unallocated table an absorbing wall.
+  !> Fraction of the electrons striking the wall, wherever they come from, that leave it again with the same
+  !! normal energy, tabulated against that energy at the wall and below 1. Between the tabulated energies the
+  !! fraction is a monotone cubic with zero slope at both ends; outside them it keeps the end values. One
+  !! entry is a constant fraction and an unallocated table an absorbing wall.
   type :: crossflow_reflection
     real(dp), allocatable :: energy_ev(:), fraction(:)
   contains
@@ -119,7 +119,7 @@ contains
     valid = all(ieee_is_finite(self%energy_ev)) .and. all(ieee_is_finite(self%fraction))
     if (.not. valid) return
     valid = self%energy_ev(1) >= 0 .and. all(self%energy_ev(2:) > self%energy_ev(:n - 1)) .and. &
-        minval(self%fraction) >= 0 .and. maxval(self%fraction) <= 1
+        minval(self%fraction) >= 0 .and. maxval(self%fraction) < 1
   end function
 
   !> Reflected fraction at wall normal energy energy [eV].

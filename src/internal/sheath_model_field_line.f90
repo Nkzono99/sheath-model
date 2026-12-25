@@ -45,8 +45,8 @@ module sheath_model_field_line
     ! Kappa of the photoelectron speeds normal to the surface, (1 + v**2/(2 kappa sigma**2))**(-kappa) with
     ! sigma**2 = e photo_temperature_ev/m. Zero: a Maxwellian at photo_temperature_ev.
     real(dp) :: photo_kappa = 0.0_dp
-    ! Fraction of the wind electrons striking the surface that it sends back along the field with their
-    ! energy, against that energy in the frame of the contact. Not allocated: an absorbing surface.
+    ! Fraction of the electrons striking the surface, wherever they come from, that it sends back along the field
+    ! with their energy, against that energy in the frame of the contact. Not allocated: an absorbing surface.
     type(crossflow_reflection) :: reflection
     ! Secondary electrons per absorbed wind electron, lit or not. The impact energy and the emission are those
     ! in the frame of the surface: each contact sets approach_ev and release from its own motion and slope.
@@ -269,7 +269,7 @@ contains
       message = 'Expected nonnegative ion_temperature_ev and ion_polytropic_index >= 1.'
       if (.not. ieee_is_finite(w%ion_temperature_ev) .or. w%ion_temperature_ev < 0._dp) return
       if (.not. ieee_is_finite(w%ion_polytropic_index) .or. w%ion_polytropic_index < 1._dp) return
-      message = 'Surface reflection requires increasing energies >= 0 and fractions between 0 and 1.'
+      message = 'Surface reflection requires increasing energies >= 0 and fractions from 0 to below 1.'
       if (.not. w%reflection%valid()) return
       message = 'Invalid secondary yield, peak energy or temperature.'
       if (.not. w%secondaries%valid()) return

@@ -683,7 +683,7 @@ end program steady_sphere
 | `call solve_crossflow_disk(input, result, status, message [, radius_m, transverse_speed_mps, exterior, secondaries, mobile_ions, reflection])` | 半径 `radius_m` の一様な円板 → `crossflow_sheath`。`exterior`・`secondaries`・`reflection` は球と同じ。`mobile_ions`（既定 `.false.`）を真にすると線形の外側の内層で冷イオンの加速を含める |
 
 - `input` は `fixed_reservoir_input`（[入力](#fixed-reservoir-input)）。電子は `maxwellian_electrons` の成分に限り（$`\kappa`$ 成分は不可）、遠方で中性かつ電流 0（電子密度の和 $`=`$ `ion_density_m3`、電子の内向き流束の和 $`=`$ イオンの流束、相対 $`10^{-12}`$ 以内）が必要です。放出源 `input%emission` は正の外向き流束を持つ Maxwell 源か bin 源で、表面の実面積あたり、照射角の係数を含めた量です。
-- 壁が返す電子の条件は 2 つの型で渡します（[式と適用範囲](model/surface.md)）。`crossflow_secondaries` の成分は `peak_yield`（既定 0）、`peak_energy_ev`（350）、`temperature_ev`（3）、`perpendicular_temperature_ev`（0）と、面に対して動く層のための `approach_ev`（0。層の速さで動く電子のエネルギー。層が面から離れるなら正、面へ近づくなら負）、`release`（1。放出のうち磁場に沿って出る割合）です。型束縛関数 `struck(energy_ev)` は層の中の壁での法線エネルギーから面に当たるエネルギーを、`outrun()` は層に入れる二次電子のエネルギーの下限の平方根を返します。磁力線移流の交点は後の 2 つを自分で設定するので、内層だけを解くときは既定のままにします。`crossflow_reflection(energy_ev, fraction)` は、壁での法線エネルギー [eV]（0 以上で昇順）と戻る割合（0〜1）の、同じ長さの表です。間は単調な 3 次式、外は端の値で、型束縛関数 `at(energy_ev)` が割合を返します。
+- 壁が返す電子の条件は 2 つの型で渡します（[式と適用範囲](model/surface.md)）。`crossflow_secondaries` の成分は `peak_yield`（既定 0）、`peak_energy_ev`（350）、`temperature_ev`（3）、`perpendicular_temperature_ev`（0）と、面に対して動く層のための `approach_ev`（0。層の速さで動く電子のエネルギー。層が面から離れるなら正、面へ近づくなら負）、`release`（1。放出のうち磁場に沿って出る割合）です。型束縛関数 `struck(energy_ev)` は層の中の壁での法線エネルギーから面に当たるエネルギーを、`outrun()` は層に入れる二次電子のエネルギーの下限の平方根を返します。磁力線移流の交点は後の 2 つを自分で設定するので、内層だけを解くときは既定のままにします。`crossflow_reflection(energy_ev, fraction)` は、壁での法線エネルギー [eV]（0 以上で昇順）と戻る割合（0 以上 1 未満）の、同じ長さの表です。間は単調な 3 次式、外は端の値で、型束縛関数 `at(energy_ev)` が割合を返します。
 - 球・円板で省略した幾何は公開定数 `CROSSFLOW_DEFAULT_RADIUS_M`（1737.4 km）、`CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS`（468 km/s × sin 45° ≈ 330.9 km/s）、`CROSSFLOW_DEFAULT_SOLAR_COSINE`（cos 45° ≈ 0.7071）です（[既定の幾何](model/steady/index.md#steady-defaults)）。半径と速さは正の有限値です。風の速さとコーン角から横流れ・太陽天頂角・法線ドリフトをそろえる方法は [風の向きとコーン角](model/steady/index.md#steady-cone-angle) にあります。
 - `status`：引数の不正（`'nonlinear'`・`'linear'` 以外の `exterior` を含む）は `SHEATH_INVALID_ARGUMENT`、内層の零電流解が見つからない（`'linear'` での Type B の条件、Type B の戻ってきた電子の条件の残差が許容値を超える条件など。[Type B の制約](model/steady/inner-layer.md#steady-type-b)）・求積の次数で結果が変わる・外へ出るモードが端を再現しない・非線形の外側の最小二乗が収束しないか誤差が許容値を超えるときは `SHEATH_NUMERICAL_FAILURE` か `SHEATH_NO_PHYSICAL_SOLUTION` です。`message` は内層で最初に棄却された候補の理由、または外側の診断です。外側の最終残差が許容値を超えた場合は、密度と圧力の誤差と許容値を示します。`solve_crossflow_exterior`、`solve_crossflow_sphere`、`solve_crossflow_disk` は、失敗時に `result` を既定値（配列は未割り付け）に戻します。`solve_crossflow_layer` の失敗時の `result` は使いません。
 
@@ -900,7 +900,7 @@ call solve_diurnal_cycle(input, hours, results, status, message, &
 | 成分 | 意味・単位 | 既定値と条件 |
 | --- | --- | --- |
 | `photo_kappa` | 光電子の法線方向の速さの $`\kappa`$（`real(dp)`） | 0 は Maxwell 分布。使うなら 2 より大きい値 |
-| `reflection` | `crossflow_reflection` 型。面に当たった風の電子のうち戻る割合の、交点とともに動く系でのエネルギーに対する表 | 未確保：吸収する面 |
+| `reflection` | `crossflow_reflection` 型。面に当たった電子のうち戻る割合の、交点とともに動く系でのエネルギーに対する表 | 未確保：吸収する面 |
 | `secondaries` | `crossflow_secondaries` 型。`approach_ev` と `release` は交点ごとに設定されるので、渡しても使わない | `peak_yield` が 0：なし。`exterior = 'linear'` だけ |
 | `shadow_zenith_deg(:)`、`shadow_fraction(:)` | 太陽天頂角 [°] と、凹凸で日の当たらない割合の表（`real(dp)`）。間は線形、外は端の値 | 未確保：なめらかな面。角は 0〜90 で昇順、割合は 0 以上 1 未満 |
 | `exterior` | 昼の交点の外側。`'linear'` または `'nonlinear'`（`character(9)`）。夜の交点は常に線形 | `'linear'` |
