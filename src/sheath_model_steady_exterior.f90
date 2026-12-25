@@ -24,7 +24,7 @@ module sheath_model_steady_exterior
   ! The discretization, for tests of the moments at given knot potentials.
   public :: similarity, similarity_setup, similarity_moments, similarity_fit, cell_step
   ! Shared internally with the layer that is solved together with its exterior.
-  public :: population, critical, emission_cuts, side, insert_cuts, solve_positive
+  public :: population, critical, first_minimum, emission_cuts, side, insert_cuts, solve_positive
 
   !> Similarity profile of the exterior. speed_mps are the knots of height over elapsed time, from the edge
   !! (zero) to the undisturbed wind, and potential_v the potential there relative to the wind; between knots it
@@ -292,6 +292,12 @@ contains
       before = turned
     end do
     if (want) then
+      ! In a nearly flat cell the orbits next to its stationary speed part faster than numbers can tell. They carry
+      ! no weight.
+      if (.not. all(ieee_is_finite(t)) .or. .not. ieee_is_finite(ty)) then
+        ty = 0
+        t = 0
+      end if
       dy = ty
       dg = t
     end if
@@ -411,6 +417,23 @@ contains
       dy(k, :) = t
     end do
   end subroutine critical
+
+  !> Knots from..to of the potential where it first stops falling from the edge; zero if it rises from there.
+  pure subroutine first_minimum(phi, from, to)
+    real(dp), intent(in) :: phi(0:)
+    integer, intent(out) :: from, to
+    to = 0
+    do while (to < size(phi) - 1)
+      if (phi(to + 1) > phi(to)) exit
+      to = to + 1
+    end do
+    from = to
+    do while (from > 0)
+      if (phi(from - 1) > phi(from)) exit
+      from = from - 1
+    end do
+    if (from == 0) to = 0
+  end subroutine first_minimum
 
   !> A launch energy edge can produce two moving quadrature cuts at
   !! the same height. Follow the outgoing orbit and, when it turns,
@@ -568,7 +591,8 @@ contains
   !! residual to be discarded (ok = false) before all the knots have been traced.
   !! With a reflecting wall every orbit is followed through its reflections (population), and the electrons that
   !! come back from the exterior and are reflected add the images of returned as boundaries.
-  !! Where the potential falls again towards the last knot, the electrons at rest there bound the wind electrons on
+  !! Next to the edge the potential may have a minimum of its own above the lowest one: it adds boundaries like those
+  !! of the lowest. Where the potential falls again towards the last knot, the electrons at rest there bound the wind electrons on
   !! the incoming side.
   !! density_slope and stress_slope (i, k), with ddensity and dstress, are the derivatives with respect to the
   !! slope of cell k.
@@ -585,6 +609,8 @@ contains
     real(dp) :: g(s%n), kink(0:s%n), jump(0:s%n), up(0:s%n), down(0:s%n), width(s%n)
     real(dp) :: dkink(0:s%n, s%n), djump(0:s%n, s%n), dup(0:s%n, s%n), ddown(0:s%n, s%n)
     real(dp) :: mirror(0:s%n, 2), dmirror(0:s%n, s%n, 2), fall(0:s%n), dfall(0:s%n, s%n)
+    real(dp) :: near_down(0:s%n), near_up(0:s%n), dnear_down(0:s%n, s%n), dnear_up(0:s%n, s%n)
+    integer :: near_lo, near_hi
     real(dp), allocatable :: cuts(:, :, :), dcuts(:, :, :, :)
     ! Images of the limit of the returned electrons after one, two, ... reflections at the wall.
     integer, parameter :: images = 4
@@ -605,6 +631,10 @@ contains
     end if
     kink = 0
     jump = 0
+    near_down = 0
+    near_up = 0
+    near_lo = 0
+    near_hi = 0
     up = 0
     down = 0
     mirror = 0
@@ -635,6 +665,11 @@ contains
       call critical(s, g, lo, s%n, -tiny(1.0_dp), up, dup)
       ! Where the potential first rises from the edge, the electrons at rest there are a boundary too.
       if (g(1) > 0) call critical(s, g, 0, s%n, -tiny(1.0_dp), kink, dkink)
+      call first_minimum(phi, near_lo, near_hi)
+      if (near_hi > 0 .and. near_hi < lo) then
+        call critical(s, g, near_hi, 0, tiny(1.0_dp), near_down, dnear_down)
+        call critical(s, g, near_lo, s%n, -tiny(1.0_dp), near_up, dnear_up)
+      end if
       if (s%b > 0) call emission_cuts(s, g, s%b, mirror, dmirror)
     end if
     call critical(s, g, s%n, 0, tiny(1.0_dp), fall, dfall)
@@ -645,7 +680,11 @@ contains
     image = 0
     dimage = 0
     if ((s%m%reflection%active() .or. s%b > 0) .and. s%low > 0) then
-      if (down(0) > tiny(1.0_dp)) call emission_cuts(s, g, down(0), image(:, :, 1), dimage(:, :, :, 1), ddown(0, :))
+      if (near_down(0) > tiny(1.0_dp)) then
+        call emission_cuts(s, g, near_down(0), image(:, :, 1), dimage(:, :, :, 1), dnear_down(0, :))
+      else if (down(0) > tiny(1.0_dp)) then
+        call emission_cuts(s, g, down(0), image(:, :, 1), dimage(:, :, :, 1), ddown(0, :))
+      end if
       do j = 2, images
         if (image(0, 2, j - 1) <= tiny(1.0_dp)) exit
         call emission_cuts(s, g, image(0, 2, j - 1), image(:, :, j), dimage(:, :, :, j), dimage(0, :, 2, j - 1))
@@ -695,7 +734,7 @@ contains
     subroutine at_knot(i, fine_orbits)
       integer, intent(in) :: i
       logical, intent(out) :: fine_orbits
-      real(dp) :: breaks(3), dbreaks(s%n, 3), x, df, dn(s%n), dp_(s%n), dlabel(s%n)
+      real(dp) :: breaks(4), dbreaks(s%n, 4), x, df, dn(s%n), dp_(s%n), dlabel(s%n)
       real(dp), allocatable :: edges(:), dedges(:, :), yo(:), wo(:), dyo(:, :), dwo(:, :), yi(:), wi(:), dyi(:, :)
       real(dp), allocatable :: dwi(:, :), y(:), w(:), dy(:, :), dw(:, :), f(:), label(:), far(:), dfar(:)
       real(dp), allocatable :: tangent(:, :), start(:)
@@ -740,6 +779,7 @@ contains
           end if
         end if
         call add_break(-kink(i), -dkink(i, :), nb, breaks, dbreaks)
+        if (i > near_lo) call add_break(-near_up(i), -dnear_up(i, :), nb, breaks, dbreaks)
         call side(breaks(:nb), dbreaks(:, :nb), s%tail_out, edges, dedges)
         call insert_cuts(edges, dedges, cuts(i, 1, :), dcuts(i, :, 1, :))
         do j = images, 1, -1
@@ -763,6 +803,7 @@ contains
             dbreaks(:, :2) = dbreaks(:, 2:1:-1)
           end if
         end if
+        if (i < near_hi) call add_break(near_down(i), dnear_down(i, :), nb, breaks, dbreaks)
         if (i < s%n) call add_break(fall(i), dfall(i, :), nb, breaks, dbreaks)
         call side(breaks(:nb), dbreaks(:, :nb), s%tail_in, edges, dedges)
         call insert_cuts(edges, dedges, cuts(i, 2, :), dcuts(i, :, 2, :))

@@ -55,6 +55,10 @@ module sheath_model_field_line
     ! The lit and the unlit part are separate field lines and the lit part emits all the photoelectrons.
     ! Not allocated: a smooth surface.
     real(dp), allocatable :: shadow_zenith_deg(:), shadow_fraction(:)
+    ! The exterior of the sunlit contacts: 'linear', its linear response, or 'nonlinear', a potential that depends on
+    ! height over elapsed time, with every electron followed along its orbit. The nonlinear one also has layers that
+    ! fall from the wall to the edge, where the exterior returns slow electrons. It excludes secondaries.
+    character(9) :: exterior = 'linear'
   contains
     procedure :: shadow
   end type field_line_input
@@ -264,6 +268,10 @@ contains
       if (.not. w%reflection%valid()) return
       message = 'Invalid secondary yield, peak energy or temperature.'
       if (.not. w%secondaries%valid()) return
+      message = 'exterior must be nonlinear or linear.'
+      if (w%exterior /= 'nonlinear' .and. w%exterior /= 'linear') return
+      message = 'Secondaries require the linear exterior.'
+      if (w%exterior == 'nonlinear' .and. w%secondaries%peak_yield > 0) return
       message = 'Expected photo_kappa = 0 for a Maxwellian or photo_kappa > 2.'
       if (.not. ieee_is_finite(w%photo_kappa) .or. (w%photo_kappa /= 0 .and. w%photo_kappa <= 2)) return
       message = 'A shadow table requires increasing zenith angles within 0 to 90 degrees and fractions in [0, 1).'

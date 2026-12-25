@@ -579,7 +579,8 @@ contains
     law%approach_ev = 0.5_dp*input%electron_mass_kg*max(0._dp, w_geom)**2/qe
     law%release = s
     call field_line_modes(v, o, status, message, p%transition /= 'frozen', -p%edge_field_v_m/field_unit, actions, &
-        reflection=input%reflection, secondaries=law)
+        reflection=input%reflection, secondaries=law, &
+        nonlinear=input%exterior == 'nonlinear' .and. p%solar_elevation_deg > 0)
     if (status /= SHEATH_OK) then
       if (p%transition == 'poisson' .and. tail_flux(b_e, 0._dp) <= 1.e-4_dp*sqrt(2*pi)*b_e .and. &
           p%source_flux_m2_s <= 1.e-6_dp*p%ion_flux_m2_s) then
@@ -878,7 +879,7 @@ contains
     if (present(profile)) profile%fan = fan
   contains
     !> A rough surface: its unlit share emits nothing and floats on its own, and the lit share emits all the
-    !! photoelectrons. The exterior is linear, so the two launch their modes side by side.
+    !! photoelectrons. The two launch their modes side by side, which is exact for the linear exterior.
     subroutine rough()
       type(field_line_input) :: part
       type(field_line_contact) :: lit, unlit

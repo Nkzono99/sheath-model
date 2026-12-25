@@ -1,8 +1,9 @@
 import unittest
+from dataclasses import replace
 
 import numpy as np
 
-from sheath_model import (BinnedEmission, FixedReservoir, MaxwellianElectrons, MaxwellianEmission, WallReflection,
+from sheath_model import (BinnedEmission, CrossflowSecondaries, FixedReservoir, MaxwellianElectrons, MaxwellianEmission, WallReflection,
                           solve_crossflow_layer, solve_crossflow_sphere)
 from sheath_model._constants import ME, QE
 from sheath_model.field_line import FieldLineWind, prepare_field_line, solve_field_line_contact
@@ -113,6 +114,24 @@ class WallReflectionTest(unittest.TestCase):
                                delta=1e-5 * back.ion_flux_m2_s)
         history = prepare_field_line(back_wind, 8, bins=16, allow_partial=True)
         self.assertGreater(len(history.contacts), 0)
+
+    def test_field_line_nonlinear_exterior(self):
+        """The layer solved together with the exterior: close to the linear one, and the same wall current."""
+        wind = FieldLineWind(1737.4e3, 8.7e6, 12., 468e3, 1.58822518786716e13)
+        linear = solve_field_line_contact(wind, -0.5)
+        contact = solve_field_line_contact(replace(wind, exterior="nonlinear"), -0.5)
+        self.assertTrue(contact.resolved)
+        self.assertNotEqual(contact.edge_v, linear.edge_v)
+        self.assertAlmostEqual(contact.edge_v, linear.edge_v, delta=0.5)
+        self.assertAlmostEqual(contact.electron_flux_m2_s - contact.escaping_flux_m2_s, contact.ion_flux_m2_s,
+                               delta=2e-4 * contact.ion_flux_m2_s)
+        with self.assertRaises(ValueError):
+            solve_field_line_contact(replace(wind, exterior="other"), -0.5)
+        with self.assertRaises(ValueError):
+            solve_field_line_contact(replace(wind, exterior="nonlinear", secondaries=CrossflowSecondaries(1., 350., 3.)), -0.5)
+        # The unlit side keeps the linear exterior.
+        self.assertEqual(solve_field_line_contact(replace(wind, exterior="nonlinear"), 0.2).edge_v,
+                         solve_field_line_contact(wind, 0.2).edge_v)
 
 
 if __name__ == "__main__":

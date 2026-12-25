@@ -13,6 +13,7 @@ module sheath_model_projected
       crossflow_secondaries, crossflow_reflection, reflected_wind, reflection_breaks, merged
   use sheath_model_quadrature, only: gauss_legendre_unit
   use sheath_model_steady_exterior, only: crossflow_exterior, exterior_of_layer, similarity_modes
+  use sheath_model_joint_layer, only: joint_state, joint_solve, joint_modes
   implicit none
   private
   public :: crossflow_sheath, crossflow_profile, exterior_plane, solve_crossflow_disk, solve_crossflow_sphere
@@ -187,7 +188,11 @@ contains
   !> Unprojected spectrum of an element of a moving field line. Zero
   !! emission is allowed for the thermal, purely absorbing limit.
   !! line_field is the magnitude in Te/lambda_D of a finite edge field.
-  subroutine field_line_modes(input, result, status, message, mobile_ions, line_field, actions, reflection, secondaries)
+  !> With nonlinear the layer is solved together with the exterior that depends on height over elapsed time, and the
+  !! modes are the steps of that potential (sheath_model_joint_layer).
+  subroutine field_line_modes(input, result, status, message, mobile_ions, line_field, actions, reflection, secondaries, &
+      nonlinear)
+    logical, intent(in), optional :: nonlinear
     type(crossflow_reflection), intent(in), optional :: reflection
     type(crossflow_secondaries), intent(in), optional :: secondaries
     type(dark_action), optional, intent(out) :: actions(2)
@@ -197,9 +202,51 @@ contains
     type(crossflow_sheath), intent(out) :: result
     integer(i32), intent(out) :: status
     character(*), intent(out) :: message
+    if (present(nonlinear)) then
+      if (nonlinear) then
+        call nonlinear_modes(input, result, status, message, mobile_ions, line_field, reflection)
+        return
+      end if
+    end if
     call linear_modes(input, result, status, message, line_mobile_ions=mobile_ions, line_field=line_field, actions=actions, &
         reflection=reflection, secondaries=secondaries)
   end subroutine field_line_modes
+
+  !> The layer of an absorbing wall with the linear exterior is the start. The modes are ordered by speed like those of
+  !! the linear exterior; the outgoing distribution is on the same speeds.
+  subroutine nonlinear_modes(input, result, status, message, mobile_ions, line_field, reflection)
+    type(fixed_reservoir_input), intent(in) :: input
+    type(crossflow_sheath), intent(out) :: result
+    integer(i32), intent(out) :: status
+    character(*), intent(out) :: message
+    logical, intent(in) :: mobile_ions
+    real(dp), intent(in), optional :: line_field
+    type(crossflow_reflection), intent(in), optional :: reflection
+    type(valley_model) :: m
+    type(inner_layer) :: start
+    type(joint_state) :: e
+    real(dp), allocatable :: v(:), w(:), steps(:), g(:), back(:)
+
+    call fit_valley(input, .true., m, start, status, message, line_mobile_ions=mobile_ions, line_field=line_field)
+    if (status /= SHEATH_OK) return
+    m%linear_exterior = .false.
+    if (present(reflection)) then
+      if (reflection%active()) m%reflection = reflection
+    end if
+    call joint_solve(m, start, e, result%layer, status, message)
+    if (status /= SHEATH_OK) return
+    call joint_modes(m, e, v, w, steps, g, back)
+    result%outward_speed_mps = v*m%v0
+    result%outward_weights_mps = w*m%v0
+    result%outward_vdf_s_m4 = g*(m%n0/m%v0)
+    result%reflected_vdf_s_m4 = back*(m%n0/m%v0)
+    result%mode_voltage_v = steps*m%temp
+    status = SHEATH_NUMERICAL_FAILURE
+    message = 'The fronts of the exterior do not add up to the edge potential.'
+    if (abs(sum(result%mode_voltage_v) - result%layer%edge_potential_v) > 1.e-6_dp*m%temp) return
+    status = SHEATH_OK
+    message = ''
+  end subroutine nonlinear_modes
 
   subroutine linear_modes(input, result, status, message, radius_m, transverse_speed_mps, mu, line_mobile_ions, &
       line_field, actions, secondaries, mobile_ions, reflection)

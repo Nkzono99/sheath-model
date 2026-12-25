@@ -79,6 +79,11 @@ class FieldLineWind:
     # Secondary electrons per absorbed wind electron, lit or not. Impact energy and emission are those in the
     # frame of the surface: only the secondaries that outrun the contact enter the layer. None is no emission.
     secondaries: CrossflowSecondaries | None = None
+    # Exterior of the sunlit contacts: "linear", its linear response, or "nonlinear", a potential that depends on
+    # height over elapsed time, with every electron followed along its orbit. The nonlinear one also has layers
+    # that fall from the wall to the edge, where the exterior returns slow electrons. It excludes secondaries and
+    # takes a minute or more per contact with a reflecting surface.
+    exterior: str = "linear"
 
 
 @dataclass(frozen=True)
@@ -290,7 +295,15 @@ def _params(wind):
                      wind.ion_temperature_ev, wind.ion_polytropic_index, getattr(wind, "photo_kappa", 0.),
                      *crossflow_secondary_params(getattr(wind, "secondaries", None)),
                      *_reflection(getattr(wind, "reflection", None)),
-                     *_shadow(getattr(wind, "shadow", None))], dtype=float)
+                     *_shadow(getattr(wind, "shadow", None)),
+                     _exterior(getattr(wind, "exterior", "linear"))], dtype=float)
+
+
+def _exterior(name):
+    try:
+        return float(("linear", "nonlinear").index(name))
+    except ValueError:
+        raise ValueError("exterior must be 'linear' or 'nonlinear'") from None
 
 
 def _reflection(law):

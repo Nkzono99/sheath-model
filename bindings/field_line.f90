@@ -13,7 +13,7 @@ contains
   ! p: eleven scalars of field_line_input, the peak yield, peak energy, temperature and perpendicular
   ! temperature of the secondaries, then the number n of entries of the surface reflection table, its n
   ! energies and its n fractions, then the number m of entries of the shadow table, its m zenith angles and
-  ! its m fractions.
+  ! its m fractions, then 1 for the nonlinear exterior and 0 for the linear one.
   function wind(p)
     real(c_double), intent(in) :: p(*)
     type(field_line_input) :: wind
@@ -27,6 +27,7 @@ contains
       wind%shadow_zenith_deg = p(18 + 2*n:17 + 2*n + m)
       wind%shadow_fraction = p(18 + 2*n + m:17 + 2*n + 2*m)
     end if
+    if (p(18 + 2*n + 2*m) > 0) wind%exterior = 'nonlinear'
   end function
 
   subroutine send_contact(c, code, send)
