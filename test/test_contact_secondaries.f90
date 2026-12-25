@@ -116,7 +116,7 @@ contains
   subroutine check_layer(l, label)
     type(inner_layer), intent(in) :: l
     character(*), intent(in) :: label
-    integer, parameter :: m = 4000
+    integer, parameter :: m = 40000
     real(dp), allocatable :: normal(:), flux(:), t(:)
     real(dp) :: barrier, cut, secondary, x, u, w, sigma, past, b, h, escaping
     integer :: j
@@ -136,7 +136,7 @@ contains
       secondary = secondary + h*exp(-x)*sum(flux*7.4_dp*law%peak_yield*t*exp(-2*sqrt(t)))
     end do
     secondary = law%release*secondary
-    if (abs(l%secondary_flux_m2_s/secondary - 1) > 1.e-5_dp) then
+    if (abs(l%secondary_flux_m2_s/secondary - 1) > 1.e-6_dp) then
       print *, label, l%secondary_flux_m2_s, secondary
       error stop 'secondary flux'
     end if
@@ -150,7 +150,7 @@ contains
       past = past + h*u*exp(-0.5_dp*(u + b)**2)
     end do
     escaping = photo*exp(-barrier/tph) + secondary*past
-    if (abs(l%escaping_flux_m2_s/escaping - 1) > 1.e-5_dp) then
+    if (abs(l%escaping_flux_m2_s/escaping - 1) > 1.e-6_dp) then
       print *, label, l%escaping_flux_m2_s, escaping
       error stop 'escaping flux'
     end if
