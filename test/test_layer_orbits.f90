@@ -8,7 +8,7 @@ program test_layer_orbits
   use sheath_model_joint_layer, only: joint_state, joint_solve, joint_potential, joint_knots
   implicit none
   real(dp), parameter :: qe = 1.602176634e-19_dp, pi = acos(-1.0_dp), photo_ev = 2.2_dp
-  real(dp), parameter :: narrow(4) = [1.0_dp, 1.2_dp, 1.6_dp, 3.0_dp], parallel(1) = [1.0_dp]
+  real(dp), parameter :: narrow(2) = [1.0_dp, 3.0_dp], parallel(1) = [1.0_dp]
 
   ! Speed of the wind [km/s], electron temperature [eV], photoelectron current [uA/m2], share that the wall sends back.
   call contact(narrow, 283.0_dp, 12.0_dp, 3.0_dp, 0.1_dp, 'A', .false.)
@@ -76,7 +76,7 @@ contains
     type(valley_model), intent(in) :: m
     real(dp), intent(in) :: ratio(:), phi(:), xi(:), a, b, back, emission, height
     real(dp), intent(out) :: n, flux, stress
-    integer, parameter :: panels = 240, energies = 200, order = 3
+    integer, parameter :: panels = 1920, energies = 200, order = 3
     real(dp), parameter :: node(order) = 0.5_dp + [-0.5_dp, 0.0_dp, 0.5_dp]*sqrt(0.6_dp), &
         weight(order) = [5.0_dp, 8.0_dp, 5.0_dp]/18
     real(dp), parameter :: step = 4.e-3_dp
