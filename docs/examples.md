@@ -459,6 +459,7 @@ python examples/plot_model_outer.py --only wall_scan --wall-scan build/wall_scan
 | 名前 | 内容 | 関連ドキュメント |
 | --- | --- | --- |
 | [wind_connection.py](../examples/wind_connection.py) | Fortran の `wind_connection` と同じ。`--emission uv` / `uv-tail`、`--sphere` / `--disk`（日付を付けられる）、`--oblique` | [横流れモデル](python-api.md#steady-connection) · [時間発展](python-api.md#steady-tools) · [斜め磁場](python-api.md#steady-geometry) |
+| [field_line_surface.py](../examples/field_line_surface.py) | 1 つの昼の交点で、面の反射、二次電子、光電子の裾、影、非線形の外側、磁気ミラーを 1 つずつ加えた壁・最低点・端の電位（2 コアで 1〜2 分） | [面が電子を返すとき](model/surface.md) |
 | [field_line.py](../examples/field_line.py) | 交点の一括求解と同じ履歴を使った明暗境界・後流の断面 | [磁力線移流](python-api.md#field-line) |
 | [plot_field_line_oblique.py](../examples/plot_field_line_oblique.py) | 太陽風と 45° の IMF の下で磁力線移流モデル（`transition="poisson"`, `wall_coupled=True`）を解き、全周 24 時の電位と月面周囲の 2D 電位・後流密度・光電子雲の図（16:9 PNG）を生成 | [斜め IMF（45°）の月面周囲の環境](model/field-line.md#field-line-oblique) · [物理モデルの頁の図](#field-line-figures) |
 | [kinetic_wake.py](../examples/kinetic_wake.py) | `solve_kinetic_line` による運動論的ウェイクと Boltzmann 電子応答の比較、および開いた断面を `evolve_arrival_wake` に引き継ぐ計算 | [後流の運動論と対向流](model/wake.md#kinetic-wake-line) · [Python API](python-api.md#wake-api) |

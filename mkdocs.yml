@@ -86,6 +86,7 @@ nav:
           - 夜側の電子と空間電荷制限: model/rarefaction/night.md
       - 昼夜の切り替え: model/diurnal.md
       - 磁力線移流: model/field-line.md
+      - 面が電子を返すとき: model/surface.md
       - 後流の運動論と対向流: model/wake.md
       - Zhao モデル:
           - model/zhao/index.md
