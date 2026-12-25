@@ -222,13 +222,13 @@ disk = sheath.reproject(radius_m=1e6, transverse_speed_mps=3e5)
 | `escaping_flux_m2_s` | 最低点を越えて内層を出る放出電子の数流束 [m⁻² s⁻¹]。Type C では全放出。Type B では、外側から戻る分を引く前の値 |
 | `secondary_flux_m2_s`, `secondary_yield` | 再捕獲前に壁から出た二次電子の数流束 [m⁻² s⁻¹] と、吸収された風の電子流束に対する比（二次電子なしのとき 0） |
 | `returned_flux_m2_s`, `returned_speed_mps` | Type B で、外側から端へ戻ってくる放出電子の数流束 [m⁻² s⁻¹] と、その速さの上限 $`c v_0`$ [m/s]。端に入る電子のうち、これより遅いものが戻ってきた放出電子、速いものが風の電子。Type A・C と、境界の層の `"B"` では 0 |
-| `reflected_flux_m2_s` | 壁が反射した風の電子の数流束 [m⁻² s⁻¹]。`escaping_flux_m2_s` には入らない。反射がなければ 0 |
+| `reflected_flux_m2_s` | 壁が反射した電子の数流束 [m⁻² s⁻¹]。`escaping_flux_m2_s` には入らない。反射がなければ 0 |
 | `ion_density_change` | 得た電位を定常のイオン流体に戻したときの最大 $`\lvert n_i/n_0 - 1\rvert`$（[イオン](model/steady/inner-layer.md#steady-ions)） |
 | `inward_speed_mps`, `speed_weights_mps`, `inward_vdf_s_m4` | 端で壁へ向かう分布の求積の速さ [m/s]、重み [m/s]、分布 [s m⁻⁴] |
 | `wind_inward_speed_mps` | 各節点に入る軌道の、未擾乱の風での速さ [m/s]。`"linear"` では端の擾乱の 1 次まで。Type B では、戻ってきた放出電子の節点（速さが `returned_speed_mps` 未満）は NaN で、風の節点は負（風の中で壁から遠ざかっていた）になりうる |
 | `similarity_minimum_excluded` | `"nonlinear"` の Type A でだけ行う判定。高さと時刻の比だけで決まる、滑らかで準中性の外側を仮定したとき、端と風の途中に全域の最低点を置けないと数値的に判定すると `True`。`False` は判定保留で、判定しない場合も `False`（[非線形の外側の検査](model/steady/checks.md#steady-nonlinear-checks)） |
 | `z_m`, `potential_v`, `electric_field_v_m` | 壁から端の手前までの非等間隔の高さ [m]、電位 [V]、外向き電場 [V/m]。壁・谷を含み、最後の点は端との差が谷と端の差の $`10^{-4}`$（Type B では壁と端の差の $`10^{-3}`$）の高さ |
-| `electron_density_m3`, `emitted_electron_density_m3` | 同じ高さでの全電子密度と、そのうち壁が放出した電子の密度 [m⁻³]。壁が反射した風の電子は前者だけに入る |
+| `electron_density_m3`, `emitted_electron_density_m3` | 同じ高さでの全電子密度と、そのうち壁が放出した電子の密度 [m⁻³]。上から来て壁が反射した電子は前者だけに入る |
 
 ### 非線形の外側の結果（`CrossflowExterior`）
 
@@ -278,7 +278,7 @@ disk = sheath.reproject(radius_m=1e6, transverse_speed_mps=3e5)
 
 | 関数 | 動作と引数 |
 | --- | --- |
-| `solve_crossflow_at_wall(reservoir, emission, wall_potential_v, *, layer=None) -> tuple[CrossflowWallState, ...]` | 壁電位 `wall_potential_v` [V]（有限）での内層。`layer` は外側を固定する零電流解の `InnerLayer`（どちらの端の条件で解いたものでも、`CrossflowSheath.layer` でもよい）で、省略すると同じ `reservoir` と `emission` を既定の端の条件で解く。Type B の零電流解は固定できず、`ValueError`。谷の深さの走査で見つかった Type A（谷の浅い順）、続いて Type C を返し、内層がなければ空のタプル。有限の走査なので根を見落とすことがある |
+| `solve_crossflow_at_wall(reservoir, emission, wall_potential_v, *, layer=None) -> tuple[CrossflowWallState, ...]` | 壁電位 `wall_potential_v` [V]（有限）での内層。`layer` は外側を固定する零電流解の `InnerLayer`（どちらの端の条件で解いたものでも、`CrossflowSheath.layer` でもよい）で、省略すると同じ `reservoir` と `emission` を既定の端の条件で解く。Type B の零電流解と、反射か二次電子を入れて解いた内層は固定できず、`ValueError`。谷の深さの走査で見つかった Type A（谷の浅い順）、続いて Type C を返し、内層がなければ空のタプル。有限の走査なので根を見落とすことがある |
 | `edge_inward_table(layer, electron_mass_kg) -> (edges, flux)` | 端に入ってくる電子を、全エネルギー $`E = K - \phi`$（$`K`$ は電位 $`\phi`$ の位置での法線運動エネルギー）の bin 境界 `edges` [eV] と bin ごとの数流束 `flux` [m⁻² s⁻¹] の表にする。先頭の境界は端の $`-\phi_d`$ で、谷を越える障壁は bin の境界になる。`solve_crossflow_at_wall` が固定する表で、結合の条件の `exterior_inward_*`（[横流れモデルの面の条件](coupling.md#steady-coupling)）と同じもの |
 
 `CrossflowWallState` の属性：
@@ -318,7 +318,7 @@ Type A が 1 つ返り、谷 −5.951 V、上端 −4.737 V（中性）、壁の
 
 ### 例外
 
-引数の型・範囲の不正（電流を持つ風、$`\kappa`$ 成分、正でない放出、`"nonlinear"`・`"linear"` 以外の `exterior`、範囲外の幾何や高さ、有限でない壁電位、`solve_crossflow_at_wall` に渡した Type B の内層、`"nonlinear"` の球・円板の解での `exterior_at`）は `ValueError` です。内層の零電流解が見つからない、求積の次数で結果が変わる、外へ出るモードが端の分布やエネルギー流束を再現しない、といった場合は `ArithmeticError` です。内層の解が見つからないときの文は、最初に棄却された候補の理由です。受理した内層の電位がイオンの流入を止めるときは、ほかの候補を試さずに `inner voltages block the assumed ion beam` です。反復がどの形にも届かなければ `no resolved layer from the edge conditions`、Type A・C の候補で端に入る軌道が風から直接来ていなければ `the incident branch folds or contains returning orbits`、Type B の戻ってきた電子の条件の残差が許容値を超えれば `no layer with returned emitted electrons from the edge conditions` などになります。非線形の外側で最小二乗が収束しなければ `No similarity profile of the exterior from this layer.`、最終的な密度・圧力の誤差が許容値を超えれば `Exterior residuals` で両方の誤差と許容値を示します。`solve_crossflow_at_wall` は、指定した壁電位に内層がないとき例外を送出せず、空のタプルを返します。
+引数の型・範囲の不正（電流を持つ風、$`\kappa`$ 成分、正でない放出、`"nonlinear"`・`"linear"` 以外の `exterior`、範囲外の幾何や高さ、有限でない壁電位、`solve_crossflow_at_wall` に渡した Type B の内層と反射か二次電子のある内層、`"nonlinear"` の球・円板に渡した `reflection`、その解での `exterior_at`）は `ValueError` です。内層の零電流解が見つからない、求積の次数で結果が変わる、外へ出るモードが端の分布やエネルギー流束を再現しない、といった場合は `ArithmeticError` です。内層の解が見つからないときの文は、最初に棄却された候補の理由です。受理した内層の電位がイオンの流入を止めるときは、ほかの候補を試さずに `inner voltages block the assumed ion beam` です。反復がどの形にも届かなければ `no resolved layer from the edge conditions`、Type A・C の候補で端に入る軌道が風から直接来ていなければ `the incident branch folds or contains returning orbits`、Type B の戻ってきた電子の条件の残差が許容値を超えれば `no layer with returned emitted electrons from the edge conditions` などになります。非線形の外側で最小二乗が収束しなければ `No similarity profile of the exterior from this layer.`、最終的な密度・圧力の誤差が許容値を超えれば `Exterior residuals` で両方の誤差と許容値を示します。`solve_crossflow_at_wall` は、指定した壁電位に内層がないとき例外を送出せず、空のタプルを返します。
 
 ---
 

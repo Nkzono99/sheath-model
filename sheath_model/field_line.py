@@ -89,8 +89,8 @@ class FieldLineWind:
     electron_mass_kg: float = ME
     ion_temperature_ev: float = 0.0
     ion_polytropic_index: float = 1.0
-    # Fraction of the wind electrons striking the surface that it sends back along the field with their
-    # energy, against that energy in the frame of the contact. None is an absorbing surface.
+    # Fraction of the electrons striking the surface from above the layer that it sends back along the field with
+    # their energy, against that energy in the frame of the contact. None is an absorbing surface.
     reflection: WallReflection | None = None
     # Kappa of the photoelectron speeds normal to the surface, (1 + v**2/(2 kappa sigma**2))**(-kappa) with
     # sigma**2 = e photo_temperature_ev/m. Zero is a Maxwellian at photo_temperature_ev.
@@ -103,7 +103,7 @@ class FieldLineWind:
     # Exterior of the sunlit contacts: "linear", its linear response, or "nonlinear", a potential that depends on
     # height over elapsed time, with every electron followed along its orbit. The nonlinear one also has layers
     # that fall from the wall to the edge, where the exterior returns slow electrons. It excludes secondaries and
-    # takes a minute or more per contact with a reflecting surface.
+    # takes minutes per contact with a reflecting surface or a mirror.
     exterior: str = "linear"
     # Field lines that narrow towards the surface under the sunlit contacts. It requires the nonlinear exterior, and a
     # reflection that does not depend on the energy. None is a uniform field.

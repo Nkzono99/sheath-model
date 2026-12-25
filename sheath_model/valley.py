@@ -39,7 +39,7 @@ class CrossflowSecondaries:
 
 @dataclass(frozen=True)
 class WallReflection:
-    """Fraction of the wind electrons striking the wall that leave it again with the same normal energy.
+    """Fraction of the electrons striking the wall from above the layer that leave it again with the same normal energy.
 
     fraction is tabulated against the normal energy at the wall, energy_ev. Between the entries it is a
     monotone cubic with zero slope at both ends; outside them it keeps the end values. One entry is a
@@ -47,6 +47,8 @@ class WallReflection:
 
     The absorbed electrons still have to carry the ion flux and the escaping emission: when the wall
     returns more than the difference between the electron and ion fluxes onto it, no steady layer exists.
+    Emitted electrons that turn before a potential minimum count as absorbed: the wall returning them would
+    change neither the currents nor the potentials.
     """
 
     energy_ev: tuple[float, ...]
