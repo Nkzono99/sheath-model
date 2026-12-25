@@ -14,22 +14,25 @@ module sheath_model_crossflow_emission
   !> A positive perpendicular temperature is common to the incoming wind; zero gives each
   !! incoming Maxwellian component its own isotropic temperature. No transverse bulk energy.
   !! approach_ev is the energy m w**2/2e of an electron at rest on the surface when the layer moves outward
-  !! over it at the speed w, as the foot of a convected field line does. Electrons of normal energy K in the
-  !! layer strike the surface with (sqrt(K) - sqrt(approach_ev))**2, and only the secondaries faster than w
-  !! enter the layer. release is the fraction of the emission that a magnetic field inclined to the surface
-  !! guides away from it.
+  !! over it at the speed w, as the foot of a convected field line does, and minus that energy when the layer
+  !! moves towards the surface. The electrons strike the surface with their speed in the layer less w (struck).
+  !! Only the secondaries faster than w enter a layer that moves outward; all of them enter one that moves
+  !! towards the surface, with the energies they have there. release is the fraction of the emission that a
+  !! magnetic field inclined to the surface guides away from it.
   type :: crossflow_secondaries
     real(dp) :: peak_yield = 0.0_dp, peak_energy_ev = 350.0_dp, temperature_ev = 3.0_dp
     real(dp) :: perpendicular_temperature_ev = 0.0_dp
     real(dp) :: approach_ev = 0.0_dp, release = 1.0_dp
   contains
     procedure :: valid
+    procedure :: struck
+    procedure :: outrun
   end type
 
-  !> Fraction of the wind electrons striking the wall that leave it again with the same normal energy,
-  !! tabulated against that energy at the wall. Between the tabulated energies the fraction is a monotone
-  !! cubic with zero slope at both ends; outside them it keeps the end values. One entry is a constant
-  !! fraction and an unallocated table an absorbing wall.
+  !> Fraction of the electrons striking the wall from above the layer that leave it again with the same
+  !! normal energy, tabulated against that energy at the wall. Between the tabulated energies the fraction
+  !! is a monotone cubic with zero slope at both ends; outside them it keeps the end values. One entry is a
+  !! constant fraction and an unallocated table an absorbing wall.
   type :: crossflow_reflection
     real(dp), allocatable :: energy_ev(:), fraction(:)
   contains
@@ -57,8 +60,21 @@ contains
     class(crossflow_secondaries), intent(in) :: self
     valid = all(ieee_is_finite([self%peak_yield, self%peak_energy_ev, self%temperature_ev, &
         self%perpendicular_temperature_ev, self%approach_ev, self%release])) .and. &
-        min(self%peak_yield, self%perpendicular_temperature_ev, self%approach_ev, self%release) >= 0 .and. &
+        min(self%peak_yield, self%perpendicular_temperature_ev, self%release) >= 0 .and. &
         min(self%peak_energy_ev, self%temperature_ev) > 0 .and. self%release <= 1
+  end function
+
+  !> Normal energy with which an electron strikes the surface, from the one it has in the layer at the wall [eV].
+  elemental real(dp) function struck(self, energy)
+    class(crossflow_secondaries), intent(in) :: self
+    real(dp), intent(in) :: energy
+    struck = (sqrt(energy) - sign(sqrt(abs(self%approach_ev)), self%approach_ev))**2
+  end function
+
+  !> Square root of the energy [eV] below which the secondaries do not enter the layer.
+  elemental real(dp) function outrun(self)
+    class(crossflow_secondaries), intent(in) :: self
+    outrun = sqrt(max(0.0_dp, self%approach_ev))
   end function
 
   !> Surface-rest Maxwellian crossing a point moving at b thermal
@@ -170,7 +186,7 @@ contains
     value = self%fixed_emission%differential(energy)
     if (self%secondary > 0 .and. energy >= 0) then
       value = value + self%secondary/self%law%temperature_ev* &
-          exp(-(sqrt(energy) + sqrt(self%law%approach_ev))**2/self%law%temperature_ev)
+          exp(-(sqrt(energy) + self%law%outrun())**2/self%law%temperature_ev)
     end if
   end function
 
@@ -183,10 +199,10 @@ contains
     call self%fixed_emission%differential_with_slope(energy, value, derivative)
     if (self%secondary > 0 .and. energy >= 0) then
       sec = self%secondary/self%law%temperature_ev* &
-          exp(-(sqrt(energy) + sqrt(self%law%approach_ev))**2/self%law%temperature_ev)
+          exp(-(sqrt(energy) + self%law%outrun())**2/self%law%temperature_ev)
       value = value + sec
       if (present(derivative)) derivative = derivative - sec/self%law%temperature_ev* &
-          (1 + sqrt(self%law%approach_ev/max(energy, tiny(1.0_dp))))
+          (1 + self%law%outrun()/sqrt(max(energy, tiny(1.0_dp))))
     end if
   end subroutine
 
@@ -194,7 +210,7 @@ contains
     class(crossflow_emission), intent(in) :: self
     real(dp), intent(in) :: energy
     value = self%fixed_emission%flux_above(energy)
-    if (self%secondary > 0) value = value + self%secondary*tail_flux(sqrt(2*self%law%approach_ev/self%law%temperature_ev), &
+    if (self%secondary > 0) value = value + self%secondary*tail_flux(self%law%outrun()*sqrt(2/self%law%temperature_ev), &
         sqrt(2*max(energy, 0.0_dp)/self%law%temperature_ev))
   end function
 
@@ -219,7 +235,7 @@ contains
         x = edges(i) + width*nodes(j)
         energy = temp*x*x
         emitted = emitted + width*weights(j)*2*x*exp(-x*x)*dot_product(flux, &
-            sternglass_yield((sqrt(normal_ev) - sqrt(law%approach_ev))**2 + energy, law%peak_yield, law%peak_energy_ev))
+            sternglass_yield(law%struck(normal_ev) + energy, law%peak_yield, law%peak_energy_ev))
       end do
     end do
     emitted = law%release*emitted

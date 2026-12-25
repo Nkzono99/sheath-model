@@ -1,7 +1,7 @@
 ! SPDX-License-Identifier: MIT
 !> Secondary electrons at the foot of a convected field line. The surface is at rest and the layer moves
-!! outward over it: the impact energy, the yield and the flux that overtakes the layer are integrated here
-!! over the returned wind distribution in the frame of the surface.
+!! outward over it or towards it: the impact energy, the yield and the flux that overtakes the layer are
+!! integrated here over the returned wind distribution in the frame of the surface.
 program test_contact_secondaries
   use sheath_model
   implicit none
@@ -9,7 +9,7 @@ program test_contact_secondaries
   real(dp), parameter :: te = 12.0_dp, tph = 2.2_dp, n = 7.5e6_dp, c = sqrt(0.5_dp), photo = 4.5e-6_dp/qe*c
   integer, parameter :: bins = 400
   type(fixed_reservoir_input) :: wind, fine
-  type(crossflow_secondaries) :: law
+  type(crossflow_secondaries) :: law, approaching
   type(inner_layer) :: s, binned, rest
   integer(i32) :: status
   character(len=256) :: message
@@ -37,6 +37,14 @@ program test_contact_secondaries
   call check_layer(s, 'moving')
   if (.not. (s%secondary_yield < 0.75_dp*rest%secondary_yield .and. s%secondary_yield > 0.5_dp*rest%secondary_yield)) &
       error stop 'yield over an inclined surface'
+  approaching = law
+  law%approach_ev = -0.6_dp
+  law%release = 1
+  call solve_crossflow_layer(wind, binned, status, message, exterior='linear', secondaries=law)
+  if (status /= SHEATH_OK) error stop 'layer that moves towards the surface'
+  call check_layer(binned, 'towards the surface')
+  if (binned%secondary_yield < 1.05_dp*rest%secondary_yield) error stop 'yield of the faster impacts'
+  law = approaching
 
   ! The same photoelectrons in narrow bins leave the layer where it was.
   fine = wind
@@ -56,32 +64,42 @@ program test_contact_secondaries
   call solve_crossflow_layer(fine, s, status, message, exterior='nonlinear', secondaries=crossflow_secondaries(1.0_dp))
   if (status /= SHEATH_INVALID_ARGUMENT) error stop 'bins with the nonlinear exterior'
 
-  ! A field line whose foot does not move and stands along the normal is the plain layer.
+  ! A field line whose foot does not move and stands along the normal is the plain layer. So is one whose foot moves
+  ! towards the surface, once the impacts know the motion and the field line gathers its share of the emission.
   block
     type(field_line_input) :: line
     type(field_line_contact) :: foot, none
     type(fixed_reservoir_input) :: plain
+    real(dp) :: slope, descent
     line = field_line_input(1737.4e3_dp, n, te, 400.e3_dp, 1.5e13_dp, tph)
     line%secondaries = crossflow_secondaries(2.0_dp, 400.0_dp, 3.0_dp)
-    call solve_field_line_contact(line, 0.0_dp, foot, status, message, transition='frozen', &
-        cone_angle_deg=45.0_dp, side=-1_i32)
-    if (status /= SHEATH_OK) then
-      print *, trim(message)
-      error stop 'resting foot'
-    end if
-    plain%ion_density_m3 = n
-    plain%ion_entry_speed_mps = foot%relative_speed_mps
-    plain%electrons = [maxwellian_electrons(n, te, foot%relative_speed_mps)]
-    plain%emission = maxwellian_emission(1.0_dp, tph)
-    plain%emission = plain%emission%with_outward_flux(foot%source_flux_m2_s, plain%electron_mass_kg)
-    plain%ion_mass_kg = line%ion_mass_kg
-    call solve_crossflow_layer(plain, s, status, message, exterior='linear', secondaries=line%secondaries)
-    if (status /= SHEATH_OK) error stop 'plain layer'
-    if (abs(foot%edge_v - s%edge_potential_v) > 1.e-4_dp .or. abs(foot%wall_v - s%wall_potential_v) > 1.e-4_dp .or. &
-        abs(foot%secondary_flux_m2_s/s%secondary_flux_m2_s - 1) > 1.e-5_dp) then
-      print *, foot%edge_v, s%edge_potential_v, foot%wall_v, s%wall_potential_v, foot%secondary_flux_m2_s, s%secondary_flux_m2_s
-      error stop 'resting foot and plain layer'
-    end if
+    do i = 1, 2
+      call solve_field_line_contact(line, 0.6_dp*(i - 1), foot, status, message, transition='frozen', &
+          cone_angle_deg=45.0_dp, side=-1_i32)
+      if (status /= SHEATH_OK) then
+        print *, trim(message)
+        error stop 'resting or descending foot'
+      end if
+      slope = abs(foot%y_r)
+      descent = line%speed_mps*c*foot%x_r/slope
+      plain%ion_density_m3 = n
+      plain%ion_entry_speed_mps = foot%relative_speed_mps
+      plain%electrons = [maxwellian_electrons(n, te, foot%relative_speed_mps)]
+      plain%emission = maxwellian_emission(1.0_dp, tph)
+      plain%emission = plain%emission%with_outward_flux(foot%source_flux_m2_s/slope, plain%electron_mass_kg)
+      plain%ion_mass_kg = line%ion_mass_kg
+      law = line%secondaries
+      law%approach_ev = -0.5_dp*me*descent**2/qe
+      law%release = slope
+      call solve_crossflow_layer(plain, s, status, message, exterior='linear', secondaries=law)
+      if (status /= SHEATH_OK) error stop 'plain layer'
+      if (abs(foot%edge_v - s%edge_potential_v) > 1.e-4_dp .or. abs(foot%wall_v - s%wall_potential_v) > 1.e-4_dp .or. &
+          abs(foot%secondary_flux_m2_s/(slope*s%secondary_flux_m2_s) - 1) > 1.e-5_dp) then
+        print *, foot%edge_v, s%edge_potential_v, foot%wall_v, s%wall_potential_v, foot%secondary_flux_m2_s, &
+            slope*s%secondary_flux_m2_s
+        error stop 'foot and plain layer'
+      end if
+    end do
 
     ! A zero yield is the surface without secondaries, to the last digit, lit or not.
     line%secondaries%peak_yield = 0
@@ -126,7 +144,7 @@ contains
     flux = pack(l%inward_speed_mps*l%inward_vdf_s_m4*l%speed_weights_mps, normal > 0)
     normal = pack(normal, normal > 0) + barrier
     ! Speeds at the surface less the speed of the layer; perpendicular energy te*x, weight exp(-x), midpoints.
-    w = sqrt(2*qe*law%approach_ev/me)
+    w = sign(sqrt(2*qe*abs(law%approach_ev)/me), law%approach_ev)
     normal = 0.5_dp*me/qe*(sqrt(2*qe*normal/me) - w)**2
     secondary = 0
     h = 30.0_dp/m
@@ -140,9 +158,10 @@ contains
       print *, label, l%secondary_flux_m2_s, secondary
       error stop 'secondary flux'
     end if
-    ! Speeds v of the half-Maxwellian at the surface, v - w in the layer, against the barrier.
+    ! Speeds v of the half-Maxwellian at the surface, v - w in the layer, against the barrier. A layer that moves
+    ! towards the surface takes all of them as they are.
     sigma = sqrt(qe*law%temperature_ev/me)
-    b = w/sigma
+    b = max(0.0_dp, w)/sigma
     past = 0
     h = 1.e-4_dp
     do j = 1, 120000

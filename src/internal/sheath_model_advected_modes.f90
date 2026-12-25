@@ -532,6 +532,8 @@ contains
           z = [(z_top*j/bins, j=0, bins)]
         end if
         tail = sin_alpha*input%zenith_photo_flux_m2_s*photo_tail(input%photo_kappa, b, z)
+        ! The last bin takes what lies beyond it.
+        if (input%photo_kappa > 0) tail(bins + 1) = 0
         flux = max(0._dp, tail(:bins) - tail(2:))
         if (sum(flux) > epsilon(1._dp)*p%ion_flux_m2_s/s) then
           v%emission = binned_emission(input%photo_temperature_ev*z**2/2, flux)
@@ -578,12 +580,12 @@ contains
     ! The surface is at rest, the contact climbs the field line at w_geom, and a field line inclined to the
     ! surface takes along the cosine of the emission, as in the photo flux.
     law = input%secondaries
-    law%approach_ev = 0.5_dp*input%electron_mass_kg*max(0._dp, w_geom)**2/qe
+    law%approach_ev = 0.5_dp*input%electron_mass_kg*w_geom*abs(w_geom)/qe
     law%release = s
     mirror = input%mirror
     mirror%temperature_ev = input%photo_temperature_ev
     mirror%kappa = input%photo_kappa
-    mirror%approach_ev = law%approach_ev
+    mirror%approach_ev = max(0._dp, law%approach_ev)
     call field_line_modes(v, o, status, message, p%transition /= 'frozen', -p%edge_field_v_m/field_unit, actions, &
         reflection=input%reflection, secondaries=law, &
         nonlinear=input%exterior == 'nonlinear' .and. p%solar_elevation_deg > 0, mirror=mirror)
@@ -601,7 +603,7 @@ contains
       p%electron_flux_m2_s = s*(sum(l%inward_speed_mps*l%inward_vdf_s_m4*l%speed_weights_mps, &
           mask=l%inward_speed_mps**2 >= cut) - l%reflected_flux_m2_s)
       p%escaping_flux_m2_s = s*l%escaping_flux_m2_s
-      p%secondary_flux_m2_s = s*l%secondary_flux_m2_s*tail_flux(sqrt(2*law%approach_ev/law%temperature_ev), 0._dp)
+      p%secondary_flux_m2_s = s*l%secondary_flux_m2_s*tail_flux(law%outrun()*sqrt(2/law%temperature_ev), 0._dp)
       p%edge_v = p%background_v + l%edge_potential_v
       p%minimum_v = p%background_v + l%minimum_potential_v
       p%wall_v = p%background_v + l%wall_potential_v

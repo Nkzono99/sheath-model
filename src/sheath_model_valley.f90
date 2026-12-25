@@ -358,7 +358,7 @@ contains
       if (.not. law%valid()) return
       if (law%peak_yield > 0) then
         message = 'Cross-flow secondaries need the linear exterior beside binned emission or over a moving surface.'
-        if ((m%source%binned .or. law%approach_ev > 0) .and. .not. linear_exterior) return
+        if ((m%source%binned .or. law%approach_ev /= 0) .and. .not. linear_exterior) return
         if (law%perpendicular_temperature_ev == 0 .and. all(input%electrons%temperature_ev == m%temp)) then
           law%perpendicular_temperature_ev = m%temp
         end if
