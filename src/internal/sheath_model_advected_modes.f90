@@ -1616,7 +1616,7 @@ contains
         end if
       end if
     end if
-    boundary%net_current_a_m2 = qe*(boundary%electron_inward_flux_total_m2_s - &
+    boundary%net_current_a_m2 = qe*(boundary%electron_inward_flux_total_m2_s - s*o%layer%reflected_flux_m2_s - &
         boundary%ion_streams(1)%flux_m2_s - boundary%escaping_flux_m2_s)
     status = SHEATH_OK
     message = ''

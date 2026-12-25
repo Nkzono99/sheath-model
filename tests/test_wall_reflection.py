@@ -6,7 +6,8 @@ import numpy as np
 from sheath_model import (BinnedEmission, CrossflowSecondaries, FixedReservoir, MaxwellianElectrons, MaxwellianEmission, WallReflection,
                           solve_crossflow_layer, solve_crossflow_sphere)
 from sheath_model._constants import ME, QE
-from sheath_model.field_line import FieldLineWind, prepare_field_line, solve_field_line_contact
+from sheath_model.field_line import (FieldLineWind, evaluate_field_line_boundary, prepare_field_line,
+                                     solve_field_line_contact)
 
 N, TE, TPH = 7.5e6, 12., 2.2
 UN = 400e3 * np.sqrt(0.5)
@@ -112,6 +113,9 @@ class WallReflectionTest(unittest.TestCase):
         self.assertLess(back.electron_flux_m2_s, lit.electron_flux_m2_s)
         self.assertAlmostEqual(back.electron_flux_m2_s - back.escaping_flux_m2_s, back.ion_flux_m2_s,
                                delta=1e-5 * back.ion_flux_m2_s)
+        # The conditions for a simulator count what the surface sends back, too.
+        edge = evaluate_field_line_boundary(back_wind, -0.5, with_gyro=False)
+        self.assertLess(abs(edge.net_current_a_m2), 1e-2 * QE * back.ion_flux_m2_s)
         history = prepare_field_line(back_wind, 8, bins=16, allow_partial=True)
         self.assertGreater(len(history.contacts), 0)
 
