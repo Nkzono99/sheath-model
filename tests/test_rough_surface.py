@@ -54,6 +54,12 @@ class RoughSurfaceTest(unittest.TestCase):
         # The emission bins resolve the tail: twice as many leave the edge where it was.
         fine = solve_field_line_contact(replace(cold, photo_kappa=3.3), X, bins=64)
         self.assertAlmostEqual(fine.edge_v, tailed.edge_v, delta=5e-3)
+        # Next to the tangent the contact outruns all but the far tail, and the valley is shallower than a rounding
+        # error of the potentials.
+        first = solve_field_line_contact(replace(cold, photo_kappa=3.3), -0.9999247, transition="poisson",
+                                         cone_angle_deg=45., side=-1)
+        self.assertAlmostEqual(balance(first), 1., delta=1e-5)
+        self.assertLess(abs(first.edge_v), 0.1)
         # A large kappa is the Maxwellian.
         near = solve_field_line_contact(replace(cold, photo_kappa=2000.), X)
         self.assertAlmostEqual(near.edge_v, maxwell.edge_v, delta=0.03)

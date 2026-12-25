@@ -543,7 +543,14 @@ contains
     first = m%temp*m%source%differential(a*m%temp) + sum(reflected_wind(m, a, b, u, f, [b]))
     do i = 1, size(v)
       p = v(i)
-      r = merge(g(i), f(k), i <= k)
+      ! A valley too shallow for the precision of the potentials has b = 0 and no returning speeds below it:
+      ! the logarithm that r multiplies is then zero.
+      r = 0
+      if (i <= k) then
+        r = g(i)
+      else if (k > 0) then
+        r = f(k)
+      end if
       s = merge(first, g(i), i <= k)
       term = sum((f(:k) - r)*w(:k)/(p + u(:k))) + sum(f(k + 1:)*w(k + 1:)/(p + u(k + 1:)))
       do j = 1, size(v)
