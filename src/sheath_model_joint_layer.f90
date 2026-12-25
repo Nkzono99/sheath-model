@@ -21,27 +21,29 @@ module sheath_model_joint_layer
   public :: joint_state, joint_solve, joint_modes, joint_potential, joint_knots
 
   ! Heights over elapsed time [v_0] of the knots. Where an exterior falls, quasi-neutrality may ask for a step of the
-  ! potential that moves at a speed of its own: the thin cell number front lies around it.
-  real(dp), parameter :: standard(*) = [0.0_dp, 0.01_dp, 0.02_dp, 0.035_dp, 0.05_dp, 0.07_dp, 0.09_dp, 0.11_dp, &
-      0.135_dp, 0.165_dp, 0.2_dp, 0.25_dp, 0.3_dp, 0.36_dp, 0.43_dp, 0.5_dp, 0.6_dp, 0.7_dp, 0.8_dp, 0.9_dp, 1.0_dp, &
-      1.15_dp, 1.3_dp, 1.5_dp, 1.75_dp, 2.0_dp, 2.25_dp, 2.5_dp, 2.75_dp, 3.0_dp, 3.25_dp, 3.5_dp, 4.0_dp, 4.5_dp, &
-      5.5_dp, 6.5_dp]
-  integer, parameter :: front = 7, beyond_front = 17
-  real(dp), parameter :: half = 0.5_dp*(standard(front + 1) - standard(front)), centre = standard(front) + half
+  ! potential that moves at a speed of its own: a thin cell around that speed, the front, takes the place of a knot.
+  real(dp), parameter :: standard(*) = [0.0_dp, 0.01_dp, 0.02_dp, 0.035_dp, 0.05_dp, 0.07_dp, 0.1_dp, 0.135_dp, 0.165_dp, &
+      0.2_dp, 0.25_dp, 0.3_dp, 0.36_dp, 0.43_dp, 0.5_dp, 0.6_dp, 0.7_dp, 0.8_dp, 0.9_dp, 1.0_dp, 1.15_dp, 1.3_dp, 1.5_dp, &
+      1.75_dp, 2.0_dp, 2.25_dp, 2.5_dp, 2.75_dp, 3.0_dp, 3.25_dp, 3.5_dp, 4.0_dp, 4.5_dp, 5.5_dp, 6.5_dp]
+  ! The knot that the thin cell replaces at first, half the width of the cell, and the first knot that does not move with
+  ! the front.
+  integer, parameter :: usual = 7, fixed = 22
+  real(dp), parameter :: half = 0.01_dp
   ! The front stays between these speeds.
-  real(dp), parameter :: slow_front = 0.025_dp, fast_front = 0.4_dp
+  real(dp), parameter :: slow_front = 0.025_dp, fast_front = 1.0_dp
 
   !> A solution or a trial. drop are the potential steps between the knots, counted downwards up to the knot low and
   !! upwards above it. low is zero where the exterior rises from the edge and one where it falls from there: only the
   !! first step has a given sign, the potential may turn above it. The edge distribution is on the nodes u (inward) and q
   !! (outward); limit is the speed below which the incident electrons come back from the exterior. foot is the outgoing
-  !! distribution below a magnetic mirror, just above the layer, and that at the edge without one. front is the speed
-  !! of the thin cell. stepped tells that the exterior of a layer that rises to the edge has a step there.
+  !! distribution below a magnetic mirror, just above the layer, and that at the edge without one. The thin cell is the
+  !! one number cell and moves at the speed front. stepped tells that the exterior of a layer that rises to the edge has
+  !! a step there. weight is that of the pressure balance against the density in the fit, at the knots above the edge.
   type :: joint_state
-    integer :: low = 0
+    integer :: low = 0, cell = usual
     logical :: stepped = .false.
     real(dp) :: a = 0, b = 0, limit = 0
-    real(dp) :: front = centre
+    real(dp) :: front = standard(usual), weight = 0.03_dp
     real(dp), allocatable :: drop(:)
     real(dp), allocatable :: u(:), wu(:), incoming(:), q(:), wq(:), outgoing(:), foot(:), u_edges(:), q_edges(:)
     ! Residuals: of the density and of the pressure [T_e] at the knots, of the wall current [n0 v0] and of the
@@ -52,8 +54,6 @@ module sheath_model_joint_layer
   end type joint_state
 
   integer, parameter :: order = 12
-  ! Weight of the pressure balance against the density at the knots above the edge.
-  real(dp), parameter :: weight = 0.03_dp
   ! Weights of the wall current and of the response of the density at the edge. The response depends on the slowest
   ! electrons and thus on every detail of the exterior next to the edge: with a large weight the front cannot move.
   real(dp), parameter :: balance = 10.0_dp, response = 0.03_dp
@@ -71,19 +71,20 @@ contains
   !> The knots of e: the standard ones, stretched so that the thin cell keeps its width around the front.
   pure function joint_knots(e) result(xi)
     type(joint_state), intent(in) :: e
-    real(dp) :: xi(0:size(standard) - 1)
-    real(dp) :: from, to
+    real(dp) :: xi(0:size(standard))
+    real(dp) :: above, below
     integer :: k
-    from = e%front - half
-    to = e%front + half
-    do k = 0, size(standard) - 1
-      if (k < front) then
-        xi(k) = standard(k + 1)*from/standard(front)
-      else if (k < beyond_front) then
-        xi(k) = to + (standard(k + 1) - standard(front + 1))*(standard(beyond_front) - to)/ &
-            (standard(beyond_front) - standard(front + 1))
+    below = (e%front - half)/(standard(e%cell) - half)
+    above = (standard(fixed) - e%front - half)/(standard(fixed) - standard(e%cell) - half)
+    do k = 0, size(standard)
+      if (k < e%cell - 1) then
+        xi(k) = standard(k + 1)*below
+      else if (k <= e%cell) then
+        xi(k) = e%front + merge(half, -half, k == e%cell)
+      else if (k < fixed) then
+        xi(k) = standard(fixed) - (standard(fixed) - standard(k))*above
       else
-        xi(k) = standard(k + 1)
+        xi(k) = standard(k)
       end if
     end do
   end function joint_knots
@@ -249,9 +250,9 @@ contains
 
   !> The floating layer of m and the exterior above it. start is the layer of the same contact over an absorbing wall
   !! (with the linear exterior). It is followed to the wall of m by raising the reflected fraction, and that of the
-  !! field lines that have their mirror, from zero (follow). If this fails, and a layer that rises to the edge was refused
-  !! on the way, it is tried again from exteriors with a step (with_step). part is the share of the reflection that was
-  !! reached.
+  !! field lines that have their mirror, from zero (follow). If this ends at a layer that rises to the edge and was
+  !! refused, it is tried again from exteriors with a step (with_step), and then as a layer that falls to the edge all the
+  !! way. part is the share of the reflection that was reached.
   subroutine joint_solve(m, start, e, result, status, message, part)
     type(valley_model), intent(in) :: m
     type(inner_layer), intent(in) :: start
@@ -260,15 +261,19 @@ contains
     integer(i32), intent(out) :: status
     character(*), intent(out) :: message
     real(dp), intent(out), optional :: part
-    ! Depths of the step to start from, in terms of the one that stops the slowest electrons that leave.
-    real(dp), parameter :: depth(*) = [0.6_dp, 1.4_dp]
-    type(joint_state) :: missed
-    real(dp) :: phi(0:size(standard) - 1), reached
-    integer :: n, k
+    ! The steps to start from, the ones closest to a smooth exterior first: their speed in terms of that of the slowest
+    ! electrons that leave, and their depth in terms of the one that stops these.
+    real(dp), parameter :: speed(*) = [0.0_dp, 0.75_dp, 0.85_dp, 0.43_dp, 0.43_dp]
+    real(dp), parameter :: depth(*) = [0.0_dp, 1.0_dp, 1.0_dp, 0.6_dp, 1.4_dp]
+    ! Iterations of the fits, all together.
+    integer, parameter :: most = 600
+    type(joint_state) :: missed, first
+    real(dp) :: phi(0:size(standard)), reached, smooth
+    integer :: n, k, left
     logical :: ok
 
-    n = size(standard) - 1
-    phi = start%edge_potential_v/m%temp*exp(-(standard/1.245_dp)**1.41_dp)
+    n = size(standard)
+    phi = start%edge_potential_v/m%temp*exp(-(joint_knots(e)/1.245_dp)**1.41_dp)
     phi(n) = 0
     e%a = (start%wall_potential_v - start%minimum_potential_v)/m%temp
     e%b = sqrt(2*(start%edge_potential_v - start%minimum_potential_v)/m%temp)
@@ -277,12 +282,19 @@ contains
       e%drop(1) = -e%drop(1)
       e%low = 1
     end if
-    call follow(m, start%branch, e, result, reached, ok, missed)
-    do k = 1, size(depth)
+    first = e
+    left = most
+    call follow(m, start%branch, e, result, reached, ok, left, missed)
+    smooth = reached
+    do k = 1, size(speed)
       if (ok .or. .not. allocated(missed%drop)) exit
-      e = with_step(missed, depth(k))
-      call follow(m, start%branch, e, result, reached, ok)
+      e = with_step(missed, speed(k), depth(k))
+      call follow(m, start%branch, e, result, reached, ok, left)
     end do
+    if (.not. ok .and. smooth >= 0 .and. start%branch /= 'B') then
+      e = first
+      call follow(m, 'B', e, result, reached, ok, left)
+    end if
     if (present(part)) part = reached
     status = SHEATH_OK
     message = ''
@@ -292,25 +304,29 @@ contains
   end subroutine joint_solve
 
   !> Follow the layer of the shape branch from e, over an absorbing wall, to the wall of m. A valley, or a rise from the
-  !! wall, is kept as long as there is one. Where it closes the layer falls to the edge, under an exterior that falls
-  !! from there or, next to the transition, still rises. A point is accepted if its residuals are small and the layer
-  !! has a real electric field from the wall to the edge. missed is the first layer that rises to the edge and was
-  !! refused; its drop is not allocated if there is none.
-  subroutine follow(m, first, e, result, reached, ok, missed)
+  !! wall, is kept as long as there is one. Where it closes, the layer falls to the edge, under an exterior that falls
+  !! from there or, next to the transition, still rises. A point is accepted if its residuals are small and the layer has
+  !! a real electric field from the wall to the edge. left counts the iterations that remain. missed is the layer that
+  !! rises to the edge and was refused first after the last point, unless its valley, or its rise, is about to close; its
+  !! drop is not allocated if there is none. Without missed, e has a step, and other shapes are not tried before there is
+  !! a point.
+  subroutine follow(m, first, e, result, reached, ok, left, missed)
     type(valley_model), intent(in) :: m
     character(1), intent(in) :: first
     type(joint_state), intent(inout) :: e
     type(inner_layer), intent(out) :: result
     real(dp), intent(out) :: reached
     logical, intent(out) :: ok
+    integer, intent(inout) :: left
     type(joint_state), intent(out), optional :: missed
-    integer, parameter :: most = 60
+    ! Below the speed closed the valley is about to close.
+    real(dp), parameter :: closed = 0.1_dp
     type(valley_model) :: trial
     type(joint_state) :: test, guess, before
     type(inner_layer) :: layer
     real(dp) :: phi(0:size(e%drop)), scale, step, least(2), previous
     character(1) :: branch, shape
-    integer :: k, j, low
+    integer :: j, low
     logical :: solved, returning
 
     branch = first
@@ -321,7 +337,8 @@ contains
     reached = -1
     previous = -1
     before = e
-    do k = 1, most
+    ok = .false.
+    do while (left > 0)
       if (m%reflection%active()) trial%reflection%fraction = scale*m%reflection%fraction
       trial%mirror%raised = scale
       ok = .false.
@@ -334,20 +351,26 @@ contains
         if (j == 1 .and. (reached < 0 .or. scale >= 1)) cycle
         if (j == 2 .and. solved) cycle
         if (j == 3 .and. branch == 'B' .and. e%low == 0) cycle
+        if (j == 3 .and. reached < 0 .and. .not. (present(missed) .or. branch == 'B')) exit
+        ! A falling layer may exist beside a valley that is still open. If a step was too long for the valley, a shorter
+        ! one finds it again.
+        if (j == 3 .and. reached >= 0 .and. branch /= 'B' .and. .not. (solved .and. test%b < closed)) exit
         shape = merge(branch, 'B', j < 3)
         low = merge(e%low, merge(0, 1, j == 3), j < 3)
-        test = with_low(guess, low)
-        if (j == 4) test%front = centre
+        test = guess
         if (shape == 'B') then
-          if (test%stepped) test%front = centre
+          if (test%stepped) call place_cell(test, standard(usual))
           test%stepped = .false.
           test%b = 0
           test%a = max(test%a, 1.e-3_dp)
         end if
+        test = with_low(test, low)
+        if (j == 4) test%front = standard(usual)
         call joint_fit(trial, shape, test, ok, near=j == 1)
+        left = left - test%iterations
         if (.not. ok) cycle
         ok = test%density_error < allowed(1) .and. test%pressure_error < allowed(2) .and. &
-            test%current_error < merge(1.0_dp, 10.0_dp, scale >= 1)*allowed(3)
+            test%current_error < merge(1.0_dp, 10.0_dp, scale >= 1 .or. .not. returning)*allowed(3)
         if (ok) then
           ! It solves the equations: the next shape starts from it.
           solved = .true.
@@ -361,7 +384,7 @@ contains
           if (ok) call joint_profile(trial, test, layer, least, ok)
         end if
         if (ok) exit
-        if (.not. present(missed) .or. shape == 'B' .or. .not. test%b > 3.e-3_dp) cycle
+        if (.not. present(missed) .or. shape == 'B' .or. .not. test%b > closed) cycle
         if (.not. allocated(missed%drop)) missed = test
       end do
       if (ok) then
@@ -371,6 +394,9 @@ contains
         e = test
         branch = shape
         reached = scale
+        if (present(missed)) then
+          if (allocated(missed%drop)) deallocate (missed%drop)
+        end if
         if (scale >= 1 .or. .not. returning) exit
         step = min(0.25_dp, 2*step)
       else
@@ -385,6 +411,7 @@ contains
       end if
       scale = min(1.0_dp, scale + step)
     end do
+    ok = ok .and. (reached >= 1 .or. .not. returning)
     if (ok) result = layer
   end subroutine follow
 
@@ -464,21 +491,46 @@ contains
 
   !> Least-squares fit of the trial e (projected Levenberg-Marquardt). branch says which of a and b are unknown.
   !! With near the trial is close to the solution: the fit goes through the last smoothing only and stops sooner. The
-  !! front is looked for once the exterior is nearly right.
+  !! front is looked for once the exterior is nearly right. A fit that misses the tolerance of the density or that of
+  !! the pressure, but not both, goes on with another weight between them.
   subroutine joint_fit(m, branch, e, ok, near)
     type(valley_model), intent(in) :: m
     character(1), intent(in) :: branch
     type(joint_state), intent(inout) :: e
     logical, intent(out) :: ok
     logical, intent(in) :: near
+    integer, parameter :: last = size(smoothing), more = 3
+    real(dp), parameter :: hopeless = 3.0_dp
+    type(joint_state) :: other
+    real(dp) :: miss(2), factor
+    logical :: heavier, before
     integer :: k, total
+    e%weight = 0.03_dp
     total = 0
-    do k = merge(size(smoothing), 1, near), size(smoothing)
-      call relax(m, branch, e, ok, smoothing(k), merge(1.e-4_dp, 1.e-2_dp, k == size(smoothing) .and. .not. near), &
-          free=k == size(smoothing) .or. (e%stepped .and. k > 1))
+    do k = merge(last, 1, near), last
+      call relax(m, branch, e, ok, smoothing(k), merge(1.e-4_dp, 1.e-2_dp, k == last .and. .not. near), &
+          free=k == last .or. (e%stepped .and. k > 1))
       total = total + e%iterations
-      if (.not. ok) exit
+      e%iterations = total
+      if (.not. ok) return
     end do
+    factor = 4
+    other = e
+    do k = 1, more
+      miss = [other%density_error, other%pressure_error]/allowed(:2)
+      if (count(miss < 1) /= 1 .or. maxval(miss) > hopeless) exit
+      heavier = miss(2) > 1
+      if (k == 1) before = heavier
+      if (heavier .neqv. before) factor = sqrt(factor)
+      before = heavier
+      other%weight = other%weight*merge(factor, 1/factor, heavier)
+      call relax(m, branch, other, ok, smoothing(last), 1.e-3_dp, free=.true.)
+      if (.not. ok) exit
+      total = total + other%iterations
+      if (maxval([other%density_error, other%pressure_error]/allowed(:2)) < maxval([e%density_error, e%pressure_error]/ &
+          allowed(:2))) e = other
+    end do
+    ok = .true.
     e%iterations = total
   end subroutine joint_fit
 
@@ -495,47 +547,68 @@ contains
 
   !> The trial e, whose exterior is smooth, with a step in it: the electrons that pass the minimum leave as a beam that
   !! starts at the speed b, and where the beam is dense no smooth potential keeps the density at the speeds just below
-  !! it. The potential stays at that of the edge up to the step, falls there by the share depth of what stops the
-  !! slowest electrons of the beam, and is back on the exterior of e at the speed of the beam.
-  function with_step(e, depth) result(t)
+  !! it. The step has the given speed, in terms of b, and depth, in terms of what stops the slowest electrons of the beam
+  !! there: up to it the potential is that of the edge, and from its foot the potential rises until it is back on the
+  !! exterior of e. A step without a depth takes the place of the steepest fall of that exterior below the speed b.
+  function with_step(e, speed, depth) result(t)
     type(joint_state), intent(in) :: e
-    real(dp), intent(in) :: depth
+    real(dp), intent(in) :: speed, depth
     type(joint_state) :: t
-    ! Where the step starts, in terms of the speed of the beam. The fit moves it.
-    real(dp), parameter :: slower = 0.43_dp
-    real(dp) :: old(0:size(e%drop)), phi(0:size(e%drop)), from(0:size(e%drop)), xi(0:size(e%drop)), back, bottom
-    integer :: k, n
+    ! The potential rises behind a stretch of this length [v_0] and with this slope [T_e/v_0].
+    real(dp), parameter :: flat = 0.1_dp, slope = 0.25_dp
+    real(dp) :: old(0:size(e%drop)), phi(0:size(e%drop)), from(0:size(e%drop)), xi(0:size(e%drop)), foot
+    integer :: k, n, steepest
 
     n = size(e%drop)
     t = e
     t%low = 0
     t%stepped = .true.
-    t%front = min(max(slower*e%b, slow_front), fast_front)
     old = joint_potential(e)
     from = joint_knots(e)
-    xi = joint_knots(t)
-    back = max(e%b, standard(beyond_front))
-    bottom = old(0) - 0.5_dp*depth*(e%b - t%front)**2
-    do k = 0, n
-      if (xi(k) < t%front) then
-        phi(k) = old(0)
-      else if (xi(k) < back) then
-        phi(k) = bottom + (along(back) - bottom)*((xi(k) - t%front)/(back - t%front))**1.5_dp
-      else
-        phi(k) = along(xi(k))
-      end if
-    end do
+    if (depth > 0) then
+      call place_cell(t, speed*e%b)
+      phi = joint_potential(t)
+      xi = joint_knots(t)
+      foot = old(0) - 0.5_dp*depth*(e%b - t%front)**2
+      where (xi < t%front)
+        phi = old(0)
+      elsewhere
+        phi = min(max(phi, foot), foot + slope*max(0.0_dp, xi - t%front - flat))
+      end where
+      phi(n) = 0
+    else
+      steepest = maxloc(old(0:n - 1) - old(1:n), mask=from(0:n - 1) < e%b, dim=1)
+      call place_cell(t, 0.5_dp*(from(steepest - 1) + from(steepest)))
+      xi = joint_knots(t)
+      phi = [(along(from, old, merge(min(xi(k), from(steepest - 1)), max(xi(k), from(steepest)), xi(k) < t%front)), k=0, n)]
+    end if
     t%drop = phi(1:n) - phi(0:n - 1)
-
-  contains
-
-    pure real(dp) function along(x)
-      real(dp), intent(in) :: x
-      integer :: j
-      j = min(count(from <= x), n)
-      along = old(j - 1) + (old(j) - old(j - 1))*(x - from(j - 1))/(from(j) - from(j - 1))
-    end function along
   end function with_step
+
+  !> Put the thin cell of e around the given speed, in the place of the closest knot, and carry the potential over.
+  subroutine place_cell(e, speed)
+    type(joint_state), intent(inout) :: e
+    real(dp), intent(in) :: speed
+    real(dp) :: old(0:size(e%drop)), from(0:size(e%drop)), xi(0:size(e%drop)), phi(0:size(e%drop))
+    integer :: k, n
+    n = size(e%drop)
+    old = joint_potential(e)
+    from = joint_knots(e)
+    e%front = min(max(speed, slow_front), fast_front)
+    e%cell = max(usual, minloc(abs(standard - e%front), dim=1))
+    xi = joint_knots(e)
+    phi = [(along(from, old, xi(k)), k=0, n)]
+    e%drop = phi(1:n) - phi(0:n - 1)
+    if (e%low > 0) e%drop(1) = -e%drop(1)
+  end subroutine place_cell
+
+  !> The potential phi at the knots xi, at a point between them.
+  pure real(dp) function along(xi, phi, x) result(value)
+    real(dp), intent(in) :: xi(0:), phi(0:), x
+    integer :: j
+    j = min(count(xi <= x), size(phi) - 1)
+    value = phi(j - 1) + (phi(j) - phi(j - 1))*(x - xi(j - 1))/(xi(j) - xi(j - 1))
+  end function along
 
   !> ok is false only where the equations could not be evaluated.
   subroutine relax(m, branch, e, ok, smooth, enough, free)
@@ -571,6 +644,7 @@ contains
     allocate (r(nr), rt(nr), jac(nr, nx), gradient(nx))
     usable(n + 3) = (branch == 'B' .and. e%low > 0 .or. e%stepped) .and. free
     x = [e%drop, e%a, e%b, e%front]
+    e%iterations = 0
     call evaluate(m, e, smooth, r, ok, jac, usable)
     if (.not. ok) return
     cost = dot_product(r, r)
@@ -676,7 +750,7 @@ contains
     xi = joint_knots(e)
     ! The step at the front may be steep.
     bend = smooth
-    if (e%low > 0 .or. e%stepped) bend(front - 1:front) = 0
+    if (e%low > 0 .or. e%stepped) bend(e%cell - 1:e%cell) = 0
     call grids(m, e, phi, s)
     if (present(jac)) then
       call similarity_moments(s, phi, 1, n - 1, density, flux, stress, ok, dd, ds, density_slope=density_slope, &
@@ -688,15 +762,15 @@ contains
     call joint_moments(m, e, s, phi, rows, ok)
     if (.not. ok) return
     r(:n - 1) = density(1:n - 1) - 1
-    r(n:2*n - 2) = weight*(phi(1:n - 1) - (stress(1:n - 1) - m%far_stress))
+    r(n:2*n - 2) = e%weight*(phi(1:n - 1) - (stress(1:n - 1) - m%far_stress))
     r(2*n - 1:2*n + 3) = rows*[1.0_dp, 1.0_dp, balance, 1.0_dp, response]
     r(2*n + 4:3*n + 2) = bend*((phi(2:n) - phi(1:n - 1))/(xi(2:n) - xi(1:n - 1)) &
         - (phi(1:n - 1) - phi(0:n - 2))/(xi(1:n - 1) - xi(0:n - 2)))
     ! Without a step the front stays where it is.
-    r(3*n + 3) = 1.e-5_dp*(e%front/centre - 1)
+    r(3*n + 3) = 1.e-5_dp*(e%front/standard(usual) - 1)
     e%density_error = maxval(abs(r(:n - 1)))
     e%density_error = max(e%density_error, abs(rows(1)))
-    e%pressure_error = max(maxval(abs(r(n:2*n - 2)))/weight, abs(rows(2)))
+    e%pressure_error = max(maxval(abs(r(n:2*n - 2)))/e%weight, abs(rows(2)))
     e%current_error = abs(rows(3))
     e%valley_error = abs(rows(4))
     ok = all(ieee_is_finite(r))
@@ -733,8 +807,8 @@ contains
       sense = merge(1.0_dp, -1.0_dp, k <= e%low)
       width = xi(k) - xi(k - 1)
       jac(:n - 1, k) = -sense*density_slope(1:n - 1, k)/width
-      jac(n:2*n - 2, k) = weight*sense*stress_slope(1:n - 1, k)/width
-      jac(n:n + k - 2, k) = jac(n:n + k - 2, k) + weight*sense
+      jac(n:2*n - 2, k) = e%weight*sense*stress_slope(1:n - 1, k)/width
+      jac(n:n + k - 2, k) = jac(n:n + k - 2, k) + e%weight*sense
       if (k > 1) jac(2*n + 2 + k, k) = -bend(k - 1)*sense/width
       if (k < n) jac(2*n + 3 + k, k) = bend(k)*sense/width
       moved = e
@@ -772,11 +846,16 @@ contains
     real(dp) :: h(0:n), c(0:n), low(0:n), high(0:n), square(0:n), electrons(0:n), emission(0:n), root(0:n), z(0:n)
     real(dp) :: x(sub), w(sub), node(order), wn(order), bary(order), x32(32), w32(32)
     real(dp) :: phi(0:size(e%drop)), length, field, top, total, wall, offset, unresolved, negligible, psi(2), lift
-    real(dp), allocatable :: height(:), potential(:), e_field(:), density(:), emitted(:)
+    real(dp), allocatable :: height(:), potential(:), e_field(:), density(:), emitted(:), released(:)
     integer :: i, j, last
     logical :: wall_side
 
     wall_side = .false.
+    ! Of the electrons that pass the minimum outwards, those the wall has just released.
+    allocate (released(size(e%q)), source=0.0_dp)
+    do j = 1, size(e%q)
+      if (e%q(j) > e%b) released(j) = emitted_vdf(m, e%a + 0.5_dp*(e%q(j)**2 - e%b**2))
+    end do
     call gauss_legendre_unit(sub, x, w)
     call gauss_legendre_unit(32, x32, w32)
     call gauss_legendre_unit(order, node, wn)
@@ -944,8 +1023,8 @@ contains
     !> Electrons minus ions at the potential psi (T_e) above the edge, less what is left of it at the edge.
     real(dp) function charge(psi)
       real(dp), intent(in) :: psi
-      real(dp) :: electrons, emission
-      call local(psi, electrons, emission)
+      real(dp) :: electrons
+      call local(psi, electrons)
       charge = electrons - polytropic_ion_density_ratio(-psi, m%ion_response, m%ion_tau, m%ion_gamma) - offset
     end function charge
 
@@ -999,22 +1078,22 @@ contains
       end do
     end function drop_integral
 
-    !> Density of all the electrons, and of those moving outwards or emitted and turned, at the potential psi.
+    !> Density at the potential psi of all the electrons, and of those from the wall that have not left the layer yet.
     subroutine local(psi, electrons, emission)
       real(dp), intent(in) :: psi
-      real(dp), intent(out) :: electrons, emission
-      real(dp) :: part
+      real(dp), intent(out) :: electrons
+      real(dp), intent(out), optional :: emission
+      real(dp) :: cut, outgoing, turned
       ! On the wall side of a valley only the electrons that pass it (faster than b at the edge) come from the edge.
-      if (wall_side) then
-        call crossing(e%u_edges, e%incoming, psi, e%b, electrons)
-        call crossing(e%q_edges, e%foot, psi, e%b, emission)
-        call trapped(0.5_dp*e%b**2 + psi, part)
-        emission = emission + part
-      else
-        call crossing(e%u_edges, e%incoming, psi, sqrt(max(0.0_dp, -2*psi)), electrons)
-        call crossing(e%q_edges, e%foot, psi, sqrt(max(0.0_dp, -2*psi)), emission)
-      end if
-      electrons = electrons + emission
+      cut = merge(e%b, sqrt(max(0.0_dp, -2*psi)), wall_side)
+      turned = 0
+      if (wall_side) call trapped(0.5_dp*e%b**2 + psi, turned)
+      call crossing(e%u_edges, e%incoming, psi, cut, electrons)
+      call crossing(e%q_edges, e%foot, psi, cut, outgoing)
+      electrons = electrons + outgoing + turned
+      if (.not. present(emission)) return
+      call crossing(e%q_edges, released, psi, max(cut, e%b), emission)
+      emission = emission + turned
     end subroutine local
 
     !> Density at psi of the electrons with a speed above cut at the edge, where their distribution f is given on
@@ -1049,11 +1128,13 @@ contains
       end do
     end subroutine crossing
 
-    !> Density of the emitted electrons that turn before the minimum, y above it, with all their reflections.
+    !> Density of the emitted electrons that turn before the minimum, y above it. Behind a valley the wall absorbs them:
+    !! whether it returns some changes neither the currents nor the potentials. Without a valley they go on into those that
+    !! turn in the exterior, and the wall returns both alike.
     subroutine trapped(y, value)
       real(dp), intent(in) :: y
       real(dp), intent(out) :: value
-      real(dp) :: from, to, energy, cut, p
+      real(dp) :: from, to, energy, cut, p, kept
       integer :: k, l, count
       value = 0
       cut = max(0.0_dp, e%a - y)
@@ -1071,7 +1152,8 @@ contains
         do l = 1, 32
           p = from + (to - from)*x32(l)
           energy = cut + 0.5_dp*p*p
-          value = value + 2*(to - from)*w32(l)*emitted_vdf(m, energy)/(1 - m%reflection%at(m%temp*energy))
+          kept = merge(0.0_dp, m%reflection%at(m%temp*energy), e%b > 0)
+          value = value + 2*(to - from)*w32(l)*emitted_vdf(m, energy)/(1 - kept)
         end do
         from = to
       end do
