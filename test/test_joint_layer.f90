@@ -47,6 +47,21 @@ program test_joint_layer
   if (layer%branch /= 'A') error stop 'valley with reflection'
   if (abs(layer%edge_potential_v - reference%edge_potential_v) > 0.03_dp) error stop 'edge potential with reflection'
 
+  ! A layer that rises from an absorbing wall. Its minimum leaves the wall once enough of the electrons return.
+  wind = flow(20.e6_dp, 400.e3_dp, 12.0_dp, 0.6_dp)
+  call solve_crossflow_layer(wind, reference, status, message, reflection=crossflow_reflection([0.0_dp], [0.3_dp]))
+  if (status /= SHEATH_OK .or. reference%branch /= 'A') error stop 'reference off the wall'
+  call fit_valley(wind, .true., m, start, status, message)
+  if (status /= SHEATH_OK .or. start%branch /= 'C') error stop 'start at the wall'
+  m%linear_exterior = .false.
+  m%reflection = crossflow_reflection([0.0_dp], [0.3_dp])
+  call joint_solve(m, start, e, layer, status, message)
+  call solved(layer, 'off the wall')
+  if (layer%branch /= 'A') error stop 'minimum at the wall'
+  if (maxval(abs([layer%wall_potential_v - reference%wall_potential_v, layer%minimum_potential_v - &
+      reference%minimum_potential_v, layer%edge_potential_v - reference%edge_potential_v])) > 0.01_dp) &
+      error stop 'layer off the wall'
+
   ! A layer that falls to the edge, where electrons come back from the wall and from the exterior any number of times.
   ! The edge rises above the wind. An exterior that rises a little before it falls and one that falls at once both
   ! exist here, with edges 0.03 V apart.
