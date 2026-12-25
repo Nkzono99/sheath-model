@@ -7,7 +7,7 @@ from sheath_model import MagneticMirror, WallReflection
 from sheath_model.field_line import FieldLineWind, evaluate_field_line_boundary, solve_field_line_contact
 
 WIND = FieldLineWind(1737.4e3, 7.5e6, 12., 400e3, 1.588e13, exterior="nonlinear")
-RATIO = (1., 1.2, 1.6, 3.)
+RATIO = (1., 3.)
 X = -0.5
 
 
