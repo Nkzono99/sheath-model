@@ -82,7 +82,8 @@ def solve_crossflow_at_wall(reservoir: FixedReservoir, emission: MaxwellianEmiss
     followed by the C state, and an empty tuple when there is none. A finite scan
     can miss roots. A branch B layer is refused (ValueError): the charge at its
     edge has no slope in the potential, and freezing the edge does not define the
-    layer at another wall potential.
+    layer at another wall potential. So is a layer solved with a WallReflection or
+    CrossflowSecondaries, which the states here do not have.
     The exterior answers the changed outflow only over the transit
     time of the body, so these states describe times much shorter than that; they
     are not steady states of the cross-flow model unless the current vanishes.

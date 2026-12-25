@@ -258,5 +258,7 @@ def table(layer, mass):
 def wall(wind, source, layer, voltage):
     if layer.branch not in ("A", "C"):
         raise ValueError("the frozen exterior needs a zero-current layer of branch A or C")
+    if layer.reflected_flux_m2_s > 0 or layer.secondary_flux_m2_s > 0:
+        raise ValueError("the frozen exterior needs a layer without wall reflection and secondaries")
     result = _collect(_library().sm_wall, *_wind(wind, source), *_edge(layer), voltage)
     return result.get("states", ())

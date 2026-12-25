@@ -396,7 +396,7 @@ contains
   !! The plane is the wall of the layer (leading order: potential, field, path minimum), the entering electrons are
   !! the incoming distribution at the sheath edge (exterior_inward_*), and every emitted electron that passes the
   !! minimum leaves for good. The closure is crossflow for a layer with the nonlinear edge condition and
-  !! crossflow_linear otherwise.
+  !! crossflow_linear otherwise. The conditions have no reflected electrons: such a layer is refused.
   subroutine matching_from_crossflow(input, root, conditions, status, message)
     type(fixed_reservoir_input), intent(in) :: input
     type(inner_layer), intent(in) :: root
@@ -408,6 +408,8 @@ contains
     message = 'Matching conditions need a solved cross-flow layer.'
     if (.not. allocated(root%inward_speed_mps) .or. .not. allocated(root%electric_field_v_m)) return
     if (size(root%inward_speed_mps) == 0 .or. size(root%electric_field_v_m) == 0) return
+    message = 'Matching conditions need a layer whose wall does not reflect.'
+    if (root%reflected_flux_m2_s > 0) return
     call edge_inward_table(root, input%electron_mass_kg, edges, flux)
     call crossflow_conditions(input, merge('crossflow_linear', 'crossflow       ', trim(root%exterior) == 'linear'), &
         edges, flux, root%branch, root%wall_potential_v, root%electric_field_v_m(1), root%minimum_potential_v, conditions, &
