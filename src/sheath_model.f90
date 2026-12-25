@@ -76,6 +76,7 @@ module sheath_model
   use sheath_model_wake_evolution, only: arrival_evolution, evolve_arrival_wake
   use sheath_model_wake, only: solve_wake_response, wake_ion_fan_result, wake_ion_fans, wake_continuity_flux
   use sheath_model_field_line, only: field_line_input
+  use sheath_model_mirror, only: magnetic_mirror
   use sheath_model_field_line_fan, only: field_line_fan
   use sheath_model_advected_modes, only: field_line_contact, field_line_history, field_line_profile, field_line_slice, &
       field_line_ion_stream, field_line_boundary_conditions, &
@@ -147,6 +148,7 @@ module sheath_model
   public :: arrival_evolution, evolve_arrival_wake
   public :: solve_wake_response, wake_ion_fan_result, wake_ion_fans, wake_continuity_flux
   public :: field_line_input, field_line_contact, field_line_profile, field_line_fan, field_line_history, field_line_slice
+  public :: magnetic_mirror
   public :: field_line_ion_stream, field_line_boundary_conditions
   public :: solve_field_line_contact, solve_field_line_contacts, prepare_field_line, sample_field_line
   public :: evaluate_field_line_boundary, evaluate_field_line_wake_boundary

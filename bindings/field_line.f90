@@ -13,11 +13,12 @@ contains
   ! p: eleven scalars of field_line_input, the peak yield, peak energy, temperature and perpendicular
   ! temperature of the secondaries, then the number n of entries of the surface reflection table, its n
   ! energies and its n fractions, then the number m of entries of the shadow table, its m zenith angles and
-  ! its m fractions, then 1 for the nonlinear exterior and 0 for the linear one.
+  ! its m fractions, then 1 for the nonlinear exterior and 0 for the linear one, then the number k of field
+  ! ratios of the mirror and these.
   function wind(p)
     real(c_double), intent(in) :: p(*)
     type(field_line_input) :: wind
-    integer :: n, m
+    integer :: n, m, k
     wind = field_line_input(p(1), p(2), p(3), p(4), p(5), p(6), p(7), p(8), p(9), p(10), p(11))
     wind%secondaries = crossflow_secondaries(p(12), p(13), p(14), p(15))
     n = nint(p(16))
@@ -28,6 +29,8 @@ contains
       wind%shadow_fraction = p(18 + 2*n + m:17 + 2*n + 2*m)
     end if
     if (p(18 + 2*n + 2*m) > 0) wind%exterior = 'nonlinear'
+    k = nint(p(19 + 2*n + 2*m))
+    if (k > 0) wind%mirror%ratio = p(20 + 2*n + 2*m:19 + 2*n + 2*m + k)
   end function
 
   subroutine send_contact(c, code, send)

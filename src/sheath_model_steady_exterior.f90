@@ -51,6 +51,8 @@ module sheath_model_steady_exterior
   end type similarity
 
   integer, parameter :: order = 12
+  ! Where the exterior falls from the edge with the slope g, electrons slower than this times |g| start at it (trace).
+  real(dp), parameter :: slowest = 0.02_dp
   real(dp), parameter :: fine(*) = [1.e-5_dp, 1.e-4_dp, 1.e-3_dp, 1.e-2_dp]
   ! Panels of a segment that ends at a boundary between electrons of different origin.
   real(dp), parameter :: graded(*) = [0.0_dp, fine, 0.1_dp, 0.5_dp, 0.9_dp, 1 - fine(4:1:-1), 1.0_dp]
@@ -221,7 +223,7 @@ contains
     integer, intent(out) :: origin
     real(dp), intent(out) :: label
     real(dp), intent(out), optional :: dy, dg(:)
-    real(dp), parameter :: slowest = 0.02_dp, crest = 0.05_dp
+    real(dp), parameter :: crest = 0.05_dp
     real(dp) :: y, out, a, b, ty, t(s%n), d
     integer :: lev, step, cell, next
     logical :: turned, before, want
@@ -321,6 +323,10 @@ contains
     real(dp) :: t(s%n), tangent(s%n), pg(s%n)
     integer :: lev, origin, k
     logical :: want
+    if (s%m%mirror%active()) then
+      call mirrored(s, g, y0, lev0, f, ok, dy, dg)
+      return
+    end if
     want = present(dy) .and. present(dg)
     f = 0
     ok = .false.
@@ -382,6 +388,133 @@ contains
       ok = .false.
     end do
   end subroutine population
+
+  !> The same where the field lines narrow below the edge (sheath_model_mirror). An electron stays on its line, with its
+  !! ratio and its magnetic moment, so that the same x decides at every visit to the edge: above the reach of that visit
+  !! it is mirrored, below it strikes the wall, which emits and sends the reflected fraction back. Backwards in time the
+  !! reaches of the visits so far cut x into bands: share(i) is what comes back through all of them of the electrons
+  !! between reach(i - 1) and reach(i).
+  subroutine mirrored(s, g, y0, lev0, f, ok, dy, dg)
+    type(similarity), intent(in) :: s
+    real(dp), intent(in) :: g(:), y0
+    integer, intent(in) :: lev0
+    real(dp), intent(out) :: f
+    logical, intent(out) :: ok
+    real(dp), intent(out), optional :: dy, dg(:)
+    integer, parameter :: visits = 200
+    real(dp), parameter :: negligible = 1.e-14_dp
+    real(dp) :: reach(visits + 1), share(visits + 2), dreach(0:s%n, visits + 1)
+    real(dp), dimension(0:s%n) :: way, change, total
+    real(dp) :: y, label, dlabel, tangent(s%n), source(1), slope(1), part, dpart, now, above, sent, more, h
+    integer :: k, i, n, below, lev, origin
+    logical :: want
+    want = present(dy) .and. present(dg)
+    f = 0
+    ok = .false.
+    if (want) then
+      dy = 0
+      dg = 0
+    end if
+    total = 0
+    y = y0
+    lev = lev0
+    n = 0
+    share(1) = 1
+    ! Derivatives of the current speed with respect to y0 and to the slopes.
+    way = 0
+    way(0) = 1
+    do k = 1, visits
+      if (want) then
+        call trace(s, g, y, lev, origin, label, dlabel, tangent)
+        way = dlabel*way
+        way(1:) = way(1:) + tangent
+      else
+        call trace(s, g, y, lev, origin, label)
+      end if
+      if (origin == 0) return
+      if (origin == 1) then
+        call incident(s%m, [label], source, slope)
+        part = share(1)
+        do i = 1, n
+          call s%m%mirror%held(reach(i)*s%m%temp, s%m%temp, sent, more)
+          part = part + (share(i + 1) - share(i))*sent
+          if (want) total = total + source(1)*(share(i + 1) - share(i))*more*s%m%temp*dreach(:, i)
+        end do
+        f = f + part*source(1)
+        if (want) then
+          total = total + part*slope(1)*way
+          dy = total(0)
+          dg = total(1:)
+        end if
+        ok = .true.
+        return
+      end if
+      now = max(0.5_dp*(label**2 - s%b**2), tiny(1.0_dp))
+      above = s%a + now
+      below = count(reach(:n) < now)
+      part = emitted_vdf(s%m, above, dpart)
+      if (part > 0) then
+        if (want) then
+          h = 1.e-4_dp*above
+          call sent_up(above + h, more)
+          call sent_up(above, sent, change)
+          total = total + part*change + (dpart*sent + part*(more - sent)/h)*label*way
+        else
+          call sent_up(above, sent)
+        end if
+        f = f + part*sent
+      end if
+      ! This visit adds a cut: the wall takes its share of the electrons below it.
+      reach(below + 2:n + 1) = reach(below + 1:n)
+      reach(below + 1) = now
+      share(below + 2:n + 2) = share(below + 1:n + 1)
+      share(:below + 1) = s%m%reflection%at(0.0_dp)*share(:below + 1)
+      if (want) then
+        dreach(:, below + 2:n + 1) = dreach(:, below + 1:n)
+        dreach(:, below + 1) = label*way
+      end if
+      n = n + 1
+      if (n > 1 .and. share(2) < negligible) then
+        reach(:n - 1) = reach(2:n)
+        share(:n) = share(2:n + 1)
+        if (want) dreach(:, :n - 1) = dreach(:, 2:n)
+        n = n - 1
+      end if
+      ! The electron came in with the speed it left with. The slowest turn many times between the mirror and a fall of
+      ! the exterior and carry nearly the same value, as above a valley (trace).
+      y = label
+      lev = 0
+      if (g(1) < 0 .and. y < slowest*abs(g(1))) then
+        y = slowest*abs(g(1))
+        way = 0
+      end if
+    end do
+
+  contains
+
+    !> Share of the electrons emitted at this visit, with the energy above over the wall, that come up through the mirror
+    !! and through the later visits, and its derivatives through the reaches.
+    subroutine sent_up(above, sent, change)
+      real(dp), intent(in) :: above
+      real(dp), intent(out) :: sent
+      real(dp), intent(out), optional :: change(0:)
+      real(dp) :: some, dsome
+      integer :: j
+      sent = 0
+      if (present(change)) change = 0
+      if (share(below + 1) > 0) then
+        call s%m%mirror%released(now*s%m%temp, above*s%m%temp, some, dsome)
+        sent = share(below + 1)*some
+        if (present(change)) change = share(below + 1)*dsome*s%m%temp*label*way
+      end if
+      do j = 1, below
+        if (.not. share(j + 1) > share(j)) cycle
+        call s%m%mirror%released(reach(j)*s%m%temp, above*s%m%temp, some, dsome)
+        sent = sent - (share(j + 1) - share(j))*some
+        if (present(change)) change = change - (share(j + 1) - share(j))*dsome*s%m%temp*dreach(:, j)
+      end do
+    end subroutine sent_up
+  end subroutine mirrored
 
   !> Speeds y at the knots from..to of the orbit that passes knot from with speed y0 (upwards if to > from),
   !! and their derivatives with respect to the slopes of the cells. Zero from the knot where the orbit turns.
@@ -589,7 +722,7 @@ contains
   !! The knots are independent of each other: the loop over them runs in parallel when built with OpenMP.
   !! During a fit, previous and weight allow a trial that already costs more than the last accepted
   !! residual to be discarded (ok = false) before all the knots have been traced.
-  !! With a reflecting wall every orbit is followed through its reflections (population), and the electrons that
+  !! With a reflecting wall or a mirror every orbit is followed through its reflections (population), and the electrons that
   !! come back from the exterior and are reflected add the images of returned as boundaries.
   !! Next to the edge the potential may have a minimum of its own above the lowest one: it adds boundaries like those
   !! of the lowest. Where the potential falls again towards the last knot, the electrons at rest there bound the wind electrons on
@@ -617,7 +750,7 @@ contains
     real(dp) :: image(0:s%n, 2, images), dimage(0:s%n, s%n, 2, images)
     integer :: i, lo, hi, j, priority(first:last), n
     real(dp) :: score(first:last), partial, bound, cost, abscissae(order), weights(order)
-    logical :: want, resolved(first:last), limited
+    logical :: want, resolved(first:last), limited, returns
 
     want = present(ddensity) .and. present(dstress)
     width = s%xi(1:s%n) - s%xi(0:s%n - 1)
@@ -679,7 +812,8 @@ contains
     end do
     image = 0
     dimage = 0
-    if ((s%m%reflection%active() .or. s%b > 0) .and. s%low > 0) then
+    returns = s%m%reflection%active() .or. s%m%mirror%active()
+    if ((returns .or. s%b > 0) .and. s%low > 0) then
       if (near_down(0) > tiny(1.0_dp)) then
         call emission_cuts(s, g, near_down(0), image(:, :, 1), dimage(:, :, :, 1), dnear_down(0, :))
       else if (down(0) > tiny(1.0_dp)) then
@@ -829,7 +963,7 @@ contains
       allocate (f(k), tangent(s%n, k), start(k))
       dn = 0
       dp_ = 0
-      if (s%m%reflection%active()) then
+      if (returns) then
         do j = 1, k
           if (want) then
             call population(s, g, y(j), i, f(j), fine_orbits, start(j), tangent(:, j))

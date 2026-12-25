@@ -13,6 +13,7 @@ module sheath_model_field_line
   use sheath_model_constants, only: dp, i32, pi, qe, electron_mass, proton_mass
   use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT
   use sheath_model_crossflow_emission, only: crossflow_reflection, crossflow_secondaries
+  use sheath_model_mirror, only: magnetic_mirror
   implicit none
   private
   public :: validate_field_wind, validate_field_line, validate_oblique_cone
@@ -59,6 +60,10 @@ module sheath_model_field_line
     ! height over elapsed time, with every electron followed along its orbit. The nonlinear one also has layers that
     ! fall from the wall to the edge, where the exterior returns slow electrons. It excludes secondaries.
     character(9) :: exterior = 'linear'
+    ! The field at the surface of the sunlit contacts over the field above, if the field lines narrow in between. Set
+    ! ratio only: the emission is that of each contact. It takes the nonlinear exterior, and a reflection that does not
+    ! depend on the energy. Not allocated: a uniform field.
+    type(magnetic_mirror) :: mirror
   contains
     procedure :: shadow
   end type field_line_input
@@ -272,6 +277,14 @@ contains
       if (w%exterior /= 'nonlinear' .and. w%exterior /= 'linear') return
       message = 'Secondaries require the linear exterior.'
       if (w%exterior == 'nonlinear' .and. w%secondaries%peak_yield > 0) return
+      message = 'A mirror requires field ratios of one or more, the nonlinear exterior and a constant surface reflection.'
+      if (.not. w%mirror%valid()) return
+      if (w%mirror%active()) then
+        if (w%exterior /= 'nonlinear') return
+        if (allocated(w%reflection%fraction)) then
+          if (size(w%reflection%fraction) > 1) return
+        end if
+      end if
       message = 'Expected photo_kappa = 0 for a Maxwellian or photo_kappa > 2.'
       if (.not. ieee_is_finite(w%photo_kappa) .or. (w%photo_kappa /= 0 .and. w%photo_kappa <= 2)) return
       message = 'A shadow table requires increasing zenith angles within 0 to 90 degrees and fractions in [0, 1).'

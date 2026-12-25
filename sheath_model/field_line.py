@@ -55,6 +55,27 @@ class SurfaceShadow:
 
 
 @dataclass(frozen=True)
+class MagneticMirror:
+    """Field lines that narrow between the plasma above a contact and its layer, as over a magnetised crust.
+
+    ratio is the field at the surface over the field above, one entry for each field line. The lines have equal
+    shares of the area above the mirror and the potential in common. An electron stays on its line and keeps its
+    magnetic moment and, in the frame of the contact, its energy: the wind electrons with enough energy across the
+    field turn back above the surface, and of the photoelectrons those come up that leave it close enough to the
+    field. The mirror is far longer than the layer and far shorter than the exterior. The potential along it is
+    neglected, which holds for ratios up to two or three.
+    """
+
+    ratio: tuple[float, ...]
+
+    def __post_init__(self):
+        ratio = np.array(self.ratio, dtype=float, ndmin=1)
+        if ratio.ndim != 1 or not ratio.size or not np.isfinite(ratio).all() or ratio.min() < 1:
+            raise ValueError("a mirror requires finite field ratios of one or more")
+        object.__setattr__(self, "ratio", tuple(ratio.tolist()))
+
+
+@dataclass(frozen=True)
 class FieldLineWind:
     """Cold or polytropic ions (p_i ~ n_i**gamma), drifting Maxwellian electrons, parallel photoemission. SI except eV."""
 
@@ -84,6 +105,9 @@ class FieldLineWind:
     # that fall from the wall to the edge, where the exterior returns slow electrons. It excludes secondaries and
     # takes a minute or more per contact with a reflecting surface.
     exterior: str = "linear"
+    # Field lines that narrow towards the surface under the sunlit contacts. It requires the nonlinear exterior, and a
+    # reflection that does not depend on the energy. None is a uniform field.
+    mirror: MagneticMirror | None = None
 
 
 @dataclass(frozen=True)
@@ -296,7 +320,8 @@ def _params(wind):
                      *crossflow_secondary_params(getattr(wind, "secondaries", None)),
                      *_reflection(getattr(wind, "reflection", None)),
                      *_shadow(getattr(wind, "shadow", None)),
-                     _exterior(getattr(wind, "exterior", "linear"))], dtype=float)
+                     _exterior(getattr(wind, "exterior", "linear")),
+                     *_mirror(getattr(wind, "mirror", None))], dtype=float)
 
 
 def _exterior(name):
@@ -320,6 +345,14 @@ def _shadow(table):
     if not isinstance(table, SurfaceShadow):
         raise ValueError("expected SurfaceShadow or None")
     return (float(len(table.fraction)), *table.zenith_deg, *table.fraction)
+
+
+def _mirror(field):
+    if field is None:
+        return (0.,)
+    if not isinstance(field, MagneticMirror):
+        raise ValueError("expected MagneticMirror or None")
+    return (float(len(field.ratio)), *field.ratio)
 
 
 def _contact(transition, data):

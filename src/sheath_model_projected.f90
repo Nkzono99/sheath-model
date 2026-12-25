@@ -13,6 +13,7 @@ module sheath_model_projected
       crossflow_secondaries, crossflow_reflection, reflected_wind, reflection_breaks, merged
   use sheath_model_quadrature, only: gauss_legendre_unit
   use sheath_model_steady_exterior, only: crossflow_exterior, exterior_of_layer, similarity_modes
+  use sheath_model_mirror, only: magnetic_mirror
   use sheath_model_joint_layer, only: joint_state, joint_solve, joint_modes
   implicit none
   private
@@ -189,10 +190,11 @@ contains
   !! emission is allowed for the thermal, purely absorbing limit.
   !! line_field is the magnitude in Te/lambda_D of a finite edge field.
   !> With nonlinear the layer is solved together with the exterior that depends on height over elapsed time, and the
-  !! modes are the steps of that potential (sheath_model_joint_layer).
+  !! modes are the steps of that potential (sheath_model_joint_layer). Only then the field lines may narrow (mirror).
   subroutine field_line_modes(input, result, status, message, mobile_ions, line_field, actions, reflection, secondaries, &
-      nonlinear)
+      nonlinear, mirror)
     logical, intent(in), optional :: nonlinear
+    type(magnetic_mirror), intent(in), optional :: mirror
     type(crossflow_reflection), intent(in), optional :: reflection
     type(crossflow_secondaries), intent(in), optional :: secondaries
     type(dark_action), optional, intent(out) :: actions(2)
@@ -204,7 +206,7 @@ contains
     character(*), intent(out) :: message
     if (present(nonlinear)) then
       if (nonlinear) then
-        call nonlinear_modes(input, result, status, message, mobile_ions, line_field, reflection)
+        call nonlinear_modes(input, result, status, message, mobile_ions, line_field, reflection, mirror)
         return
       end if
     end if
@@ -214,7 +216,7 @@ contains
 
   !> The layer of an absorbing wall with the linear exterior is the start. The modes are ordered by speed like those of
   !! the linear exterior; the outgoing distribution is on the same speeds.
-  subroutine nonlinear_modes(input, result, status, message, mobile_ions, line_field, reflection)
+  subroutine nonlinear_modes(input, result, status, message, mobile_ions, line_field, reflection, mirror)
     type(fixed_reservoir_input), intent(in) :: input
     type(crossflow_sheath), intent(out) :: result
     integer(i32), intent(out) :: status
@@ -222,6 +224,7 @@ contains
     logical, intent(in) :: mobile_ions
     real(dp), intent(in), optional :: line_field
     type(crossflow_reflection), intent(in), optional :: reflection
+    type(magnetic_mirror), intent(in), optional :: mirror
     type(valley_model) :: m
     type(inner_layer) :: start
     type(joint_state) :: e
@@ -233,9 +236,12 @@ contains
     if (present(reflection)) then
       if (reflection%active()) m%reflection = reflection
     end if
+    if (present(mirror)) m%mirror = mirror
     call joint_solve(m, start, e, result%layer, status, message)
     if (status /= SHEATH_OK) return
     call joint_modes(m, e, v, w, steps, g, back)
+    ! The flux from the wall in the same quadrature as the modes that carry it.
+    if (m%mirror%active()) result%layer%escaping_flux_m2_s = sum(w*v*(g - back), mask=v > e%b)*m%n0*m%v0
     result%outward_speed_mps = v*m%v0
     result%outward_weights_mps = w*m%v0
     result%outward_vdf_s_m4 = g*(m%n0/m%v0)

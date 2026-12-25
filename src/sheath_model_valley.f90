@@ -10,6 +10,7 @@ module sheath_model_valley
   use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT, SHEATH_NUMERICAL_FAILURE, &
       SHEATH_NO_PHYSICAL_SOLUTION
   use sheath_model_reservoir, only: fixed_reservoir_input, validate_connection_wind
+  use sheath_model_mirror, only: magnetic_mirror
   use sheath_model_crossflow_emission, only: crossflow_emission, crossflow_secondaries, crossflow_reflection, &
       impact_flux
   use sheath_model_similarity, only: excludes_minimum
@@ -101,6 +102,8 @@ module sheath_model_valley
     real(dp), allocatable :: fraction(:), mean(:), sigma(:), tail(:)
     type(crossflow_emission) :: source
     type(crossflow_reflection) :: reflection
+    ! Used by the layer that is solved together with its exterior (sheath_model_joint_layer) only.
+    type(magnetic_mirror) :: mirror
   end type valley_model
 
   type :: trial

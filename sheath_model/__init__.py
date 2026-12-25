@@ -51,7 +51,7 @@ from .wake import (
 )
 from .field_line import (
     FieldLineBoundaryConditions, FieldLineContact, FieldLineFan, FieldLineHistory, FieldLineIonStream,
-    FieldLineProfile, FieldLineSlice, FieldLineWind, SurfaceShadow, evaluate_field_line_boundary,
+    FieldLineProfile, FieldLineSlice, FieldLineWind, MagneticMirror, SurfaceShadow, evaluate_field_line_boundary,
     evaluate_field_line_wake_boundary, prepare_field_line, solve_field_line_contact, solve_field_line_contacts,
 )
 from .diurnal import (
@@ -117,7 +117,7 @@ __all__ = [
     "ArrivalWake", "solve_arrival_wake", "WakeTrace", "trace_wake_electrons",
     "KineticLine", "WakeResponse", "WakeIonFans", "solve_kinetic_line", "solve_wake_response", "wake_ion_fans",
     "FieldLineBoundaryConditions", "FieldLineContact", "FieldLineFan", "FieldLineHistory", "FieldLineIonStream",
-    "FieldLineProfile", "FieldLineSlice", "FieldLineWind", "SurfaceShadow",
+    "FieldLineProfile", "FieldLineSlice", "FieldLineWind", "MagneticMirror", "SurfaceShadow",
     "evaluate_field_line_boundary", "evaluate_field_line_wake_boundary",
     "prepare_field_line", "solve_field_line_contact", "solve_field_line_contacts",
     "DiurnalBoundary", "DiurnalExterior", "DiurnalSheath", "DiurnalWind", "solve_diurnal_cycle", "solve_diurnal_sheath",
