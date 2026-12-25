@@ -3,19 +3,25 @@
 !! populations share a barrier but have distinct Maxwellian normal energy spectra.
 module sheath_model_crossflow_emission
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
-  use sheath_model_constants, only: dp
+  use sheath_model_constants, only: dp, pi
   use sheath_model_emission, only: sternglass_yield
   use sheath_model_fixed_emission, only: fixed_emission
   use sheath_model_quadrature, only: gauss_legendre_unit
   implicit none
   private
-  public :: crossflow_secondaries, crossflow_reflection, crossflow_emission, impact_flux
+  public :: crossflow_secondaries, crossflow_reflection, crossflow_emission, impact_flux, tail_flux
 
   !> A positive perpendicular temperature is common to the incoming wind; zero gives each
   !! incoming Maxwellian component its own isotropic temperature. No transverse bulk energy.
+  !! approach_ev is the energy m w**2/2e of an electron at rest on the surface when the layer moves outward
+  !! over it at the speed w, as the foot of a convected field line does. Electrons of normal energy K in the
+  !! layer strike the surface with (sqrt(K) - sqrt(approach_ev))**2, and only the secondaries faster than w
+  !! enter the layer. release is the fraction of the emission that a magnetic field inclined to the surface
+  !! guides away from it.
   type :: crossflow_secondaries
     real(dp) :: peak_yield = 0.0_dp, peak_energy_ev = 350.0_dp, temperature_ev = 3.0_dp
     real(dp) :: perpendicular_temperature_ev = 0.0_dp
+    real(dp) :: approach_ev = 0.0_dp, release = 1.0_dp
   contains
     procedure :: valid
   end type
@@ -34,8 +40,10 @@ module sheath_model_crossflow_emission
 
   type, extends(fixed_emission) :: crossflow_emission
     type(crossflow_secondaries) :: law
-    real(dp) :: secondary = 0.0_dp  ! gross secondary flux in units of n0 v0
+    ! Gross secondary flux in units of n0 v0, before the layer overtakes the slowest of them.
+    real(dp) :: secondary = 0.0_dp
   contains
+    procedure :: silent
     procedure :: differential
     procedure :: differential_with_slope
     procedure :: energy_scale
@@ -48,8 +56,34 @@ contains
   pure logical function valid(self)
     class(crossflow_secondaries), intent(in) :: self
     valid = all(ieee_is_finite([self%peak_yield, self%peak_energy_ev, self%temperature_ev, &
-        self%perpendicular_temperature_ev])) .and. min(self%peak_yield, self%perpendicular_temperature_ev) >= 0 &
-        .and. min(self%peak_energy_ev, self%temperature_ev) > 0
+        self%perpendicular_temperature_ev, self%approach_ev, self%release])) .and. &
+        min(self%peak_yield, self%perpendicular_temperature_ev, self%approach_ev, self%release) >= 0 .and. &
+        min(self%peak_energy_ev, self%temperature_ev) > 0 .and. self%release <= 1
+  end function
+
+  !> Surface-rest Maxwellian crossing a point moving at b thermal
+  !! speeds. Integrate u exp(-(u+b)^2/2) from threshold z to infinity.
+  !! Use the positive Stieltjes continued fraction for Mill's ratio at
+  !! large z + b to avoid catastrophic cancellation near zenith.
+  pure elemental real(dp) function tail_flux(b, z) result(g)
+    real(dp), intent(in) :: b, z
+    real(dp) :: x, d
+    integer :: k
+    x = z + b
+    if (x >= 3.5_dp .and. b >= 0._dp .and. z >= 0._dp) then
+      d = 0._dp
+      do k = 28, 1, -1
+        d = real(k, dp)/(x + d)
+      end do
+      g = exp(-0.5_dp*x*x)*(d + z)/(x + d)
+    else
+      g = max(0._dp, exp(-0.5_dp*x*x) - b*sqrt(pi/2)*erfc(x/sqrt(2._dp)))
+    end if
+  end function
+
+  pure logical function silent(self)
+    class(crossflow_emission), intent(in) :: self
+    silent = self%total == 0 .and. self%secondary == 0
   end function
 
   pure logical function active(self)
@@ -135,7 +169,8 @@ contains
     real(dp), intent(in) :: energy
     value = self%fixed_emission%differential(energy)
     if (self%secondary > 0 .and. energy >= 0) then
-      value = value + self%secondary/self%law%temperature_ev*exp(-energy/self%law%temperature_ev)
+      value = value + self%secondary/self%law%temperature_ev* &
+          exp(-(sqrt(energy) + sqrt(self%law%approach_ev))**2/self%law%temperature_ev)
     end if
   end function
 
@@ -147,9 +182,11 @@ contains
     real(dp) :: sec
     call self%fixed_emission%differential_with_slope(energy, value, derivative)
     if (self%secondary > 0 .and. energy >= 0) then
-      sec = self%secondary/self%law%temperature_ev*exp(-energy/self%law%temperature_ev)
+      sec = self%secondary/self%law%temperature_ev* &
+          exp(-(sqrt(energy) + sqrt(self%law%approach_ev))**2/self%law%temperature_ev)
       value = value + sec
-      if (present(derivative)) derivative = derivative - sec/self%law%temperature_ev
+      if (present(derivative)) derivative = derivative - sec/self%law%temperature_ev* &
+          (1 + sqrt(self%law%approach_ev/max(energy, tiny(1.0_dp))))
     end if
   end subroutine
 
@@ -157,11 +194,13 @@ contains
     class(crossflow_emission), intent(in) :: self
     real(dp), intent(in) :: energy
     value = self%fixed_emission%flux_above(energy)
-    if (self%secondary > 0) value = value + self%secondary*exp(-max(energy, 0.0_dp)/self%law%temperature_ev)
+    if (self%secondary > 0) value = value + self%secondary*tail_flux(sqrt(2*self%law%approach_ev/self%law%temperature_ev), &
+        sqrt(2*max(energy, 0.0_dp)/self%law%temperature_ev))
   end function
 
-  !> Incident flux weights on the transmitted wind nodes only. Integrate the independent
-  !! perpendicular energy K = T_perp x^2, with probability 2 x exp(-x^2) dx.
+  !> Secondaries released by the incident flux weights on the transmitted wind nodes, whose normal energies
+  !! normal_ev are those in the frame of the layer. Integrate the independent perpendicular energy
+  !! K = T_perp x^2, with probability 2 x exp(-x^2) dx.
   subroutine impact_flux(law, normal_ev, flux, emitted, perpendicular_ev)
     type(crossflow_secondaries), intent(in) :: law
     real(dp), intent(in) :: normal_ev(:), flux(:)
@@ -180,8 +219,9 @@ contains
         x = edges(i) + width*nodes(j)
         energy = temp*x*x
         emitted = emitted + width*weights(j)*2*x*exp(-x*x)*dot_product(flux, &
-            sternglass_yield(normal_ev + energy, law%peak_yield, law%peak_energy_ev))
+            sternglass_yield((sqrt(normal_ev) - sqrt(law%approach_ev))**2 + energy, law%peak_yield, law%peak_energy_ev))
       end do
     end do
+    emitted = law%release*emitted
   end subroutine
 end module sheath_model_crossflow_emission

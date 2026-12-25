@@ -71,7 +71,7 @@ module sheath_model_valley
     character(len=1) :: branch = ''
     real(dp) :: edge_potential_v, minimum_potential_v, wall_potential_v, minimum_height_m
     real(dp) :: escaping_flux_m2_s, ion_density_change
-    ! Gross secondary source before recapture, and its ratio to absorbed wind flux.
+    ! Gross secondary source along the field before recapture, and its ratio to absorbed wind flux.
     real(dp) :: secondary_flux_m2_s = 0.0_dp, secondary_yield = 0.0_dp
     real(dp) :: returned_flux_m2_s = 0.0_dp, returned_speed_mps = 0.0_dp
     real(dp) :: reflected_flux_m2_s = 0.0_dp
@@ -354,8 +354,8 @@ contains
       message = 'Invalid cross-flow secondary yield, peak energy or temperature.'
       if (.not. law%valid()) return
       if (law%peak_yield > 0) then
-        message = 'Cross-flow secondaries require a Maxwellian primary emission.'
-        if (m%source%binned) return
+        message = 'Cross-flow secondaries need the linear exterior beside binned emission or over a moving surface.'
+        if ((m%source%binned .or. law%approach_ev > 0) .and. .not. linear_exterior) return
         if (law%perpendicular_temperature_ev == 0 .and. all(input%electrons%temperature_ev == m%temp)) then
           law%perpendicular_temperature_ev = m%temp
         end if
@@ -729,12 +729,13 @@ contains
     real(dp), parameter :: cuts(*) = [0.006_dp, 0.02_dp, 0.06_dp, 0.15_dp, 0.33_dp, 0.72_dp, 1.5_dp, 3.0_dp]
     real(dp), allocatable :: edges(:)
     integer :: i, j
-    if (m%line_contact .and. m%source%total == 0) then
+    if (m%line_contact .and. m%source%silent()) then
       allocate (q(0), flux(0))
       return
     end if
     if (m%source%binned) then
       edges = [0.0_dp, m%source%edge_speeds(m%temp, a, 0._dp)]
+      if (m%source%secondary > 0) edges = merged(edges, thermal*sqrt(m%source%law%temperature_ev/m%temp))
       ! Broad bins across the barrier can give a spurious near-zero root.
       ! Resolve q/hypot(q,b) also for small passing speeds and small b.
       do i = 1, size(cuts)
@@ -1050,14 +1051,14 @@ contains
     end if
     do k = 1, size(starts, 2)
       ! With zero emission the wall barrier column is identically zero.
-      if (m%line_contact .and. m%source%total == 0 .and. starts(2, k) > 0) cycle
+      if (m%line_contact .and. m%source%silent() .and. starts(2, k) > 0) cycle
       call iterate(m, starts(1, k), starts(2, k), starts(3, k), s, converged)
       if (.not. converged) cycle
       call accept(done)
       if (done) return
     end do
     if (m%linear_exterior) then
-      if (m%line_contact .and. m%source%total == 0) return
+      if (m%line_contact .and. m%source%silent()) return
       call shallow(done)
       return
     end if
@@ -1558,7 +1559,7 @@ contains
           ! and integrate the stress difference from the neutral edge.
           rise = edge_action(s, k - 1, c(i), pressure, m%ion_response, m%ion_tau, m%ion_gamma)
           drop = 0.5_dp*c(i)**2
-          if (present(action) .and. m%source%total == 0) then
+          if (present(action) .and. m%source%silent()) then
             action%drop(i) = drop
             action%rise(i) = rise
           end if
@@ -1595,7 +1596,7 @@ contains
     result%electric_field_v_m = field(first:n:2)*(m%temp/length)
     result%electron_density_m3 = (sw(first:n:2) + ph(first:n:2))*m%n0
     result%emitted_electron_density_m3 = ph(first:n:2)*m%n0
-    if (present(action)) action%valid = first == 0 .and. m%source%total == 0
+    if (present(action)) action%valid = first == 0 .and. m%source%silent()
     ok = .true.
   end subroutine inner_profile
 

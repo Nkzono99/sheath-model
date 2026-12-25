@@ -16,6 +16,7 @@ module sheath_model_advected_modes
   use sheath_model_ions, only: polytropic_ion_density_ratio
   use sheath_model_reservoir, only: fixed_reservoir_input, maxwellian_electrons
   use sheath_model_emission, only: emission_source, binned_emission, maxwellian_emission
+  use sheath_model_crossflow_emission, only: crossflow_secondaries, tail_flux
   use sheath_model_projected, only: crossflow_sheath, field_line_modes
   use sheath_model_frozen, only: edge_inward_table
   use sheath_model_geometry, only: magnetic_connection, trace_magnetic_connection
@@ -30,8 +31,9 @@ module sheath_model_advected_modes
   public :: solve_field_line_contact, solve_field_line_contacts, prepare_field_line, sample_field_line
   public :: evaluate_field_line_boundary, evaluate_field_line_wake_boundary
 
-  !> Wall fluxes per material area. Source is the photo flux able to
-  !! overtake the intersection, before the potential barrier. Potentials
+  !> Wall fluxes per material area. source is the photo flux and secondary
+  !! the secondary flux able to overtake the intersection, before the
+  !! potential barrier; escaping counts both beyond it. Potentials
   !! include the simple-wave offset relative to the undisturbed wind.
   type :: field_line_contact
     real(dp) :: x_r, y_r, background_v, density_m3, relative_speed_mps, debye_to_gradient
@@ -41,6 +43,7 @@ module sheath_model_advected_modes
     real(dp) :: ion_flux_m2_s, source_flux_m2_s, escaping_flux_m2_s, electron_flux_m2_s
     real(dp) :: cone_angle_deg = 90._dp, solar_elevation_deg = 0._dp, magnetic_tilt_rad = 0._dp
     real(dp) :: ion_temperature_ev = 0._dp
+    real(dp) :: secondary_flux_m2_s = 0._dp
     ! With a shadow table the wall, the minimum and the branch are those of the lit part, the fluxes and the
     ! edge are means over the surface, and these are the unlit share and its own edge and wall.
     real(dp) :: shadow_fraction = 0._dp, shadow_edge_v = 0._dp, shadow_wall_v = 0._dp
@@ -181,26 +184,6 @@ contains
     call cone_trig(cone_angle_deg, sin_t, cos_t)
     sin_alpha = -(x_r*sin_t + real(side, dp)*s*cos_t)
   end function contact_sin_alpha
-
-  !> Surface-rest Maxwellian crossing a point moving at b thermal
-  !! speeds. Integrate u exp(-(u+b)^2/2) from threshold z to infinity.
-  !! Use the positive Stieltjes continued fraction for Mill's ratio at
-  !! large z + b to avoid catastrophic cancellation near zenith.
-  pure elemental real(dp) function tail_flux(b, z) result(g)
-    real(dp), intent(in) :: b, z
-    real(dp) :: x, d
-    integer :: k
-    x = z + b
-    if (x >= 3.5_dp .and. b >= 0._dp .and. z >= 0._dp) then
-      d = 0._dp
-      do k = 28, 1, -1
-        d = real(k, dp)/(x + d)
-      end do
-      g = exp(-0.5_dp*x*x)*(d + z)/(x + d)
-    else
-      g = max(0._dp, exp(-0.5_dp*x*x) - b*sqrt(pi/2)*erfc(x/sqrt(2._dp)))
-    end if
-  end function
 
   !> Photoelectron flux faster than z that crosses a point moving at b thermal speeds, per unit flux leaving
   !! the surface at rest. kappa = 0 is the Maxwellian of tail_flux. Otherwise the normal speeds follow
@@ -521,6 +504,7 @@ contains
     integer(i32), intent(out) :: status
     character(*), intent(out) :: message
     type(fixed_reservoir_input) :: v
+    type(crossflow_secondaries) :: law
     real(dp), allocatable :: z(:), tail(:), flux(:)
     real(dp) :: b, b_e, d, cut, field_unit, z_top, s, sin_t, cos_t, c_perp, sin_alpha, w_geom, sigma_ph
     integer :: j
@@ -577,8 +561,13 @@ contains
       v%emission = maxwellian_emission(0._dp, input%photo_temperature_ev)
     end if
     field_unit = sqrt(qe*p%density_m3*input%electron_temperature_ev/eps0)
+    ! The surface is at rest, the contact climbs the field line at w_geom, and a field line inclined to the
+    ! surface takes along the cosine of the emission, as in the photo flux.
+    law = input%secondaries
+    law%approach_ev = 0.5_dp*input%electron_mass_kg*max(0._dp, w_geom)**2/qe
+    law%release = s
     call field_line_modes(v, o, status, message, p%transition /= 'frozen', -p%edge_field_v_m/field_unit, actions, &
-        reflection=input%reflection)
+        reflection=input%reflection, secondaries=law)
     if (status /= SHEATH_OK) then
       if (p%transition == 'poisson' .and. tail_flux(b_e, 0._dp) <= 1.e-4_dp*sqrt(2*pi)*b_e .and. &
           p%source_flux_m2_s <= 1.e-6_dp*p%ion_flux_m2_s) then
@@ -593,6 +582,7 @@ contains
       p%electron_flux_m2_s = s*(sum(l%inward_speed_mps*l%inward_vdf_s_m4*l%speed_weights_mps, &
           mask=l%inward_speed_mps**2 >= cut) - l%reflected_flux_m2_s)
       p%escaping_flux_m2_s = s*l%escaping_flux_m2_s
+      p%secondary_flux_m2_s = s*l%secondary_flux_m2_s*tail_flux(sqrt(2*law%approach_ev/law%temperature_ev), 0._dp)
       p%edge_v = p%background_v + l%edge_potential_v
       p%minimum_v = p%background_v + l%minimum_potential_v
       p%wall_v = p%background_v + l%wall_potential_v
@@ -785,8 +775,10 @@ contains
     call cone_trig(cone, sin_t, cos_t)
     x_term = -real(s_side, dp)*cos_t
     ! Dark-side rescaling assumes constant sonic speed and ion temperature ratio across the dark side;
-    ! that holds for cold ions (T_i = 0) and isothermal ions (gamma = 1), not for gamma > 1 cooling.
-    if (count(x >= x_term) > 1 .and. .not. (input%ion_temperature_ev > 0._dp .and. input%ion_polytropic_index > 1._dp)) then
+    ! that holds for cold ions (T_i = 0) and isothermal ions (gamma = 1), not for gamma > 1 cooling, and not
+    ! for secondaries, whose release follows the slope of the surface.
+    if (count(x >= x_term) > 1 .and. input%secondaries%peak_yield <= 0._dp .and. &
+        .not. (input%ion_temperature_ev > 0._dp .and. input%ion_polytropic_index > 1._dp)) then
       call prepare_dark(input, bins, transition, dark, cone, s_side)
     end if
     allocate (detail(size(x)), fatal(size(x)))
@@ -895,6 +887,7 @@ contains
       point = lit
       point%electron_flux_m2_s = (1 - share)*lit%electron_flux_m2_s + share*unlit%electron_flux_m2_s
       point%escaping_flux_m2_s = (1 - share)*lit%escaping_flux_m2_s + share*unlit%escaping_flux_m2_s
+      point%secondary_flux_m2_s = (1 - share)*lit%secondary_flux_m2_s + share*unlit%secondary_flux_m2_s
       point%edge_v = (1 - share)*lit%edge_v + share*unlit%edge_v
       point%shadow_fraction = share
       point%shadow_edge_v = unlit%edge_v

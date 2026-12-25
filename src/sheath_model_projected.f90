@@ -187,8 +187,9 @@ contains
   !> Unprojected spectrum of an element of a moving field line. Zero
   !! emission is allowed for the thermal, purely absorbing limit.
   !! line_field is the magnitude in Te/lambda_D of a finite edge field.
-  subroutine field_line_modes(input, result, status, message, mobile_ions, line_field, actions, reflection)
+  subroutine field_line_modes(input, result, status, message, mobile_ions, line_field, actions, reflection, secondaries)
     type(crossflow_reflection), intent(in), optional :: reflection
+    type(crossflow_secondaries), intent(in), optional :: secondaries
     type(dark_action), optional, intent(out) :: actions(2)
     real(dp), intent(in), optional :: line_field
     logical, intent(in) :: mobile_ions
@@ -197,7 +198,7 @@ contains
     integer(i32), intent(out) :: status
     character(*), intent(out) :: message
     call linear_modes(input, result, status, message, line_mobile_ions=mobile_ions, line_field=line_field, actions=actions, &
-        reflection=reflection)
+        reflection=reflection, secondaries=secondaries)
   end subroutine field_line_modes
 
   subroutine linear_modes(input, result, status, message, radius_m, transverse_speed_mps, mu, line_mobile_ions, &
@@ -456,6 +457,7 @@ contains
     if (m%source%binned) then
       e = m%source%edges/m%temp - a
       extra = sqrt(b*b + 2*pack(e, e > 0))
+      if (m%source%secondary > 0) extra = merged(extra, sqrt(b*b + thermal**2*(m%source%law%temperature_ev/m%temp)))
     else
       extra = sqrt(b*b + thermal**2*(m%source%tail_temperature()/m%temp))
     end if

@@ -192,7 +192,7 @@ def solve_crossflow_layer(reservoir: FixedReservoir, emission: MaxwellianEmissio
     perturbation, without incoming modes. solve_crossflow_sphere and
     solve_crossflow_disk build their exterior on this layer.
 
-    Optional secondaries require a Maxwellian primary emission. Their flux
+    Optional secondaries beside a binned primary emission require exterior='linear'. Their flux
     is solved together with the sheath, excluding reflected wind electrons
     and recaptured emission from the impacting population.
 

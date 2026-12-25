@@ -9,8 +9,8 @@ import weakref
 import numpy as np
 
 from ._constants import ME, MP
-from ._native import _Sink, _collect, bind, error_ptr, vec
-from .valley import WallReflection
+from ._native import _Sink, _collect, bind, crossflow_secondary_params, error_ptr, vec
+from .valley import CrossflowSecondaries, WallReflection
 
 
 @dataclass(frozen=True)
@@ -76,6 +76,9 @@ class FieldLineWind:
     photo_kappa: float = 0.0
     # Unlit fraction of a rough surface against the solar zenith angle. None is a smooth surface.
     shadow: SurfaceShadow | None = None
+    # Secondary electrons per absorbed wind electron, lit or not. Impact energy and emission are those in the
+    # frame of the surface: only the secondaries that outrun the contact enter the layer. None is no emission.
+    secondaries: CrossflowSecondaries | None = None
 
 
 @dataclass(frozen=True)
@@ -144,6 +147,8 @@ class FieldLineContact:
     shadow_fraction: float = 0.0
     shadow_edge_v: float = 0.0
     shadow_wall_v: float = 0.0
+    # Secondary flux able to overtake the contact, before the potential barrier.
+    secondary_flux_m2_s: float = 0.0
 
     @property
     def resolved(self) -> bool:
@@ -283,6 +288,7 @@ def _params(wind):
                      wind.zenith_photo_flux_m2_s, wind.photo_temperature_ev,
                      wind.ion_mass_kg, wind.electron_mass_kg,
                      wind.ion_temperature_ev, wind.ion_polytropic_index, getattr(wind, "photo_kappa", 0.),
+                     *crossflow_secondary_params(getattr(wind, "secondaries", None)),
                      *_reflection(getattr(wind, "reflection", None)),
                      *_shadow(getattr(wind, "shadow", None))], dtype=float)
 
@@ -307,7 +313,7 @@ def _contact(transition, data):
     raw = data.pop("point").tolist()
     code, branch, thin = raw[:3]
     point = raw[3:22]
-    cone, side, elev, tilt, ion_temp, shadow, shadow_edge, shadow_wall = raw[22:30]
+    cone, side, elev, tilt, ion_temp, shadow, shadow_edge, shadow_wall, secondary = raw[22:31]
     profile = fan = None
     if "fan" in data:
         iterations, error = data.pop("fan").tolist()
@@ -318,7 +324,7 @@ def _contact(transition, data):
     return FieldLineContact(transition, int(code), chr(int(branch)).strip(), bool(thin), *point, profile,
                             cone_angle_deg=cone, side=int(side), solar_elevation_deg=elev,
                             magnetic_tilt_rad=tilt, ion_temperature_ev=ion_temp, shadow_fraction=shadow,
-                            shadow_edge_v=shadow_edge, shadow_wall_v=shadow_wall)
+                            shadow_edge_v=shadow_edge, shadow_wall_v=shadow_wall, secondary_flux_m2_s=secondary)
 
 
 def _boundary(transition, data):

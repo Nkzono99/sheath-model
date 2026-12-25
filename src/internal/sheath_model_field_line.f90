@@ -12,7 +12,7 @@ module sheath_model_field_line
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   use sheath_model_constants, only: dp, i32, pi, qe, electron_mass, proton_mass
   use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT
-  use sheath_model_crossflow_emission, only: crossflow_reflection
+  use sheath_model_crossflow_emission, only: crossflow_reflection, crossflow_secondaries
   implicit none
   private
   public :: validate_field_wind, validate_field_line, validate_oblique_cone
@@ -47,6 +47,10 @@ module sheath_model_field_line
     ! Fraction of the wind electrons striking the surface that it sends back along the field with their
     ! energy, against that energy in the frame of the contact. Not allocated: an absorbing surface.
     type(crossflow_reflection) :: reflection
+    ! Secondary electrons per absorbed wind electron, lit or not. The impact energy and the emission are those
+    ! in the frame of the surface: each contact sets approach_ev and release from its own motion and slope.
+    ! A zero perpendicular temperature is that of the wind. Default: none.
+    type(crossflow_secondaries) :: secondaries
     ! Fraction of the surface that its roughness leaves unlit, against the solar zenith angle in degrees.
     ! The lit and the unlit part are separate field lines and the lit part emits all the photoelectrons.
     ! Not allocated: a smooth surface.
@@ -258,6 +262,8 @@ contains
       if (.not. ieee_is_finite(w%ion_polytropic_index) .or. w%ion_polytropic_index < 1._dp) return
       message = 'Surface reflection requires increasing energies >= 0 and fractions between 0 and 1.'
       if (.not. w%reflection%valid()) return
+      message = 'Invalid secondary yield, peak energy or temperature.'
+      if (.not. w%secondaries%valid()) return
       message = 'Expected photo_kappa = 0 for a Maxwellian or photo_kappa > 2.'
       if (.not. ieee_is_finite(w%photo_kappa) .or. (w%photo_kappa /= 0 .and. w%photo_kappa <= 2)) return
       message = 'A shadow table requires increasing zenith angles within 0 to 90 degrees and fractions in [0, 1).'
