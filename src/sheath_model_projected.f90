@@ -10,9 +10,11 @@ module sheath_model_projected
       SHEATH_NO_PHYSICAL_SOLUTION
   use sheath_model_reservoir, only: fixed_reservoir_input
   use sheath_model_valley, only: inner_layer, valley_model, fit_valley, incident, panels, dark_action, &
-      crossflow_secondaries
+      crossflow_secondaries, crossflow_reflection, reflected_wind, reflection_breaks, merged
   use sheath_model_quadrature, only: gauss_legendre_unit
   use sheath_model_steady_exterior, only: crossflow_exterior, exterior_of_layer, similarity_modes
+  use sheath_model_mirror, only: magnetic_mirror
+  use sheath_model_joint_layer, only: joint_state, joint_solve, joint_modes
   implicit none
   private
   public :: crossflow_sheath, crossflow_profile, exterior_plane, solve_crossflow_disk, solve_crossflow_sphere
@@ -73,6 +75,8 @@ module sheath_model_projected
     ! The planar profile behind the modes of the nonlinear exterior; not set for the linear one.
     type(crossflow_exterior) :: similarity
     real(dp), allocatable :: outward_speed_mps(:), outward_weights_mps(:), outward_vdf_s_m4(:)
+    ! The part of outward_vdf_s_m4 that is wind electrons a reflecting wall sent back (zero without one).
+    real(dp), allocatable :: reflected_vdf_s_m4(:)
     real(dp), allocatable :: mode_voltage_v(:), mode_reach_m(:)
     ! Speeds and voltage jumps of nonlinear similarity fronts are independent of geometry.
     real(dp), allocatable, private :: front_speed_mps(:)
@@ -93,9 +97,12 @@ contains
   !! radius_m and transverse_speed_mps default to the STEADY_DEFAULT_* values.
   !! exterior is 'linear' (default) or 'nonlinear': the edge condition of the
   !! layer and the exterior that goes with it.
+  !! reflection is the fraction of the wind electrons the wall sends back (solve_crossflow_layer); the
+  !! outgoing modes then carry them with the emission. It requires the linear exterior.
   subroutine solve_crossflow_disk(input, result, status, message, radius_m, transverse_speed_mps, exterior, secondaries, &
-      mobile_ions)
+      mobile_ions, reflection)
     type(crossflow_secondaries), intent(in), optional :: secondaries
+    type(crossflow_reflection), intent(in), optional :: reflection
     logical, intent(in), optional :: mobile_ions
     type(fixed_reservoir_input), intent(in) :: input
     type(crossflow_sheath), intent(out) :: result
@@ -110,7 +117,7 @@ contains
     if (present(radius_m)) radius = radius_m
     if (present(transverse_speed_mps)) flow = transverse_speed_mps
     call solve(input, radius, flow, result, status, message, exterior=exterior, secondaries=secondaries, &
-        mobile_ions=mobile_ions)
+        mobile_ions=mobile_ions, reflection=reflection)
     ! A failed solve leaves no arrays behind.
     if (status /= SHEATH_OK) result = blank
   end subroutine
@@ -124,10 +131,11 @@ contains
   !! for solve_crossflow_disk. A wind from the Sun at speed V and angle theta
   !! to the field has the transverse speed V sin(theta), the normal speed
   !! V cos(theta) and solar_cosine cos(theta); the three inputs are not
-  !! tied to each other here.
+  !! tied to each other here. reflection is as for solve_crossflow_disk.
   subroutine solve_crossflow_sphere(input, result, status, message, radius_m, &
-      transverse_speed_mps, solar_cosine, exterior, secondaries)
+      transverse_speed_mps, solar_cosine, exterior, secondaries, reflection)
     type(crossflow_secondaries), intent(in), optional :: secondaries
+    type(crossflow_reflection), intent(in), optional :: reflection
     type(fixed_reservoir_input), intent(in) :: input
     type(crossflow_sheath), intent(out) :: result
     integer(i32), intent(out) :: status
@@ -142,12 +150,14 @@ contains
     if (present(radius_m)) radius = radius_m
     if (present(transverse_speed_mps)) flow = transverse_speed_mps
     if (present(solar_cosine)) mu = solar_cosine
-    call solve(input, radius, flow, result, status, message, mu, exterior, secondaries)
+    call solve(input, radius, flow, result, status, message, mu, exterior, secondaries, reflection=reflection)
     if (status /= SHEATH_OK) result = blank
   end subroutine
 
-  subroutine solve(input, radius_m, transverse_speed_mps, result, status, message, mu, exterior, secondaries, mobile_ions)
+  subroutine solve(input, radius_m, transverse_speed_mps, result, status, message, mu, exterior, secondaries, mobile_ions, &
+      reflection)
     type(crossflow_secondaries), intent(in), optional :: secondaries
+    type(crossflow_reflection), intent(in), optional :: reflection
     logical, intent(in), optional :: mobile_ions
     type(fixed_reservoir_input), intent(in) :: input
     real(dp), intent(in) :: radius_m, transverse_speed_mps
@@ -164,18 +174,29 @@ contains
       message = 'exterior must be nonlinear or linear.'
       if (trim(exterior) /= 'nonlinear' .and. trim(exterior) /= 'linear') return
       if (trim(exterior) == 'nonlinear') then
+        if (present(reflection)) then
+          message = 'Wall reflection requires the linear exterior.'
+          if (reflection%active()) return
+        end if
         call solve_similar(input, radius_m, transverse_speed_mps, result, status, message, mu, secondaries, mobile_ions)
         return
       end if
     end if
     call linear_modes(input, result, status, message, radius_m, transverse_speed_mps, mu, secondaries=secondaries, &
-        mobile_ions=mobile_ions)
+        mobile_ions=mobile_ions, reflection=reflection)
   end subroutine solve
 
   !> Unprojected spectrum of an element of a moving field line. Zero
   !! emission is allowed for the thermal, purely absorbing limit.
   !! line_field is the magnitude in Te/lambda_D of a finite edge field.
-  subroutine field_line_modes(input, result, status, message, mobile_ions, line_field, actions)
+  !> With nonlinear the layer is solved together with the exterior that depends on height over elapsed time, and the
+  !! modes are the steps of that potential (sheath_model_joint_layer). Only then the field lines may narrow (mirror).
+  subroutine field_line_modes(input, result, status, message, mobile_ions, line_field, actions, reflection, secondaries, &
+      nonlinear, mirror)
+    logical, intent(in), optional :: nonlinear
+    type(magnetic_mirror), intent(in), optional :: mirror
+    type(crossflow_reflection), intent(in), optional :: reflection
+    type(crossflow_secondaries), intent(in), optional :: secondaries
     type(dark_action), optional, intent(out) :: actions(2)
     real(dp), intent(in), optional :: line_field
     logical, intent(in) :: mobile_ions
@@ -183,11 +204,59 @@ contains
     type(crossflow_sheath), intent(out) :: result
     integer(i32), intent(out) :: status
     character(*), intent(out) :: message
-    call linear_modes(input, result, status, message, line_mobile_ions=mobile_ions, line_field=line_field, actions=actions)
+    if (present(nonlinear)) then
+      if (nonlinear) then
+        call nonlinear_modes(input, result, status, message, mobile_ions, line_field, reflection, mirror)
+        return
+      end if
+    end if
+    call linear_modes(input, result, status, message, line_mobile_ions=mobile_ions, line_field=line_field, actions=actions, &
+        reflection=reflection, secondaries=secondaries)
   end subroutine field_line_modes
 
+  !> The layer of an absorbing wall with the linear exterior is the start. The modes are ordered by speed like those of
+  !! the linear exterior; the outgoing distribution is on the same speeds.
+  subroutine nonlinear_modes(input, result, status, message, mobile_ions, line_field, reflection, mirror)
+    type(fixed_reservoir_input), intent(in) :: input
+    type(crossflow_sheath), intent(out) :: result
+    integer(i32), intent(out) :: status
+    character(*), intent(out) :: message
+    logical, intent(in) :: mobile_ions
+    real(dp), intent(in), optional :: line_field
+    type(crossflow_reflection), intent(in), optional :: reflection
+    type(magnetic_mirror), intent(in), optional :: mirror
+    type(valley_model) :: m
+    type(inner_layer) :: start
+    type(joint_state) :: e
+    real(dp), allocatable :: v(:), w(:), steps(:), g(:), back(:)
+
+    call fit_valley(input, .true., m, start, status, message, line_mobile_ions=mobile_ions, line_field=line_field)
+    if (status /= SHEATH_OK) return
+    m%linear_exterior = .false.
+    if (present(reflection)) then
+      if (reflection%active()) m%reflection = reflection
+    end if
+    if (present(mirror)) m%mirror = mirror
+    call joint_solve(m, start, e, result%layer, status, message)
+    if (status /= SHEATH_OK) return
+    call joint_modes(m, e, v, w, steps, g, back)
+    ! The flux from the wall in the same quadrature as the modes that carry it.
+    if (m%mirror%active()) result%layer%escaping_flux_m2_s = sum(w*v*(g - back), mask=v > e%b)*m%n0*m%v0
+    result%outward_speed_mps = v*m%v0
+    result%outward_weights_mps = w*m%v0
+    result%outward_vdf_s_m4 = g*(m%n0/m%v0)
+    result%reflected_vdf_s_m4 = back*(m%n0/m%v0)
+    result%mode_voltage_v = steps*m%temp
+    status = SHEATH_NUMERICAL_FAILURE
+    message = 'The fronts of the exterior do not add up to the edge potential.'
+    if (abs(sum(result%mode_voltage_v) - result%layer%edge_potential_v) > 1.e-6_dp*m%temp) return
+    status = SHEATH_OK
+    message = ''
+  end subroutine nonlinear_modes
+
   subroutine linear_modes(input, result, status, message, radius_m, transverse_speed_mps, mu, line_mobile_ions, &
-      line_field, actions, secondaries, mobile_ions)
+      line_field, actions, secondaries, mobile_ions, reflection)
+    type(crossflow_reflection), intent(in), optional :: reflection
     type(dark_action), optional, intent(out) :: actions(2)
     real(dp), intent(in), optional :: line_field
     logical, optional, intent(in) :: line_mobile_ions, mobile_ions
@@ -199,13 +268,14 @@ contains
     real(dp), optional, intent(in) :: radius_m, transverse_speed_mps, mu
     real(dp) :: unit
     type(valley_model) :: m
-    real(dp), allocatable :: u(:), w(:), f(:), v(:), wt(:), g(:), coeff(:), far(:), df(:), h(:), dr(:)
+    real(dp), allocatable :: u(:), w(:), f(:), v(:), wt(:), g(:), coeff(:), far(:), df(:), h(:), dr(:), back(:)
     real(dp) :: a, b, last, recovered, moment, far_third, edge_third, flux
     integer :: n, k, j
     integer, parameter :: order = 12
 
     call fit_valley(input, .true., m, result%layer, status, message, secondaries=secondaries, &
-        line_mobile_ions=line_mobile_ions, line_field=line_field, actions=actions, mobile_ions=mobile_ions)
+        line_mobile_ions=line_mobile_ions, line_field=line_field, actions=actions, mobile_ions=mobile_ions, &
+        reflection=reflection)
     if (status /= SHEATH_OK) return
     associate (l => result%layer)
       u = l%inward_speed_mps/m%v0
@@ -215,7 +285,11 @@ contains
       b = sqrt(2*(l%edge_potential_v - l%minimum_potential_v)/m%temp)
     end associate
     call tail(m, a, b, order, v, wt, g, last)
+    ! The outgoing half above b is the emission and the wind electrons the wall reflects.
+    back = reflected_wind(m, a, b, u, f, v)
+    g = g + back
     k = count(u < b)
+    back = [(0._dp, j=1, k), back]
     v = [u(:k), v]
     wt = [w(:k), wt]
     g = [f(:k), g]
@@ -249,6 +323,7 @@ contains
     result%outward_speed_mps = v*m%v0
     result%outward_weights_mps = wt*m%v0
     result%outward_vdf_s_m4 = g*(m%n0/m%v0)
+    result%reflected_vdf_s_m4 = back*(m%n0/m%v0)
     result%mode_voltage_v = coeff*m%temp
     if (.not. present(radius_m)) then
       status = SHEATH_OK
@@ -298,7 +373,8 @@ contains
     call exterior_of_layer(m, result%similarity, status, message)
     if (status /= SHEATH_OK) return
     call similarity_modes(result%similarity, order, result%front_speed_mps, result%mode_voltage_v)
-    allocate (result%outward_speed_mps(0), result%outward_weights_mps(0), result%outward_vdf_s_m4(0))
+    allocate (result%outward_speed_mps(0), result%outward_weights_mps(0), result%outward_vdf_s_m4(0), &
+        result%reflected_vdf_s_m4(0))
     result%density = m%n0
     result%speed = m%v0
     call project_similar(result, radius_m, transverse_speed_mps, status, message, mu)
@@ -434,9 +510,12 @@ contains
     if (m%source%binned) then
       e = m%source%edges/m%temp - a
       extra = sqrt(b*b + 2*pack(e, e > 0))
+      if (m%source%secondary > 0) extra = merged(extra, sqrt(b*b + thermal**2*(m%source%law%temperature_ev/m%temp)))
     else
       extra = sqrt(b*b + thermal**2*(m%source%tail_temperature()/m%temp))
     end if
+    ! The reflected wind is not smooth where the wall energy passes an entry of the reflection table.
+    extra = merged(extra, reflection_breaks(m, a, b))
     ! Merge two sorted lists; keep the same breakpoints in both languages.
     n = max(0, ceiling(upper - b - 4))
     allocate (cuts(size(extra) + size(delta) + n))
@@ -514,10 +593,17 @@ contains
     integer :: i, j
     call panel_derivative(v(:k), g(:k), m%order, grad(:k))
     call panel_derivative(v(k + 1:), g(k + 1:), order, grad(k + 1:))
-    first = m%temp*m%source%differential(a*m%temp)
+    first = m%temp*m%source%differential(a*m%temp) + sum(reflected_wind(m, a, b, u, f, [b]))
     do i = 1, size(v)
       p = v(i)
-      r = merge(g(i), f(k), i <= k)
+      ! A valley too shallow for the precision of the potentials has b = 0 and no returning speeds below it:
+      ! the logarithm that r multiplies is then zero.
+      r = 0
+      if (i <= k) then
+        r = g(i)
+      else if (k > 0) then
+        r = f(k)
+      end if
       s = merge(first, g(i), i <= k)
       term = sum((f(:k) - r)*w(:k)/(p + u(:k))) + sum(f(k + 1:)*w(k + 1:)/(p + u(k + 1:)))
       do j = 1, size(v)

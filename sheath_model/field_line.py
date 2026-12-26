@@ -2,13 +2,77 @@
 
 import ctypes as ct
 from dataclasses import dataclass, field
+import math
 import operator
 import weakref
 
 import numpy as np
 
 from ._constants import ME, MP
-from ._native import _Sink, _collect, bind, error_ptr, vec
+from ._native import _Sink, _collect, bind, crossflow_secondary_params, error_ptr, vec
+from .valley import CrossflowSecondaries, WallReflection
+
+
+@dataclass(frozen=True)
+class SurfaceShadow:
+    """Fraction of a rough surface that the sun does not reach, tabulated against the solar zenith angle.
+
+    The fraction is linear between the entries and keeps the end values outside them. The unlit part emits no
+    photoelectrons and floats on its own field line; the lit part emits all of them, so the emission of the
+    surface as a whole does not change. Both parts launch their modes with their share of the surface. This
+    is the limit of unlit patches wider than the layer above them.
+    """
+
+    zenith_deg: tuple[float, ...]
+    fraction: tuple[float, ...]
+
+    def __post_init__(self):
+        zenith = np.array(self.zenith_deg, dtype=float, ndmin=1)
+        fraction = np.array(self.fraction, dtype=float, ndmin=1)
+        if (zenith.ndim != 1 or zenith.shape != fraction.shape or not zenith.size
+                or not (np.isfinite(zenith).all() and np.isfinite(fraction).all())
+                or zenith[0] < 0 or zenith[-1] > 90 or (np.diff(zenith) <= 0).any()
+                or fraction.min() < 0 or fraction.max() >= 1):
+            raise ValueError("a shadow table requires increasing zenith angles within 0 to 90 degrees "
+                             "and matching fractions in [0, 1)")
+        object.__setattr__(self, "zenith_deg", tuple(zenith.tolist()))
+        object.__setattr__(self, "fraction", tuple(fraction.tolist()))
+
+    @classmethod
+    def smith(cls, rms_slope_deg, zenith_deg=None):
+        """Shadowed fraction of a Gaussian rough surface seen from the sun (Smith 1967, equations 21 and 24)."""
+        if not 0 < rms_slope_deg < 90:
+            raise ValueError("expected an rms slope between 0 and 90 degrees")
+        zenith = np.linspace(0., 89.5, 180) if zenith_deg is None else np.array(zenith_deg, dtype=float, ndmin=1)
+        w = math.tan(math.radians(rms_slope_deg))
+        share = []
+        for angle in zenith:
+            mu = 1/math.tan(math.radians(min(max(angle, 1.), 89.5)))
+            half = 0.5*math.erfc(mu/(math.sqrt(2)*w))
+            lam = 0.5*math.sqrt(2/math.pi)*w/mu*math.exp(-mu**2/(2*w**2)) - half
+            share.append(1 - (1 - half)/(1 + lam))
+        return cls(zenith, share)
+
+
+@dataclass(frozen=True)
+class MagneticMirror:
+    """Field lines that narrow between the plasma above a contact and its layer, as over a magnetised crust.
+
+    ratio is the field at the surface over the field above, one entry for each field line. The lines have equal
+    shares of the area above the mirror and the potential in common. An electron stays on its line and keeps its
+    magnetic moment and, in the frame of the contact, its energy: the wind electrons with enough energy across the
+    field turn back above the surface, and of the photoelectrons those come up that leave it close enough to the
+    field. The mirror is far longer than the layer and far shorter than the exterior. The potential along it is
+    neglected, which holds for ratios up to two or three.
+    """
+
+    ratio: tuple[float, ...]
+
+    def __post_init__(self):
+        ratio = np.array(self.ratio, dtype=float, ndmin=1)
+        if ratio.ndim != 1 or not ratio.size or not np.isfinite(ratio).all() or ratio.min() < 1:
+            raise ValueError("a mirror requires finite field ratios of one or more")
+        object.__setattr__(self, "ratio", tuple(ratio.tolist()))
 
 
 @dataclass(frozen=True)
@@ -25,6 +89,25 @@ class FieldLineWind:
     electron_mass_kg: float = ME
     ion_temperature_ev: float = 0.0
     ion_polytropic_index: float = 1.0
+    # Fraction of the electrons striking the surface, wherever they come from, that it sends back along the field with
+    # their energy, against that energy in the frame of the contact. None is an absorbing surface.
+    reflection: WallReflection | None = None
+    # Kappa of the photoelectron speeds normal to the surface, (1 + v**2/(2 kappa sigma**2))**(-kappa) with
+    # sigma**2 = e photo_temperature_ev/m. Zero is a Maxwellian at photo_temperature_ev.
+    photo_kappa: float = 0.0
+    # Unlit fraction of a rough surface against the solar zenith angle. None is a smooth surface.
+    shadow: SurfaceShadow | None = None
+    # Secondary electrons per absorbed wind electron, lit or not. Impact energy and emission are those in the
+    # frame of the surface: only the secondaries that outrun the contact enter the layer. None is no emission.
+    secondaries: CrossflowSecondaries | None = None
+    # Exterior of the sunlit contacts: "linear", its linear response, or "nonlinear", a potential that depends on
+    # height over elapsed time, with every electron followed along its orbit. The nonlinear one also has layers
+    # that fall from the wall to the edge, where the exterior returns slow electrons. It excludes secondaries and
+    # takes minutes per contact with a reflecting surface or a mirror.
+    exterior: str = "linear"
+    # Field lines that narrow towards the surface under the sunlit contacts. It requires the nonlinear exterior, and a
+    # reflection that does not depend on the energy. None is a uniform field.
+    mirror: MagneticMirror | None = None
 
 
 @dataclass(frozen=True)
@@ -88,6 +171,13 @@ class FieldLineContact:
     solar_elevation_deg: float = 0.0
     magnetic_tilt_rad: float = 0.0
     ion_temperature_ev: float = 0.0
+    # With a shadow table: wall, minimum and branch are those of the lit part, the fluxes and the edge are
+    # means over the surface, and these are the unlit share with its own edge and wall.
+    shadow_fraction: float = 0.0
+    shadow_edge_v: float = 0.0
+    shadow_wall_v: float = 0.0
+    # Secondary flux able to overtake the contact, before the potential barrier.
+    secondary_flux_m2_s: float = 0.0
 
     @property
     def resolved(self) -> bool:
@@ -226,14 +316,50 @@ def _params(wind):
     return np.array([wind.radius_m, wind.density_m3, wind.electron_temperature_ev, wind.speed_mps,
                      wind.zenith_photo_flux_m2_s, wind.photo_temperature_ev,
                      wind.ion_mass_kg, wind.electron_mass_kg,
-                     wind.ion_temperature_ev, wind.ion_polytropic_index], dtype=float)
+                     wind.ion_temperature_ev, wind.ion_polytropic_index, getattr(wind, "photo_kappa", 0.),
+                     *crossflow_secondary_params(getattr(wind, "secondaries", None)),
+                     *_reflection(getattr(wind, "reflection", None)),
+                     *_shadow(getattr(wind, "shadow", None)),
+                     _exterior(getattr(wind, "exterior", "linear")),
+                     *_mirror(getattr(wind, "mirror", None))], dtype=float)
+
+
+def _exterior(name):
+    try:
+        return float(("linear", "nonlinear").index(name))
+    except ValueError:
+        raise ValueError("exterior must be 'linear' or 'nonlinear'") from None
+
+
+def _reflection(law):
+    if law is None:
+        return (0.,)
+    if not isinstance(law, WallReflection):
+        raise ValueError("expected WallReflection or None")
+    return (float(len(law.fraction)), *law.energy_ev, *law.fraction)
+
+
+def _shadow(table):
+    if table is None:
+        return (0.,)
+    if not isinstance(table, SurfaceShadow):
+        raise ValueError("expected SurfaceShadow or None")
+    return (float(len(table.fraction)), *table.zenith_deg, *table.fraction)
+
+
+def _mirror(field):
+    if field is None:
+        return (0.,)
+    if not isinstance(field, MagneticMirror):
+        raise ValueError("expected MagneticMirror or None")
+    return (float(len(field.ratio)), *field.ratio)
 
 
 def _contact(transition, data):
     raw = data.pop("point").tolist()
     code, branch, thin = raw[:3]
     point = raw[3:22]
-    cone, side, elev, tilt, ion_temp = raw[22:27]
+    cone, side, elev, tilt, ion_temp, shadow, shadow_edge, shadow_wall, secondary = raw[22:31]
     profile = fan = None
     if "fan" in data:
         iterations, error = data.pop("fan").tolist()
@@ -243,7 +369,8 @@ def _contact(transition, data):
         profile = FieldLineProfile(fan=fan, **data)
     return FieldLineContact(transition, int(code), chr(int(branch)).strip(), bool(thin), *point, profile,
                             cone_angle_deg=cone, side=int(side), solar_elevation_deg=elev,
-                            magnetic_tilt_rad=tilt, ion_temperature_ev=ion_temp)
+                            magnetic_tilt_rad=tilt, ion_temperature_ev=ion_temp, shadow_fraction=shadow,
+                            shadow_edge_v=shadow_edge, shadow_wall_v=shadow_wall, secondary_flux_m2_s=secondary)
 
 
 def _boundary(transition, data):

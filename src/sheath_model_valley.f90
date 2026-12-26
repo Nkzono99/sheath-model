@@ -10,7 +10,9 @@ module sheath_model_valley
   use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT, SHEATH_NUMERICAL_FAILURE, &
       SHEATH_NO_PHYSICAL_SOLUTION
   use sheath_model_reservoir, only: fixed_reservoir_input, validate_connection_wind
-  use sheath_model_crossflow_emission, only: crossflow_emission, crossflow_secondaries, impact_flux
+  use sheath_model_mirror, only: magnetic_mirror
+  use sheath_model_crossflow_emission, only: crossflow_emission, crossflow_secondaries, crossflow_reflection, &
+      impact_flux
   use sheath_model_similarity, only: excludes_minimum
   use sheath_model_ions, only: ion_density_ratio, polytropic_ion_density_ratio, polytropic_ion_action, &
       polytropic_ion_interval_mean, polytropic_ion_edge_correction
@@ -21,7 +23,9 @@ module sheath_model_valley
   public :: dark_action, resample_dark_layer
   public :: inner_layer, crossflow_secondaries, solve_crossflow_layer, similarity_drop_lower_bound
   ! Shared internally with the projected steady sheath.
-  public :: valley_model, fit_valley, incident, panels
+  public :: valley_model, fit_valley, incident, panels, crossflow_reflection
+  ! Shared internally with the linear exterior, whose outgoing half includes the reflected wind.
+  public :: reflected_wind, reflection_breaks, merged
   ! Shared internally with the exterior of the nonlinear edge condition.
   public :: emitted_vdf
 
@@ -42,6 +46,11 @@ module sheath_model_valley
   !! incident electrons are these; both are zero in the other branches. The
   !! wall current vanishes with the wind flux plus returned_flux_m2_s
   !! entering and escaping_flux_m2_s leaving.
+  !! With a reflecting wall (crossflow_reflection) reflected_flux_m2_s is the wind electron flux the wall
+  !! sends back. It crosses the minimum outward at the speeds it came in with, and is counted with the wind
+  !! in electron_density_m3 and not in emitted_electron_density_m3 or escaping_flux_m2_s. The wall current
+  !! vanishes with the wind flux less reflected_flux_m2_s absorbed. Emitted electrons that turn before the
+  !! minimum are sent back as well; that is in emitted_electron_density_m3 only.
   !! Speeds are positive inward. The nodes and weights integrate over speed
   !! at the edge; wind_inward_speed_mps is the speed in the unperturbed wind
   !! of the orbit that enters at each node (with the linear exterior, to
@@ -64,9 +73,10 @@ module sheath_model_valley
     character(len=1) :: branch = ''
     real(dp) :: edge_potential_v, minimum_potential_v, wall_potential_v, minimum_height_m
     real(dp) :: escaping_flux_m2_s, ion_density_change
-    ! Gross secondary source before recapture, and its ratio to absorbed wind flux.
+    ! Gross secondary source along the field before recapture, and its ratio to absorbed wind flux.
     real(dp) :: secondary_flux_m2_s = 0.0_dp, secondary_yield = 0.0_dp
     real(dp) :: returned_flux_m2_s = 0.0_dp, returned_speed_mps = 0.0_dp
+    real(dp) :: reflected_flux_m2_s = 0.0_dp
     real(dp), allocatable :: inward_speed_mps(:), speed_weights_mps(:), inward_vdf_s_m4(:), wind_inward_speed_mps(:)
     logical :: similarity_minimum_excluded = .false.
     real(dp), allocatable :: z_m(:), potential_v(:), electric_field_v_m(:)
@@ -92,12 +102,22 @@ module sheath_model_valley
     real(dp) :: n0, v0, temp, drift, far_stress
     real(dp), allocatable :: fraction(:), mean(:), sigma(:), tail(:)
     type(crossflow_emission) :: source
+    type(crossflow_reflection) :: reflection
+    ! Used by the layer that is solved together with its exterior (sheath_model_joint_layer) only.
+    type(magnetic_mirror) :: mirror
   end type valley_model
 
   type :: trial
     ! a = wall minus minimum, b^2/2 = edge minus minimum.
     real(dp) :: a, b, edge, wind_stress
-    real(dp), allocatable :: u(:), w(:), initial(:), f(:), q(:), flux(:), wind(:)
+    ! q and flux hold the emitted nodes first (primary of them) and then the wind electrons the wall
+    ! reflects, on the nodes of reflected_nodes: out is their edge speed, wu its product with the weight,
+    ! panel the incident panel above b of each and lift the reflected fraction times the Lagrange weights
+    ! on the nodes of that panel. span is the speed at the minimum at the end of the first of their panels.
+    integer :: primary = 0
+    real(dp) :: span = 0
+    real(dp), allocatable :: u(:), w(:), initial(:), f(:), q(:), flux(:), wind(:), out(:), wu(:), lift(:, :)
+    integer, allocatable :: panel(:)
   end type trial
 
   integer, parameter :: intervals = 128, predictor_order = 6
@@ -228,7 +248,10 @@ contains
   !! slowly moving sun. Both grids first follow its root (branch A or C,
   !! same exterior) and make every test on the result; when that fails, the
   !! search runs as without start. Another layer only costs that attempt.
-  subroutine solve_crossflow_layer(input, result, status, message, exterior, secondaries, start)
+  !! reflection makes the wall send back a fraction of the electrons that strike it, wherever they come from, at the
+  !! normal energy they arrive with. The layer is then a valley or rises from the wall (branch A or C); the falling
+  !! layer (branch B) and the similarity test are not implemented with it.
+  subroutine solve_crossflow_layer(input, result, status, message, exterior, secondaries, start, reflection)
     type(fixed_reservoir_input), intent(in) :: input
     type(inner_layer), intent(out) :: result
     integer(i32), intent(out) :: status
@@ -236,6 +259,7 @@ contains
     character(len=*), intent(in), optional :: exterior
     type(crossflow_secondaries), intent(in), optional :: secondaries
     type(inner_layer), intent(in), optional :: start
+    type(crossflow_reflection), intent(in), optional :: reflection
     type(valley_model) :: m
     logical :: linear
     linear = .false.
@@ -245,12 +269,13 @@ contains
       if (trim(exterior) /= 'nonlinear' .and. trim(exterior) /= 'linear') return
       linear = trim(exterior) == 'linear'
     end if
-    call fit_valley(input, linear, m, result, status, message, secondaries, start=start)
+    call fit_valley(input, linear, m, result, status, message, secondaries, start=start, reflection=reflection)
   end subroutine solve_crossflow_layer
 
   subroutine fit_valley(input, linear_exterior, m, result, status, message, secondaries, line_mobile_ions, line_field, &
-      actions, mobile_ions, start)
+      actions, mobile_ions, start, reflection)
     type(crossflow_secondaries), intent(in), optional :: secondaries
+    type(crossflow_reflection), intent(in), optional :: reflection
     type(dark_action), optional, intent(out) :: actions(2)
     logical, intent(in), optional :: line_mobile_ions, mobile_ions
     real(dp), intent(in), optional :: line_field
@@ -323,13 +348,18 @@ contains
     m%far_stress = dot_product(m%fraction, m%mean**2 + m%sigma**2)
     call m%source%initialize(input%emission, input%electron_mass_kg, m%n0*m%v0)
     status = SHEATH_INVALID_ARGUMENT
+    if (present(reflection)) then
+      message = 'Wall reflection requires increasing energies >= 0 and fractions from 0 to below 1.'
+      if (.not. reflection%valid()) return
+      if (reflection%active()) m%reflection = reflection
+    end if
     if (present(secondaries)) m%source%law = secondaries
     associate (law => m%source%law)
       message = 'Invalid cross-flow secondary yield, peak energy or temperature.'
       if (.not. law%valid()) return
       if (law%peak_yield > 0) then
-        message = 'Cross-flow secondaries require a Maxwellian primary emission.'
-        if (m%source%binned) return
+        message = 'Cross-flow secondaries need the linear exterior beside binned emission or over a moving surface.'
+        if ((m%source%binned .or. law%approach_ev /= 0) .and. .not. linear_exterior) return
         if (law%perpendicular_temperature_ev == 0 .and. all(input%electrons%temperature_ev == m%temp)) then
           law%perpendicular_temperature_ev = m%temp
         end if
@@ -375,7 +405,7 @@ contains
         message = first_message
       end if
     end if
-    if (status /= SHEATH_OK .and. .not. linear_exterior) then
+    if (status /= SHEATH_OK .and. .not. linear_exterior .and. .not. m%reflection%active()) then
       ! Next to the transition between A and B neither a valley nor returned electrons are resolved.
       first_status = status
       first_message = message
@@ -527,6 +557,8 @@ contains
           first = count(v <= max(result%returned_speed_mps, m%v0*sqrt(2*cut/m%temp))) + 1
           energy = max(0.0_dp, 0.5_dp*m%temp*(v(first:)/m%v0)**2 - cut) + barrier
           flux = v(first:)*w(first:)*f(first:)/(m%n0*m%v0)
+          ! Electrons the wall reflects release no secondaries.
+          if (m%reflection%active()) flux = flux*(1 - m%reflection%at(energy))
           if (law%perpendicular_temperature_ev > 0) then
             call impact_flux(law, energy, flux, target)
           else
@@ -701,12 +733,13 @@ contains
     real(dp), parameter :: cuts(*) = [0.006_dp, 0.02_dp, 0.06_dp, 0.15_dp, 0.33_dp, 0.72_dp, 1.5_dp, 3.0_dp]
     real(dp), allocatable :: edges(:)
     integer :: i, j
-    if (m%line_contact .and. m%source%total == 0) then
+    if (m%line_contact .and. m%source%silent()) then
       allocate (q(0), flux(0))
       return
     end if
     if (m%source%binned) then
       edges = [0.0_dp, m%source%edge_speeds(m%temp, a, 0._dp)]
+      if (m%source%secondary > 0) edges = merged(edges, thermal*sqrt(m%source%law%temperature_ev/m%temp))
       ! Broad bins across the barrier can give a spurious near-zero root.
       ! Resolve q/hypot(q,b) also for small passing speeds and small b.
       do i = 1, size(cuts)
@@ -735,7 +768,8 @@ contains
     real(dp), intent(out) :: r(:)
     real(dp), intent(out), optional :: jac(:, :)
     real(dp), allocatable :: h(:, :), df(:), re(:), dr(:), density(:), current(:), stress(:), at_min(:)
-    integer :: j, k, n
+    real(dp) :: gain
+    integer :: i, j, k, l, n
 
     n = size(x) - merge(1, 2, wall_minimum)
     s%a = 0
@@ -780,6 +814,21 @@ contains
         jac(n + 1, :n) = density*df
         jac(n + 2, :n) = current*df
         if (.not. wall_minimum) jac(n + 3, :n) = (stress - at_min)*df/(b*b)
+        if (allocated(s%out)) then
+          ! The reflected nodes of add_emission are linear in f on the nodes of their incident panel.
+          k = count(u <= b)
+          do i = 1, size(s%out)
+            do l = 1, m%order
+              j = k + (s%panel(i) - 1)*m%order + l
+              gain = s%wu(i)*s%lift(l, i)*df(j)
+              jac(:n, j) = jac(:n, j) - (gain/s%out(i))/(u + s%out(i))
+              jac(n + 1, j) = jac(n + 1, j) + gain/s%out(i)
+              jac(n + 2, j) = jac(n + 2, j) - gain
+              if (.not. wall_minimum) jac(n + 3, j) = jac(n + 3, j) + &
+                  gain*(s%out(i) - sqrt(s%out(i)**2 - b*b))/(b*b)
+            end do
+          end do
+        end if
       end if
     end associate
   end subroutine evaluate
@@ -790,12 +839,27 @@ contains
     type(trial), intent(inout) :: s
     logical, intent(in) :: wall_minimum
     real(dp), intent(out) :: r(:)
-    real(dp), allocatable :: v(:)
+    real(dp), allocatable :: v(:), back(:)
     real(dp) :: ion_act
     logical :: ion_ok
-    integer :: n, j
+    integer :: n, j, k
     n = size(s%u)
     call emitted(m, s%a, s%q, s%flux)
+    s%primary = size(s%q)
+    if (m%reflection%active()) then
+      ! The wall returns part of the transmitted wind at the speed it came with: more outgoing nodes, with
+      ! the speed sqrt(u^2 - b^2) at the minimum and the wall energy a + (u^2 - b^2)/2.
+      k = count(s%u <= s%b)
+      call reflected_nodes(m, s%a, s%b, s%out, s%wu, s%panel, s%lift, s%span)
+      allocate (back(size(s%out)))
+      do j = 1, size(back)
+        n = k + (s%panel(j) - 1)*m%order
+        back(j) = s%wu(j)*dot_product(s%lift(:, j), s%f(n + 1:n + m%order))
+      end do
+      n = size(s%u)
+      s%q = [s%q, sqrt(s%out**2 - s%b**2)]
+      s%flux = [s%flux, back]
+    end if
     v = sqrt(s%q**2 + s%b*s%b)
     s%edge = s%wind_stress + dot_product(s%flux, v) - m%far_stress
     r(:n) = s%wind(:n)
@@ -971,7 +1035,7 @@ contains
       return
     end if
     marginal = .false.
-    if (.not. m%linear_exterior) then
+    if (.not. m%linear_exterior .and. .not. m%reflection%active()) then
       call returned_setup(m, r)
       call returned_marginal(m, r, ratio, y, edge, marginal)
       if (marginal .and. ratio < 1) then
@@ -991,14 +1055,14 @@ contains
     end if
     do k = 1, size(starts, 2)
       ! With zero emission the wall barrier column is identically zero.
-      if (m%line_contact .and. m%source%total == 0 .and. starts(2, k) > 0) cycle
+      if (m%line_contact .and. m%source%silent() .and. starts(2, k) > 0) cycle
       call iterate(m, starts(1, k), starts(2, k), starts(3, k), s, converged)
       if (.not. converged) cycle
       call accept(done)
       if (done) return
     end do
     if (m%linear_exterior) then
-      if (m%line_contact .and. m%source%total == 0) return
+      if (m%line_contact .and. m%source%silent()) return
       call shallow(done)
       return
     end if
@@ -1022,6 +1086,10 @@ contains
     end do
     call shallow(done)
     if (done .or. marginal) return
+    if (m%reflection%active()) then
+      if (.not. rejected) message = 'No valley or rising layer; the falling layer is not implemented with wall reflection.'
+      return
+    end if
     ! No marginal layer was found: a falling layer is unlikely, and is the last attempt.
     call returned_solve(m, r, layer, code, text)
     call keep()
@@ -1382,7 +1450,7 @@ contains
       if (s%initial(1) <= 0 .or. any(s%initial(2:) <= s%initial(:n - 1))) return
     end if
     escaping = m%source%flux_above(s%a*m%temp)
-    if (abs(escaping - sum(s%flux)) > 1.e-7_dp) then
+    if (abs(escaping - sum(s%flux(:s%primary))) > 1.e-7_dp) then
       status = SHEATH_NUMERICAL_FAILURE
       message = 'Unresolved escape flux.'
       return
@@ -1397,6 +1465,7 @@ contains
     result%wall_potential_v = (low + s%a)*m%temp
     result%minimum_height_m = result%z_m(merge(intervals + 1, 1, s%a > 0))
     result%escaping_flux_m2_s = escaping*m%n0*m%v0
+    result%reflected_flux_m2_s = sum(s%flux(s%primary + 1:))*m%n0*m%v0
     result%inward_speed_mps = s%u*m%v0
     result%speed_weights_mps = s%w*m%v0
     result%inward_vdf_s_m4 = s%f*(m%n0/m%v0)
@@ -1404,7 +1473,7 @@ contains
     result%branch = merge('A', 'C', s%a > 0)
     result%wind_inward_speed_mps = s%initial*m%v0
     result%similarity_minimum_excluded = .false.
-    if (.not. m%linear_exterior .and. s%a > 0) result%similarity_minimum_excluded = &
+    if (.not. m%linear_exterior .and. s%a > 0 .and. .not. allocated(s%out)) result%similarity_minimum_excluded = &
         excludes_minimum(m%fraction, m%mean, m%sigma, m%source, m%temp, s%u, s%w, s%initial, s%f, s%q, s%flux, s%a, s%b)
     message = ''
     status = SHEATH_OK
@@ -1455,8 +1524,17 @@ contains
       span = sqrt(m%tail(1)*(2*s%b + m%tail(1)))
       j = k + m%order - 1
       call correct_threshold(h(i), speed(:m%order), s%w(k:j)*s%u(k:j), span, s%f(k), sw(i), rise)
-      call passing(h(i), s%q, s%flux, ph(i), step)
-      if (size(s%q) > 0) then
+      if (allocated(s%out)) then
+        ! Reflected wind electrons pass every height at the speed of the incoming ones.
+        j = s%primary
+        call passing(h(i), s%q(j + 1:), s%flux(j + 1:), returned, pressure)
+        call correct_threshold(h(i), s%q(j + 1:j + m%order), s%wu(:m%order), s%span, s%flux(j + 1)/s%wu(1), &
+            returned, pressure)
+        sw(i) = sw(i) + returned
+        rise = rise + pressure
+      end if
+      call passing(h(i), s%q(:s%primary), s%flux(:s%primary), ph(i), step)
+      if (s%primary > 0) then
         span = s%q(1)/sx(1)
         call correct_threshold(h(i), s%q(:r), span*ws(:r)*s%q(:r), span, &
             s%flux(1)/(span*ws(1)*s%q(1)), ph(i), step)
@@ -1485,7 +1563,7 @@ contains
           ! and integrate the stress difference from the neutral edge.
           rise = edge_action(s, k - 1, c(i), pressure, m%ion_response, m%ion_tau, m%ion_gamma)
           drop = 0.5_dp*c(i)**2
-          if (present(action) .and. m%source%total == 0) then
+          if (present(action) .and. m%source%silent()) then
             action%drop(i) = drop
             action%rise(i) = rise
           end if
@@ -1522,7 +1600,7 @@ contains
     result%electric_field_v_m = field(first:n:2)*(m%temp/length)
     result%electron_density_m3 = (sw(first:n:2) + ph(first:n:2))*m%n0
     result%emitted_electron_density_m3 = ph(first:n:2)*m%n0
-    if (present(action)) action%valid = first == 0 .and. m%source%total == 0
+    if (present(action)) action%valid = first == 0 .and. m%source%silent()
     ok = .true.
   end subroutine inner_profile
 
@@ -1602,12 +1680,13 @@ contains
   end subroutine correct_threshold
 
   !> Wall electrons which turn before the minimum. Split the local
-  !! velocity integral at every boundary in the source spectrum.
+  !! velocity integral at every boundary in the source spectrum. A
+  !! reflecting wall returns its share of them each time they come back.
   subroutine returning(m, h, cut, a, x, w, density, pressure)
     type(valley_model), intent(in) :: m
     real(dp), intent(in) :: h, cut, a, x(:), w(:)
     real(dp), intent(out) :: density, pressure
-    real(dp) :: left, right, p, part, edge
+    real(dp) :: left, right, p, part, edge, energy
     integer :: i, j, n
     density = 0
     pressure = 0
@@ -1626,7 +1705,8 @@ contains
       end if
       do j = 1, size(x)
         p = left + (right - left)*x(j)
-        part = 2*(right - left)*w(j)*m%temp*m%source%differential(m%temp*(cut + 0.5_dp*p*p))
+        energy = m%temp*(cut + 0.5_dp*p*p)
+        part = 2*(right - left)*w(j)*m%temp*m%source%differential(energy)/(1 - m%reflection%at(energy))
         density = density + part
         pressure = pressure + part*p*p
       end do
@@ -1937,6 +2017,109 @@ contains
     g = m%temp*g
     if (present(derivative)) derivative = m%temp**2*derivative
   end function emitted_vdf
+
+  !> Edge speeds above b, ascending, at which the wall energy passes an entry of the reflection table.
+  function reflection_breaks(m, a, b) result(v)
+    type(valley_model), intent(in) :: m
+    real(dp), intent(in) :: a, b
+    real(dp), allocatable :: v(:), energy(:)
+    allocate (v(0))
+    if (.not. m%reflection%active()) return
+    energy = m%reflection%energy_ev/m%temp - a
+    v = sqrt(b*b + 2*pack(energy, energy > 0))
+  end function reflection_breaks
+
+  !> Lagrange weights at t in (0, 1) on the Gauss nodes of a unit panel.
+  pure function lagrange(node, bary, t) result(p)
+    real(dp), intent(in) :: node(:), bary(:), t
+    real(dp) :: p(size(node))
+    integer :: j
+    j = minloc(abs(t - node), dim=1)
+    if (t == node(j)) then
+      p = 0
+      p(j) = 1
+    else
+      p = bary/(t - node)
+      p = p/sum(p)
+    end if
+  end function lagrange
+
+  !> Quadrature of the wind electrons a reflecting wall sends back: Gauss nodes on the incident panels above
+  !! b, each split at the speeds of reflection_breaks, where the reflected fraction is not smooth. out is the
+  !! edge speed of each node and wu its product with the weight; panel is the incident panel it lies in and
+  !! lift the reflected fraction times the Lagrange weights on the incident nodes of that panel, so that the
+  !! reflected flux of the node is wu times the product of lift with the incident distribution there. span
+  !! is the speed at the minimum at the end of the first panel.
+  subroutine reflected_nodes(m, a, b, out, wu, panel, lift, span)
+    type(valley_model), intent(in) :: m
+    real(dp), intent(in) :: a, b
+    real(dp), allocatable, intent(out) :: out(:), wu(:), lift(:, :)
+    integer, allocatable, intent(out) :: panel(:)
+    real(dp), intent(out) :: span
+    real(dp) :: node(m%order), w(m%order), bary(m%order), left, right, low, high, u
+    real(dp), allocatable :: cuts(:)
+    integer :: i, j, k, n, parts
+    call gauss_legendre_unit(m%order, node, w)
+    bary = [((-1.0_dp)**(j - 1)*sqrt(w(j)*node(j)*(1 - node(j))), j=1, m%order)]
+    cuts = reflection_breaks(m, a, b)
+    cuts = pack(cuts, cuts > b .and. cuts < b + m%tail(size(m%tail)))
+    n = (size(m%tail) + size(cuts))*m%order
+    allocate (out(n), wu(n), panel(n), lift(m%order, n))
+    n = 0
+    left = b
+    do i = 1, size(m%tail)
+      right = b + m%tail(i)
+      k = count(cuts <= left) + 1
+      parts = count(cuts > left .and. cuts < right)
+      low = left
+      do j = 0, parts
+        high = right
+        if (j < parts) high = cuts(k + j)
+        if (i == 1 .and. j == 0) span = sqrt((high - b)*(high + b))
+        out(n + 1:n + m%order) = low + (high - low)*node
+        wu(n + 1:n + m%order) = out(n + 1:n + m%order)*(high - low)*w
+        panel(n + 1:n + m%order) = i
+        n = n + m%order
+        low = high
+      end do
+      left = right
+    end do
+    out = out(:n)
+    wu = wu(:n)
+    panel = panel(:n)
+    lift = lift(:, :n)
+    do j = 1, n
+      left = b
+      if (panel(j) > 1) left = b + m%tail(panel(j) - 1)
+      u = out(j)
+      lift(:, j) = m%reflection%at(m%temp*(a + 0.5_dp*(u*u - b*b)))* &
+          lagrange(node, bary, (u - left)/(b + m%tail(panel(j)) - left))
+    end do
+  end subroutine reflected_nodes
+
+  !> Wind electrons the wall sends back, per unit speed at the edge in thermal units, at the outward edge
+  !! speeds v. u and f are the incident nodes of the layer of m and its distribution; a and b its barriers.
+  !! f is interpolated on each Gauss panel above b. The result is zero below b and beyond the last panel.
+  function reflected_wind(m, a, b, u, f, v) result(g)
+    type(valley_model), intent(in) :: m
+    real(dp), intent(in) :: a, b, u(:), f(:), v(:)
+    real(dp) :: g(size(v)), node(m%order), w(m%order), bary(m%order), left, t
+    integer :: i, j, k, panel
+    g = 0
+    if (.not. m%reflection%active()) return
+    call gauss_legendre_unit(m%order, node, w)
+    bary = [((-1.0_dp)**(j - 1)*sqrt(w(j)*node(j)*(1 - node(j))), j=1, m%order)]
+    do i = 1, size(v)
+      if (v(i) < b .or. v(i) > b + m%tail(size(m%tail))) cycle
+      panel = min(count(b + m%tail < v(i)) + 1, size(m%tail))
+      left = b
+      if (panel > 1) left = b + m%tail(panel - 1)
+      t = (v(i) - left)/(b + m%tail(panel) - left)
+      k = size(u) - (size(m%tail) - panel + 1)*m%order
+      g(i) = dot_product(lagrange(node, bary, t), f(k + 1:k + m%order))* &
+          m%reflection%at(m%temp*(a + 0.5_dp*(v(i)**2 - b*b)))
+    end do
+  end function reflected_wind
 
   !> Residuals for the band z = (ln c, p) and the wind unknowns y = (shifts of the wind speed, ln a).
   subroutine returned_evaluate(m, r, z, y, e)

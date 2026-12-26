@@ -12,12 +12,14 @@ module sheath_model_field_line
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   use sheath_model_constants, only: dp, i32, pi, qe, electron_mass, proton_mass
   use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT
+  use sheath_model_crossflow_emission, only: crossflow_reflection, crossflow_secondaries
+  use sheath_model_mirror, only: magnetic_mirror
   implicit none
   private
   public :: validate_field_wind, validate_field_line, validate_oblique_cone
   public :: debye_ratio, oblique_debye_ratio, log_density, oblique_log_density
   public :: boltzmann, boltzmann_full, field_line_input, tangent_slope, fan_head_x, fan_head_y
-  public :: MIN_CONE_ANGLE_DEG
+  public :: MIN_CONE_ANGLE_DEG, gl8_x, gl8_w
   public :: polytropic_sound_speed_ratio, polytropic_riemann_invariant, polytropic_fan_solve
   public :: polytropic_fan_head_x, polytropic_fan_head_y, polytropic_fan_state, polytropic_debye_ratio
 
@@ -40,6 +42,30 @@ module sheath_model_field_line
     real(dp) :: zenith_photo_flux_m2_s = 0, photo_temperature_ev = 2.2_dp
     real(dp) :: ion_mass_kg = proton_mass, electron_mass_kg = electron_mass
     real(dp) :: ion_temperature_ev = 0.0_dp, ion_polytropic_index = 1.0_dp
+    ! Kappa of the photoelectron speeds normal to the surface, (1 + v**2/(2 kappa sigma**2))**(-kappa) with
+    ! sigma**2 = e photo_temperature_ev/m. Zero: a Maxwellian at photo_temperature_ev.
+    real(dp) :: photo_kappa = 0.0_dp
+    ! Fraction of the electrons striking the surface, wherever they come from, that it sends back along the field
+    ! with their energy, against that energy in the frame of the contact. Not allocated: an absorbing surface.
+    type(crossflow_reflection) :: reflection
+    ! Secondary electrons per absorbed wind electron, lit or not. The impact energy and the emission are those
+    ! in the frame of the surface: each contact sets approach_ev and release from its own motion and slope.
+    ! A zero perpendicular temperature is that of the wind. Default: none.
+    type(crossflow_secondaries) :: secondaries
+    ! Fraction of the surface that its roughness leaves unlit, against the solar zenith angle in degrees.
+    ! The lit and the unlit part are separate field lines and the lit part emits all the photoelectrons.
+    ! Not allocated: a smooth surface.
+    real(dp), allocatable :: shadow_zenith_deg(:), shadow_fraction(:)
+    ! The exterior of the sunlit contacts: 'linear', its linear response, or 'nonlinear', a potential that depends on
+    ! height over elapsed time, with every electron followed along its orbit. The nonlinear one also has layers that
+    ! fall from the wall to the edge, where the exterior returns slow electrons. It excludes secondaries.
+    character(9) :: exterior = 'linear'
+    ! The field at the surface of the sunlit contacts over the field above, if the field lines narrow in between. Set
+    ! ratio only: the emission is that of each contact. It takes the nonlinear exterior, and a reflection that does not
+    ! depend on the energy. Not allocated: a uniform field.
+    type(magnetic_mirror) :: mirror
+  contains
+    procedure :: shadow
   end type field_line_input
 
 contains
@@ -207,6 +233,27 @@ contains
     message = ''
   end subroutine validate_field_line
 
+  !> Unlit fraction of a rough surface at this solar zenith angle: linear between the table entries, constant
+  !! outside them, zero without a table.
+  pure real(dp) function shadow(input, zenith_deg) result(share)
+    class(field_line_input), intent(in) :: input
+    real(dp), intent(in) :: zenith_deg
+    integer :: i, n
+    share = 0
+    if (.not. allocated(input%shadow_fraction)) return
+    n = size(input%shadow_fraction)
+    associate (z => input%shadow_zenith_deg, f => input%shadow_fraction)
+      i = count(z <= zenith_deg)
+      if (i < 1) then
+        share = f(1)
+      else if (i >= n) then
+        share = f(n)
+      else
+        share = f(i) + (f(i + 1) - f(i))*(zenith_deg - z(i))/(z(i + 1) - z(i))
+      end if
+    end associate
+  end function
+
   subroutine validate_field_wind(input, status, message)
     type(field_line_input), intent(in) :: input
     integer(i32), intent(out) :: status
@@ -222,6 +269,33 @@ contains
       message = 'Expected nonnegative ion_temperature_ev and ion_polytropic_index >= 1.'
       if (.not. ieee_is_finite(w%ion_temperature_ev) .or. w%ion_temperature_ev < 0._dp) return
       if (.not. ieee_is_finite(w%ion_polytropic_index) .or. w%ion_polytropic_index < 1._dp) return
+      message = 'Surface reflection requires increasing energies >= 0 and fractions from 0 to below 1.'
+      if (.not. w%reflection%valid()) return
+      message = 'Invalid secondary yield, peak energy or temperature.'
+      if (.not. w%secondaries%valid()) return
+      message = 'exterior must be nonlinear or linear.'
+      if (w%exterior /= 'nonlinear' .and. w%exterior /= 'linear') return
+      message = 'Secondaries require the linear exterior.'
+      if (w%exterior == 'nonlinear' .and. w%secondaries%peak_yield > 0) return
+      message = 'A mirror requires field ratios of one or more, the nonlinear exterior and a constant surface reflection.'
+      if (.not. w%mirror%valid()) return
+      if (w%mirror%active()) then
+        if (w%exterior /= 'nonlinear') return
+        if (allocated(w%reflection%fraction)) then
+          if (size(w%reflection%fraction) > 1) return
+        end if
+      end if
+      message = 'Expected photo_kappa = 0 for a Maxwellian or photo_kappa > 2.'
+      if (.not. ieee_is_finite(w%photo_kappa) .or. (w%photo_kappa /= 0 .and. w%photo_kappa <= 2)) return
+      message = 'A shadow table requires increasing zenith angles within 0 to 90 degrees and fractions in [0, 1).'
+      if (allocated(w%shadow_zenith_deg) .neqv. allocated(w%shadow_fraction)) return
+      if (allocated(w%shadow_fraction)) then
+        if (size(w%shadow_fraction) < 1 .or. size(w%shadow_fraction) /= size(w%shadow_zenith_deg)) return
+        if (.not. all(ieee_is_finite(w%shadow_zenith_deg)) .or. .not. all(ieee_is_finite(w%shadow_fraction))) return
+        if (any(w%shadow_zenith_deg < 0) .or. any(w%shadow_zenith_deg > 90)) return
+        if (any(w%shadow_zenith_deg(2:) <= w%shadow_zenith_deg(:size(w%shadow_fraction) - 1))) return
+        if (any(w%shadow_fraction < 0) .or. any(w%shadow_fraction >= 1)) return
+      end if
     end associate
     status = SHEATH_OK
     message = ''

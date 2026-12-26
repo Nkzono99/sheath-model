@@ -79,10 +79,10 @@ contains
   subroutine send_layer(a, send)
     type(inner_layer), intent(in) :: a
     procedure(sink) :: send
-    call send('layer'//c_null_char, 12, [real(iachar(a%branch), dp), a%edge_potential_v, a%minimum_potential_v, &
+    call send('layer'//c_null_char, 13, [real(iachar(a%branch), dp), a%edge_potential_v, a%minimum_potential_v, &
         a%wall_potential_v, a%minimum_height_m, a%escaping_flux_m2_s, a%returned_flux_m2_s, a%returned_speed_mps, &
         a%ion_density_change, merge(1.0_dp, 0.0_dp, a%similarity_minimum_excluded), &
-        a%secondary_flux_m2_s, a%secondary_yield])
+        a%secondary_flux_m2_s, a%secondary_yield, a%reflected_flux_m2_s])
     call send('inward_speed_mps'//c_null_char, size(a%inward_speed_mps), a%inward_speed_mps)
     call send('speed_weights_mps'//c_null_char, size(a%speed_weights_mps), a%speed_weights_mps)
     call send('inward_vdf_s_m4'//c_null_char, size(a%inward_vdf_s_m4), a%inward_vdf_s_m4)
@@ -103,11 +103,14 @@ contains
     call send('exterior_v'//c_null_char, size(e%potential_v), e%potential_v)
   end subroutine
 
-  subroutine sm_solve(error, params, ne, electrons, nb, energy, flux, kind, linear, radius, flow, mu, sec, send, owner) bind(c)
-    real(c_double), intent(in) :: sec(4)
+  ! nr entries of the wall reflection table (energy, fraction); nr = 0 is an absorbing wall.
+  subroutine sm_solve(error, params, ne, electrons, nb, energy, flux, kind, linear, radius, flow, mu, sec, nr, back_energy, &
+      back_fraction, send, owner) bind(c)
+    real(c_double), intent(in) :: sec(4), back_energy(*), back_fraction(*)
     type(crossflow_secondaries) :: law
+    type(crossflow_reflection) :: wall
     type(error_info), intent(out) :: error
-    integer(c_int), value :: ne, nb
+    integer(c_int), value :: ne, nb, nr
     real(c_double), intent(in) :: params(6), electrons(4, ne), energy(*), flux(*)
     character(kind=c_char), value :: kind
     logical(c_bool), value :: linear
@@ -123,15 +126,21 @@ contains
     character(9) :: condition
 
     law = crossflow_secondaries(sec(1), sec(2), sec(3), sec(4))
+    if (nr > 0) wall = crossflow_reflection(back_energy(:nr), back_fraction(:nr))
     owner = c_null_ptr
     call wind(input, params, electrons, nb, energy, flux)
     condition = merge('linear   ', 'nonlinear', linear)
     select case (kind)
     case ('L')
-      call solve_crossflow_layer(input, layer, status, message, condition, law)
+      call solve_crossflow_layer(input, layer, status, message, condition, law, reflection=wall)
       if (status == SHEATH_OK) call send_layer(layer, send)
     case ('E')
-      call solve_crossflow_exterior(input, exterior, status, message, law)
+      if (wall%active()) then
+        status = SHEATH_INVALID_ARGUMENT
+        message = 'The exterior profile is not implemented with wall reflection.'
+      else
+        call solve_crossflow_exterior(input, exterior, status, message, law)
+      end if
       if (status == SHEATH_OK) then
         call send_layer(exterior%layer, send)
         call send_exterior(exterior, send)
@@ -139,9 +148,9 @@ contains
     case ('D', 'S')
       allocate (s)
       if (kind == 'D') then
-        call solve_crossflow_disk(input, s, status, message, radius, flow, condition, law)
+        call solve_crossflow_disk(input, s, status, message, radius, flow, condition, law, reflection=wall)
       else
-        call solve_crossflow_sphere(input, s, status, message, radius, flow, mu, condition, law)
+        call solve_crossflow_sphere(input, s, status, message, radius, flow, mu, condition, law, reflection=wall)
       end if
       call send_projection(s, status, send, owner)
     case default

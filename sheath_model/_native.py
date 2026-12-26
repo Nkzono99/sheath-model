@@ -36,7 +36,7 @@ def _library():
     error, wind = error_ptr, wind_args
     edge = [i, vec, vec, vec, d]
     signatures = {
-        "sm_solve": [error, *wind, ct.c_char, ct.c_bool, d, d, d, vec, _Sink, ct.POINTER(ptr)],
+        "sm_solve": [error, *wind, ct.c_char, ct.c_bool, d, d, d, vec, i, vec, vec, _Sink, ct.POINTER(ptr)],
         "sm_reproject": [error, ptr, d, d, d, _Sink, ct.POINTER(ptr)],
         "sm_release": [ptr],
         "sm_profile": [error, ptr, i, vec, vec, vec, vec, vec],
@@ -185,14 +185,24 @@ def crossflow_secondary_params(law):
     return vector([law.peak_yield, law.peak_energy_ev, law.temperature_ev, law.perpendicular_temperature_ev])
 
 
-def solve(wind, source, kind, exterior, radius=0., flow=0., mu=None, secondaries=None):
+def wall_reflection_params(law):
+    """Entry count, energies and fractions of a WallReflection, or of an absorbing wall for None."""
+    from .valley import WallReflection
+    if law is None:
+        return 0, np.zeros(1), np.zeros(1)
+    if not isinstance(law, WallReflection):
+        raise ValueError("expected WallReflection or None")
+    return len(law.fraction), vector(law.energy_ev), vector(law.fraction)
+
+
+def solve(wind, source, kind, exterior, radius=0., flow=0., mu=None, secondaries=None, reflection=None):
     if exterior not in ("nonlinear", "linear"):
         raise ValueError("exterior must be 'nonlinear' or 'linear'")
     projected = Projected() if kind in (b"D", b"S") else None
     owner = projected._ptr if projected is not None else ct.c_void_p()
     sec = crossflow_secondary_params(secondaries)
     data = _collect(_library().sm_solve, *_wind(wind, source, sec[0]), kind, exterior == "linear",
-                    radius, flow, 0. if mu is None else mu, sec, owner=owner)
+                    radius, flow, 0. if mu is None else mu, sec, *wall_reflection_params(reflection), owner=owner)
     return data, projected
 
 
@@ -248,5 +258,7 @@ def table(layer, mass):
 def wall(wind, source, layer, voltage):
     if layer.branch not in ("A", "C"):
         raise ValueError("the frozen exterior needs a zero-current layer of branch A or C")
+    if layer.reflected_flux_m2_s > 0 or layer.secondary_flux_m2_s > 0:
+        raise ValueError("the frozen exterior needs a layer without wall reflection and secondaries")
     result = _collect(_library().sm_wall, *_wind(wind, source), *_edge(layer), voltage)
     return result.get("states", ())
