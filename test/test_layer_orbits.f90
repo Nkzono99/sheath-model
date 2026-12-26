@@ -7,20 +7,22 @@ program test_layer_orbits
   use sheath_model_valley, only: valley_model, fit_valley
   use sheath_model_joint_layer, only: joint_state, joint_solve, joint_potential, joint_knots
   implicit none
-  real(dp), parameter :: qe = 1.602176634e-19_dp, pi = acos(-1.0_dp), photo_ev = 2.2_dp
+  real(dp), parameter :: qe = 1.602176634e-19_dp, pi = acos(-1.0_dp)
   real(dp), parameter :: narrow(2) = [1.0_dp, 3.0_dp], parallel(1) = [1.0_dp]
 
-  ! Speed of the wind [km/s], electron temperature [eV], photoelectron current [uA/m2], share that the wall sends back.
-  call contact(narrow, 283.0_dp, 12.0_dp, 3.0_dp, 0.1_dp, 'A', .false.)
-  call contact(narrow, 283.0_dp, 5.0_dp, 6.0_dp, 0.0_dp, 'B', .false.)
-  ! The photoelectrons leave as a dense beam, and no smooth exterior is neutral at the speeds just below it.
-  call contact(parallel, 100.0_dp, 12.0_dp, 1.0_dp, 0.0_dp, 'A', .true.)
+  ! Speed of the wind [km/s], electron temperature [eV], photoelectron current [uA/m2] and temperature [eV], share that
+  ! the wall sends back.
+  call contact(narrow, 283.0_dp, 12.0_dp, 3.0_dp, 2.2_dp, 0.1_dp, 'A', .false.)
+  call contact(narrow, 283.0_dp, 5.0_dp, 6.0_dp, 2.2_dp, 0.0_dp, 'B', .false.)
+  ! Cold photoelectrons leave as a dense beam, and no smooth exterior is neutral at the speeds just below it. The search
+  ! needs the step here for winds of 64 to 76 km/s.
+  call contact(parallel, 70.0_dp, 12.0_dp, 2.0_dp, 1.5_dp, 0.0_dp, 'A', .true.)
 
 contains
 
   !> The layer and its exterior in a wind along the field.
-  subroutine contact(ratio, speed, temperature, photo, back, branch, stepped)
-    real(dp), intent(in) :: ratio(:), speed, temperature, photo, back
+  subroutine contact(ratio, speed, temperature, photo, photo_ev, back, branch, stepped)
+    real(dp), intent(in) :: ratio(:), speed, temperature, photo, photo_ev, back
     character(1), intent(in) :: branch
     logical, intent(in) :: stepped
     type(fixed_reservoir_input) :: wind
@@ -61,30 +63,30 @@ contains
     phi = joint_potential(e)
     xi = joint_knots(e)
     do k = 1, 13, 6
-      call orbits(m, ratio, phi, xi, e%a, e%b, back, emission/unit, xi(k), n, flux, stress)
+      call orbits(m, ratio, phi, xi, e%a, e%b, back, emission/unit, photo_ev/m%temp, xi(k), n, flux, stress)
       print '(a,f7.3,3es10.2)', '   orbits', xi(k), n - 1, flux - m%drift, phi(k) - (stress - m%far_stress)
       ! The orbits have the residuals of the solution, and errors of their own where a population begins between two
-      ! speeds.
-      if (abs(n - 1) > e%density_error + 1.e-3_dp .or. abs(flux - m%drift) > 1.e-3_dp .or. &
+      ! speeds. A density off by up to d changes the flux at the height xi by 2 xi d at most (continuity).
+      if (abs(n - 1) > e%density_error + 1.e-3_dp .or. abs(flux - m%drift) > 2*xi(k)*e%density_error + 1.e-3_dp .or. &
           abs(phi(k) - (stress - m%far_stress)) > e%pressure_error + 1.e-3_dp) error stop 'moments of the orbits'
     end do
   end subroutine contact
 
-  !> Density, inward flux and stress at the height over time height. An orbit is integrated backwards in small steps,
-  !! d xi/ds = u + xi and du/ds = dphi/dxi. At the edge each line and each perpendicular energy decides by itself.
-  subroutine orbits(m, ratio, phi, xi, a, b, back, emission, height, n, flux, stress)
+  !> Density, inward flux and stress at the height over time height. tph is the temperature of the photoelectrons in that
+  !! of the electrons. An orbit is integrated backwards in small steps, d xi/ds = u + xi and du/ds = dphi/dxi. At the edge
+  !! each line and each perpendicular energy decides by itself.
+  subroutine orbits(m, ratio, phi, xi, a, b, back, emission, tph, height, n, flux, stress)
     type(valley_model), intent(in) :: m
-    real(dp), intent(in) :: ratio(:), phi(:), xi(:), a, b, back, emission, height
+    real(dp), intent(in) :: ratio(:), phi(:), xi(:), a, b, back, emission, tph, height
     real(dp), intent(out) :: n, flux, stress
-    integer, parameter :: panels = 1920, energies = 200, order = 3
+    integer, parameter :: panels = 7680, energies = 200, order = 3
     real(dp), parameter :: node(order) = 0.5_dp + [-0.5_dp, 0.0_dp, 0.5_dp]*sqrt(0.6_dp), &
         weight(order) = [5.0_dp, 8.0_dp, 5.0_dp]/18
     real(dp), parameter :: step = 4.e-3_dp
     real(dp), dimension(energies) :: across, wide, share, f
-    real(dp) :: t, x, u, k1(2), k2(2), wall, tph, speed, lo, hi, y, total, value, w
+    real(dp) :: t, x, u, k1(2), k2(2), wall, speed, lo, hi, y, total, value, w
     real(dp) :: seen(400)
     integer :: i, j, k, side, visits, line, round
-    tph = photo_ev/m%temp
     wall = a - 0.5_dp*b*b
     across = [(14*((i - 0.5_dp)/energies)**2, i=1, energies)]
     wide = [(14*(2*i - 1)/real(energies, dp)**2, i=1, energies)]
@@ -92,6 +94,8 @@ contains
     flux = 0
     stress = 0
     do side = 1, 2
+      !$omp parallel do schedule(dynamic, 16) reduction(+:n, flux, stress) &
+      !$omp private(lo, hi, j, y, x, u, speed, visits, seen, round, t, k1, k2, value, line, share, f, i, total, w)
       do k = 1, panels
         lo = 7*(real(k - 1, dp)/panels)**1.5_dp
         hi = 7*(real(k, dp)/panels)**1.5_dp
