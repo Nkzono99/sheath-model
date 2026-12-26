@@ -7,7 +7,7 @@ program test_wall_reflection
   type(fixed_reservoir_input) :: wind
   type(inner_layer) :: bare, s, previous
   type(crossflow_sheath) :: sphere
-  type(crossflow_reflection) :: wall, absorbing
+  type(crossflow_reflection) :: wall, absorbing, slow
   integer(i32) :: status
   character(len=256) :: message
   real(dp), parameter :: qe = 1.602176634e-19_dp, pi = acos(-1.0_dp), c = sqrt(0.5_dp), n = 7.5e6_dp
@@ -87,6 +87,15 @@ program test_wall_reflection
     end if
     call check_layer(s, wall, 'tabulated', 1.e-5_dp)
     if (abs(s%edge_potential_v + merge(2.0638_dp, 1.9046_dp, k == 1)) > 2.e-4_dp) error stop 'tabulated edge potential'
+
+    ! A fraction that changes over the energies of the emitted electrons that fall back.
+    slow = crossflow_reflection([0.0_dp, 2.0_dp, 5.0_dp, 30.0_dp], [0.7_dp, 0.4_dp, 0.3_dp, 0.2_dp])
+    call solve_crossflow_layer(wind, s, status, message, exterior=exterior, reflection=slow)
+    if (status /= SHEATH_OK) then
+      print *, exterior, trim(message)
+      error stop 'reflection of slow electrons'
+    end if
+    call check_layer(s, slow, 'slow electrons', 1.e-5_dp)
   end do
 
   ! The measured high-energy tail of the photoelectrons enters as a binned spectrum next to the reflection.
@@ -230,15 +239,15 @@ contains
   end subroutine check_currents
 
   !> With the Maxwellian emission of wind, also neutrality and the pressure balance at the edge, and the density of the
-  !! emission at the wall.
+  !! emission between the wall and the minimum.
   subroutine check_layer(layer, law, label, loose)
     type(inner_layer), intent(in) :: layer
     type(crossflow_reflection), intent(in) :: law
     character(*), intent(in) :: label
     real(dp), intent(in) :: loose
-    real(dp) :: a, b, u, w, f, r, tau, flux, density, stress, passing, v, step
+    real(dp) :: a, b, u, w, f, r, tau, flux, density, stress, passing, v, step, below, above
     integer, parameter :: steps = 4000
-    integer :: j
+    integer :: i, j
     call check_currents(layer, law, label, loose)
     a = (layer%wall_potential_v - layer%minimum_potential_v)/te
     b = sqrt(2*(layer%edge_potential_v - layer%minimum_potential_v)/te)
@@ -269,18 +278,22 @@ contains
     if (layer%branch == 'A') then
       if (abs(layer%electron_density_m3(size(layer%z_m))/n - 1) > 1.e-2_dp) error stop 'profile at the edge'
     end if
-    ! Emission at the wall: what escapes passes it once, what turns before the minimum twice, and again with every
-    ! return from the wall.
-    density = sqrt(0.5_dp*pi*tau)*erfc(sqrt(a/tau))
-    step = sqrt(2*a)/steps
-    do j = 1, steps
-      v = step*(j - 0.5_dp)
-      density = density + step*2*exp(-0.5_dp*v*v/tau)/(1 - law%at(0.5_dp*te*v*v))
+    ! Emission from the wall to the minimum: what escapes passes a point once, what turns before the minimum twice, and
+    ! again with every return from the wall. The fraction that returns is that of the energy at the wall.
+    do i = 1, minloc(layer%potential_v, dim=1), 8
+      below = (layer%wall_potential_v - layer%potential_v(i))/te
+      above = max(0.0_dp, a - below)
+      density = sqrt(0.5_dp*pi*tau)*erfc(sqrt(above/tau))
+      step = sqrt(2*above)/steps
+      do j = 1, steps
+        v = step*(j - 0.5_dp)
+        density = density + step*2*exp(-0.5_dp*v*v/tau)/(1 - law%at(te*(below + 0.5_dp*v*v)))
+      end do
+      density = density*flux/tau*exp(above/tau)
+      if (abs(layer%emitted_electron_density_m3(i)/(n*density) - 1) > 1.e-4_dp + loose) then
+        print *, label, i, layer%emitted_electron_density_m3(i)/n, density
+        error stop 'emission above the wall'
+      end if
     end do
-    density = density*flux/tau*exp(a/tau)
-    if (abs(layer%emitted_electron_density_m3(1)/(n*density) - 1) > 1.e-4_dp + loose) then
-      print *, label, layer%emitted_electron_density_m3(1)/n, density
-      error stop 'emission at the wall'
-    end if
   end subroutine check_layer
 end program test_wall_reflection

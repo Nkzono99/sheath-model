@@ -109,17 +109,17 @@ contains
     end do
   end function joint_potential
 
-  !> Grids for the trial e.
-  subroutine grids(m, e, phi, s)
+  !> Grids for the trial e, whose potential at the knots xi is phi.
+  subroutine grids(m, e, xi, phi, s)
     type(valley_model), intent(in) :: m
     type(joint_state), intent(in) :: e
-    real(dp), intent(in) :: phi(0:)
+    real(dp), intent(in) :: xi(0:), phi(0:)
     type(similarity), intent(out) :: s
     type(inner_layer) :: layer
     layer%edge_potential_v = phi(0)*m%temp
     layer%minimum_potential_v = layer%edge_potential_v - 0.5_dp*e%b**2*m%temp
     layer%wall_potential_v = layer%minimum_potential_v + e%a*m%temp
-    call similarity_setup(m, layer, joint_knots(e), minloc(phi, dim=1) - 1, s)
+    call similarity_setup(m, layer, xi, minloc(phi, dim=1) - 1, s)
     s%a = e%a
     s%b = e%b
   end subroutine grids
@@ -312,6 +312,7 @@ contains
 
   !> Follow the layer of the shape first from the trial e, at its share of the reflection, to the wall of m. A valley, or
   !! a rise from the wall, is kept as long as there is one. Where the rise from the wall ends, the minimum leaves the wall.
+  !! A valley whose minimum is back at the wall is taken for a rise from there if that has a real field.
   !! Where a valley or a rise closes, the layer falls to the edge, under an exterior that falls from there or, next to the
   !! transition, still rises. A point needs small residuals and a real electric field from the wall to the edge. What a
   !! solution needs is asked for at the end only. left counts the iterations that remain. If a layer that rises
@@ -327,15 +328,16 @@ contains
     logical, intent(out) :: ok
     integer, intent(inout) :: left
     type(joint_state), intent(out), optional :: missed
-    ! Below the speed closed the valley is about to close. A minimum leaves the wall with the barrier off [T_e].
-    real(dp), parameter :: closed = 0.1_dp, off = 0.01_dp
+    ! Below the speed closed the valley is about to close. A minimum leaves the wall with the barrier off [T_e], and is
+    ! back at it below the barrier back.
+    real(dp), parameter :: closed = 0.1_dp, off = 0.01_dp, back = 1.e-4_dp
     type(valley_model) :: trial
-    type(joint_state) :: test, guess, before, onward
-    type(inner_layer) :: layer
+    type(joint_state) :: test, guess, before, onward, flat
+    type(inner_layer) :: layer, flat_layer
     real(dp) :: phi(0:size(e%drop)), scale, step, least(2), previous, tolerance(3)
     character(1) :: branch, shape
     integer :: j, low
-    logical :: solved, returning, final, nearly, sound, detached
+    logical :: solved, returning, final, nearly, sound, turned
 
     branch = first
     trial = m
@@ -358,22 +360,25 @@ contains
       onward = guess
       solved = .false.
       nearly = .false.
-      detached = .false.
+      turned = .false.
+      if (allocated(flat%drop)) deallocate (flat%drop)
       ! In turn: the shape of the last point by a fit close to where the last points lead, by one that starts smooth, and for
-      ! the solution close to there again; a valley where the field of a rise is not real, close to the rise and by a fit
-      ! that starts smooth; the falling layer under a rising exterior, and from there under a falling one.
+      ! the solution close to there again; a valley where the field of a rise is not real, or a rise where the minimum of a
+      ! valley is back at the wall, close to it and by a fit that starts smooth; the falling layer under a rising exterior,
+      ! and from there under a falling one.
       do j = 1, 7
         if (j == 1 .and. (reached < 0 .or. final)) cycle
         if (j == 2 .and. solved) cycle
         if (j == 3 .and. (reached < 0 .or. .not. final)) cycle
         if (j > 3 .and. nearly) exit
-        if ((j == 4 .or. j == 5) .and. .not. detached) cycle
+        if ((j == 4 .or. j == 5) .and. .not. turned) cycle
+        if (j == 6 .and. allocated(flat%drop)) exit
         if (j == 6 .and. branch == 'B' .and. e%low == 0) cycle
         ! A falling layer may exist beside a valley that is still open. If a step was too long for the valley, a shorter
         ! one finds it again.
-        if (j == 6 .and. branch /= 'B' .and. .not. (solved .and. test%b < closed)) exit
+        if (j == 6 .and. branch /= 'B' .and. .not. (solved .and. guess%b < closed)) exit
         shape = branch
-        if (j == 4 .or. j == 5) shape = 'A'
+        if (j == 4 .or. j == 5) shape = merge('A', 'C', branch == 'C')
         if (j > 5) shape = 'B'
         low = merge(e%low, merge(0, 1, j == 6), j < 6)
         test = guess
@@ -403,9 +408,17 @@ contains
           if (m%mirror%active() .and. phi(0) > 0) sound = sound .and. &
               0.5_dp*close_by*test%response < max(1.e-3_dp, test%density_error)
           if (sound) call joint_profile(trial, test, layer, least, sound, loosely=.not. final)
-          detached = shape == 'C' .and. .not. sound
+          turned = shape == 'C' .and. .not. sound
         end if
         ok = sound .and. all(misses(test, tolerance) < 1)
+        if (branch == 'A' .and. shape == 'A' .and. .not. test%a > back) then
+          turned = .true.
+          if (ok) then
+            flat = test
+            flat_layer = layer
+          end if
+          cycle
+        end if
         if (ok) exit
         if (nearly .or. .not. present(missed) .or. shape == 'B' .or. .not. test%b > closed) cycle
         nearly = sound
@@ -413,6 +426,12 @@ contains
         if (reached >= 0 .and. .not. nearly) missed = e
         missed%share = scale
       end do
+      if (.not. ok .and. allocated(flat%drop)) then
+        ok = .true.
+        shape = 'A'
+        test = flat
+        layer = flat_layer
+      end if
       if (ok) then
         previous = -1
         if (reached >= 0 .and. shape == branch .and. test%low == e%low .and. (test%stepped .eqv. e%stepped)) previous = reached
@@ -442,11 +461,15 @@ contains
     if (ok) result = layer
   end subroutine follow
 
-  !> Whether enough electrons pass the barrier a [T_e] of the wall for the current to fix it.
+  !> Whether enough electrons pass the barrier a [T_e] of the wall for the current to fix it. The current counts them
+  !! above the mirror, where the field lines are wider than at the wall.
   logical function passes(m, a)
     type(valley_model), intent(in) :: m
     real(dp), intent(in) :: a
-    passes = settled*emitted_vdf(m, a) > allowed(3)
+    real(dp) :: area
+    area = 1
+    if (m%mirror%active()) area = 1 - m%mirror%raised*(1 - sum(1/m%mirror%ratio)/size(m%mirror%ratio))
+    passes = settled*area*emitted_vdf(m, a) > allowed(3)
   end function passes
 
   !> Move e on by the share t of its change since the solution before.
@@ -527,7 +550,7 @@ contains
   !! With near the trial is close to the solution: the fit goes through the last smoothing only and stops sooner. The
   !! front is looked for once the exterior is nearly right. The tolerances are those of the largest residuals, not of
   !! their squares: a fit that misses them by little goes on with more weight where the residuals are large and less
-  !! where they are small.
+  !! where they are small, as long as this does not raise the residuals between the knots.
   subroutine joint_fit(m, branch, e, ok, tolerance, near)
     type(valley_model), intent(in) :: m
     character(1), intent(in) :: branch
@@ -538,7 +561,7 @@ contains
     integer, parameter :: last = size(smoothing), more = 4
     real(dp), parameter :: hopeless = 3.0_dp
     type(joint_state) :: other
-    real(dp) :: miss(3)
+    real(dp) :: miss(3), limit
     integer :: k, total
     e%emphasis = spread([1.0_dp, weights(1)], 1, size(e%drop) - 1)
     e%balance = weights(2)
@@ -556,12 +579,14 @@ contains
     do k = 1, more
       miss = misses(other, tolerance)
       if (all(miss < 1) .or. maxval(miss) > hopeless) exit
+      if (k == 1) limit = max(between(m, e, tolerance), 1.0_dp)
       if (miss(3) >= 1) other%balance = 4*other%balance
       if (any(miss(:2) >= 1)) other%emphasis = other%emphasis*min(4.0_dp, max(0.5_dp, &
           2*abs(other%errors)/spread(tolerance(:2), 1, size(e%drop) - 1)))
       call relax(m, branch, other, ok, smoothing(last), 1.e-3_dp, free=.true.)
       total = total + other%iterations
       if (.not. ok) exit
+      if (between(m, other, tolerance) > limit) exit
       if (maxval(misses(other, tolerance)) < maxval(misses(e, tolerance))) e = other
     end do
     ok = .true.
@@ -575,6 +600,32 @@ contains
     real(dp) :: miss(3)
     miss = [e%density_error, e%pressure_error, e%current_error]/tolerance
   end function misses
+
+  !> The largest residual of the density or of the pressure half-way between the knots, over what is allowed at them. The
+  !! thin cell of a step and the cells beside it do not count: the plasma is not neutral in a step.
+  real(dp) function between(m, e, tolerance) result(miss)
+    type(valley_model), intent(in) :: m
+    type(joint_state), intent(in) :: e
+    real(dp), intent(in) :: tolerance(3)
+    type(similarity) :: s
+    real(dp), dimension(0:2*size(e%drop)) :: xi, phi, density, flux, stress
+    integer :: n, k
+    logical :: ok
+    n = size(e%drop)
+    xi(0 :: 2) = joint_knots(e)
+    phi(0 :: 2) = joint_potential(e)
+    xi(1 :: 2) = 0.5_dp*(xi(0:2*n - 2:2) + xi(2 :: 2))
+    phi(1 :: 2) = 0.5_dp*(phi(0:2*n - 2:2) + phi(2 :: 2))
+    call grids(m, e, xi, phi, s)
+    call similarity_moments(s, phi, 1, 2*n - 1, density, flux, stress, ok)
+    miss = huge(1.0_dp)
+    if (.not. ok) return
+    miss = 0
+    do k = 1, n
+      if ((e%low > 0 .or. e%stepped) .and. abs(k - e%cell) < 2) cycle
+      miss = max(miss, abs(density(2*k - 1) - 1)/tolerance(1), abs(phi(2*k - 1) - (stress(2*k - 1) - m%far_stress))/tolerance(2))
+    end do
+  end function between
 
   !> The trial e with an exterior that falls from the edge (low = 1) or rises from it (0). The first step starts from
   !! zero if this makes it negative.
@@ -797,7 +848,7 @@ contains
     ! The step at the front may be steep.
     bend = smooth
     if (e%low > 0 .or. e%stepped) bend(e%cell - 1:e%cell) = 0
-    call grids(m, e, phi, s)
+    call grids(m, e, xi, phi, s)
     if (present(jac)) then
       call similarity_moments(s, phi, 1, n - 1, density, flux, stress, ok, dd, ds, density_slope=density_slope, &
           stress_slope=stress_slope)
@@ -815,9 +866,9 @@ contains
     ! Without a step the front stays where it is.
     r(3*n + 3) = 1.e-5_dp*(e%front/standard(usual) - 1)
     e%density_error = max(maxval(abs(e%errors(:, 1))), abs(rows(1)))
-    e%pressure_error = max(maxval(abs(e%errors(:, 2))), abs(rows(2)))
-    e%current_error = abs(rows(3))
     e%valley_error = abs(rows(4))
+    e%pressure_error = max(maxval(abs(e%errors(:, 2))), abs(rows(2)), e%valley_error)
+    e%current_error = abs(rows(3))
     ok = all(ieee_is_finite(r))
     if (.not. ok .or. .not. present(jac)) return
     jac = 0

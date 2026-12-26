@@ -15,6 +15,7 @@ program test_joint_layer
   type(valley_model) :: m
   type(inner_layer) :: layer, reference, start
   type(joint_state) :: e
+  type(crossflow_reflection) :: slow
   integer(i32) :: status
   character(len=256) :: message
   integer :: i
@@ -32,20 +33,24 @@ program test_joint_layer
         reference%minimum_potential_v)) error stop 'wall above the minimum'
     if (differ(layer%edge_potential_v - layer%minimum_potential_v, reference%edge_potential_v - &
         reference%minimum_potential_v)) error stop 'edge above the minimum'
+    call same_wall(layer, reference)
   end do
 
-  ! A wall that returns part of the electrons. While the valley lasts the layer is the known one.
+  ! A wall that returns part of the electrons, more of the slow ones, among them emitted electrons that fell back. While
+  ! the valley lasts the layer is the known one.
+  slow = crossflow_reflection([0.0_dp, 2.0_dp, 5.0_dp, 30.0_dp], [0.7_dp, 0.4_dp, 0.3_dp, 0.2_dp])
   wind = flow(7.5e6_dp, 400.e3_dp*sqrt(0.5_dp), 12.0_dp, 4.5_dp*sqrt(0.5_dp))
-  call solve_crossflow_layer(wind, reference, status, message, reflection=crossflow_reflection([0.0_dp], [0.4_dp]))
+  call solve_crossflow_layer(wind, reference, status, message, reflection=slow)
   if (status /= SHEATH_OK) error stop 'reference layer with reflection'
   call fit_valley(wind, .true., m, start, status, message)
   if (status /= SHEATH_OK) error stop 'start'
   m%linear_exterior = .false.
-  m%reflection = crossflow_reflection([0.0_dp], [0.4_dp])
+  m%reflection = slow
   call joint_solve(m, start, e, layer, status, message)
   call solved(layer, 'reflecting')
   if (layer%branch /= 'A') error stop 'valley with reflection'
   if (abs(layer%edge_potential_v - reference%edge_potential_v) > 0.03_dp) error stop 'edge potential with reflection'
+  call same_wall(layer, reference)
 
   ! A layer that rises from an absorbing wall. Its minimum leaves the wall once enough of the electrons return.
   wind = flow(20.e6_dp, 400.e3_dp, 12.0_dp, 0.6_dp)
@@ -61,6 +66,21 @@ program test_joint_layer
   if (maxval(abs([layer%wall_potential_v - reference%wall_potential_v, layer%minimum_potential_v - &
       reference%minimum_potential_v, layer%edge_potential_v - reference%edge_potential_v])) > 0.01_dp) &
       error stop 'layer off the wall'
+  call same_wall(layer, reference)
+
+  ! The other way round: from the valley of a stronger emission to a layer that rises from the wall.
+  call fit_valley(flow(20.e6_dp, 400.e3_dp, 12.0_dp, 2.0_dp), .true., m, start, status, message)
+  if (status /= SHEATH_OK .or. start%branch /= 'A') error stop 'start with a valley'
+  wind = flow(20.e6_dp, 400.e3_dp, 12.0_dp, 0.6_dp)
+  call solve_crossflow_layer(wind, reference, status, message)
+  if (status /= SHEATH_OK .or. reference%branch /= 'C') error stop 'reference at the wall'
+  call fit_valley(wind, .false., m, layer, status, message)
+  call joint_solve(m, start, e, layer, status, message)
+  call solved(layer, 'back at the wall')
+  if (layer%branch /= 'C') error stop 'minimum off the wall'
+  if (maxval(abs([layer%wall_potential_v - reference%wall_potential_v, layer%edge_potential_v - &
+      reference%edge_potential_v])) > 0.01_dp) error stop 'layer back at the wall'
+  call same_wall(layer, reference)
 
   ! A layer that falls to the edge, where electrons come back from the wall and from the exterior any number of times.
   ! The edge rises above the wind. An exterior that rises a little before it falls and one that falls at once both
@@ -91,6 +111,14 @@ contains
     real(dp), intent(in) :: a, b
     differ = abs(a - b) > 0.01_dp*max(abs(b), 0.1_dp)
   end function differ
+
+  !> The density of the emission at the wall, which counts every return from there, and the field that all the charge
+  !! below the minimum makes.
+  subroutine same_wall(s, r)
+    type(inner_layer), intent(in) :: s, r
+    if (abs(s%emitted_electron_density_m3(1)/r%emitted_electron_density_m3(1) - 1) > 1.e-4_dp) error stop 'emission at the wall'
+    if (abs(s%electric_field_v_m(1)/r%electric_field_v_m(1) - 1) > 1.e-4_dp) error stop 'field at the wall'
+  end subroutine same_wall
 
   !> The residuals, the wall current of the returned quadrature, and the modes: they add up to the edge potential and
   !! carry the escaping and the reflected electrons.
