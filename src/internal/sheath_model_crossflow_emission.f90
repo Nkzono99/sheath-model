@@ -33,8 +33,12 @@ module sheath_model_crossflow_emission
   !! normal energy, tabulated against that energy at the wall and below 1. Between the tabulated energies the
   !! fraction is a monotone cubic with zero slope at both ends; outside them it keeps the end values. One
   !! entry is a constant fraction and an unallocated table an absorbing wall.
+  !! The energy is that in the frame of the surface. approach_ev is the motion of the layer over it, as in
+  !! crossflow_secondaries: over a surface that the layer leaves at the speed w, the electrons that leave the wall at
+  !! the speed p in the layer had struck it at p + 2w.
   type :: crossflow_reflection
     real(dp), allocatable :: energy_ev(:), fraction(:)
+    real(dp) :: approach_ev = 0.0_dp
   contains
     procedure :: valid => valid_reflection
     procedure :: active
@@ -111,7 +115,7 @@ contains
   pure logical function valid_reflection(self) result(valid)
     class(crossflow_reflection), intent(in) :: self
     integer :: n
-    valid = allocated(self%energy_ev) .eqv. allocated(self%fraction)
+    valid = (allocated(self%energy_ev) .eqv. allocated(self%fraction)) .and. ieee_is_finite(self%approach_ev)
     if (.not. valid .or. .not. allocated(self%fraction)) return
     n = size(self%fraction)
     valid = n > 0 .and. size(self%energy_ev) == n

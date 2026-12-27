@@ -46,7 +46,8 @@ module sheath_model_field_line
     ! sigma**2 = e photo_temperature_ev/m. Zero: a Maxwellian at photo_temperature_ev.
     real(dp) :: photo_kappa = 0.0_dp
     ! Fraction of the electrons striking the surface, wherever they come from, that it sends back along the field
-    ! with their energy, against that energy in the frame of the contact. Not allocated: an absorbing surface.
+    ! with their energy, against that energy, in the frame of the surface. Each contact sets approach_ev from its
+    ! own motion. Not allocated: an absorbing surface.
     type(crossflow_reflection) :: reflection
     ! Secondary electrons per absorbed wind electron, lit or not. The impact energy and the emission are those
     ! in the frame of the surface: each contact sets approach_ev and release from its own motion and slope.

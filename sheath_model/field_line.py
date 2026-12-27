@@ -90,7 +90,8 @@ class FieldLineWind:
     ion_temperature_ev: float = 0.0
     ion_polytropic_index: float = 1.0
     # Fraction of the electrons striking the surface, wherever they come from, that it sends back along the field with
-    # their energy, against that energy in the frame of the contact. None is an absorbing surface.
+    # their energy, against that energy. The energies are those in the frame of the surface: in the frame of a contact
+    # that moves away from it, the electrons leave the surface slower than they struck it. None is an absorbing surface.
     reflection: WallReflection | None = None
     # Kappa of the photoelectron speeds normal to the surface, (1 + v**2/(2 kappa sigma**2))**(-kappa) with
     # sigma**2 = e photo_temperature_ev/m. Zero is a Maxwellian at photo_temperature_ev.

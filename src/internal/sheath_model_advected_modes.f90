@@ -16,7 +16,7 @@ module sheath_model_advected_modes
   use sheath_model_ions, only: polytropic_ion_density_ratio
   use sheath_model_reservoir, only: fixed_reservoir_input, maxwellian_electrons
   use sheath_model_emission, only: emission_source, binned_emission, maxwellian_emission
-  use sheath_model_crossflow_emission, only: crossflow_secondaries, tail_flux
+  use sheath_model_crossflow_emission, only: crossflow_reflection, crossflow_secondaries, tail_flux
   use sheath_model_mirror, only: magnetic_mirror
   use sheath_model_projected, only: crossflow_sheath, field_line_modes
   use sheath_model_frozen, only: edge_inward_table
@@ -556,6 +556,7 @@ contains
     character(*), intent(out) :: message
     type(fixed_reservoir_input) :: v
     type(crossflow_secondaries) :: law
+    type(crossflow_reflection) :: reflection
     type(magnetic_mirror) :: mirror
     real(dp) :: b_e, d, cut, field_unit, s, sin_t, cos_t, w_geom
     s = abs(p%y_r)
@@ -582,12 +583,14 @@ contains
     law = input%secondaries
     law%approach_ev = 0.5_dp*input%electron_mass_kg*w_geom*abs(w_geom)/qe
     law%release = s
+    reflection = input%reflection
+    reflection%approach_ev = law%approach_ev
     mirror = input%mirror
     mirror%temperature_ev = input%photo_temperature_ev
     mirror%kappa = input%photo_kappa
     mirror%approach_ev = max(0._dp, law%approach_ev)
     call field_line_modes(v, o, status, message, p%transition /= 'frozen', -p%edge_field_v_m/field_unit, actions, &
-        reflection=input%reflection, secondaries=law, &
+        reflection=reflection, secondaries=law, &
         nonlinear=input%exterior == 'nonlinear' .and. p%solar_elevation_deg > 0, mirror=mirror)
     if (status /= SHEATH_OK) then
       if (p%transition == 'poisson' .and. tail_flux(b_e, 0._dp) <= 1.e-4_dp*sqrt(2*pi)*b_e .and. &

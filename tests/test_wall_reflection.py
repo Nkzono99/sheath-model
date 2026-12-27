@@ -109,7 +109,7 @@ class WallReflectionTest(unittest.TestCase):
         lit = solve_field_line_contact(wind, -0.5)
         back_wind = FieldLineWind(1737.4e3, 8.7e6, 12., 468e3, 1.58822518786716e13, reflection=WallReflection(0., 0.2))
         back = solve_field_line_contact(back_wind, -0.5)
-        self.assertGreater(back.edge_v, lit.edge_v + 0.5)
+        self.assertGreater(back.edge_v, lit.edge_v + 0.3)
         self.assertLess(back.electron_flux_m2_s, lit.electron_flux_m2_s)
         self.assertAlmostEqual(back.electron_flux_m2_s - back.escaping_flux_m2_s, back.ion_flux_m2_s,
                                delta=1e-5 * back.ion_flux_m2_s)

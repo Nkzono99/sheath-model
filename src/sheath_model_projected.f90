@@ -10,7 +10,7 @@ module sheath_model_projected
       SHEATH_NO_PHYSICAL_SOLUTION
   use sheath_model_reservoir, only: fixed_reservoir_input
   use sheath_model_valley, only: inner_layer, valley_model, fit_valley, incident, panels, dark_action, &
-      crossflow_secondaries, crossflow_reflection, reflected_wind, reflection_breaks, merged
+      crossflow_secondaries, crossflow_reflection, reflected_wind, reflection_breaks, fed_breaks, set_reflection, merged
   use sheath_model_quadrature, only: gauss_legendre_unit
   use sheath_model_steady_exterior, only: crossflow_exterior, exterior_of_layer, similarity_modes
   use sheath_model_mirror, only: magnetic_mirror
@@ -234,7 +234,7 @@ contains
     if (status /= SHEATH_OK) return
     m%linear_exterior = .false.
     if (present(reflection)) then
-      if (reflection%active()) m%reflection = reflection
+      call set_reflection(m, reflection)
     end if
     if (present(mirror)) m%mirror = mirror
     call joint_solve(m, start, e, result%layer, status, message)
@@ -515,7 +515,7 @@ contains
       extra = sqrt(b*b + thermal**2*(m%source%tail_temperature()/m%temp))
     end if
     ! The reflected wind is not smooth where the wall energy passes an entry of the reflection table.
-    extra = merged(extra, reflection_breaks(m, a, b))
+    extra = merged(merged(extra, reflection_breaks(m, a, b)), fed_breaks(m, a, b))
     ! Merge two sorted lists; keep the same breakpoints in both languages.
     n = max(0, ceiling(upper - b - 4))
     allocate (cuts(size(extra) + size(delta) + n))

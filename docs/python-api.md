@@ -871,7 +871,7 @@ for hour, point in zip(hours, points):
 
 | 項目 | 渡すもの |
 | --- | --- |
-| `reflection` | `WallReflection`。面に当たった電子のうち戻る割合の、交点とともに動く系での磁場方向のエネルギーに対する表 |
+| `reflection` | `WallReflection`。面に当たった電子のうち戻る割合の、面から見た磁場方向のエネルギーに対する表。電子は、面から見て当たったときと同じ速さで戻る（[動く交点での式](model/surface.md#surface-reflection)） |
 | `photo_kappa` | 光電子の法線方向の速さの $`\kappa`$。0 は Maxwell 分布、使うなら 2 より大きい値 |
 | `shadow` | `SurfaceShadow(zenith_deg, fraction)`。太陽天頂角 [°]（0〜90 で昇順）と、凹凸で日の当たらない割合（0 以上 1 未満）の表。`SurfaceShadow.smith(rms_slope_deg, zenith_deg=None)` は、斜面の傾きの rms [°] から表を作る（角を省くと 0〜89.5° の 180 点） |
 | `secondaries` | `CrossflowSecondaries`。`exterior="linear"` だけ |

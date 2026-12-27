@@ -170,11 +170,43 @@ program test_wall_reflection
   call solve_crossflow_sphere(wind, sphere, status, message, exterior='nonlinear', reflection=wall)
   if (status /= SHEATH_INVALID_ARGUMENT) error stop 'nonlinear sphere with reflection'
 
+  ! A layer that moves over the surface: outward it catches up with the slowest electrons sent back, and towards the
+  ! surface it takes them up faster than they struck it. The limit is the layer at rest.
+  block
+    real(dp), parameter :: climb(*) = [0.4_dp, 0.1_dp, -0.05_dp, -0.15_dp]
+    type(crossflow_reflection) :: moving
+    type(inner_layer) :: rest
+    slow = crossflow_reflection([0.0_dp, 2.0_dp, 5.0_dp, 30.0_dp], [0.7_dp, 0.4_dp, 0.3_dp, 0.2_dp])
+    do k = 1, 2
+      call solve_crossflow_layer(wind, rest, status, message, exterior='linear', reflection=slow)
+      if (status /= SHEATH_OK) error stop 'layer at rest'
+      do i = 1, size(climb)
+        moving = slow
+        if (k == 2) moving = crossflow_reflection([0.0_dp], [0.3_dp])
+        moving%approach_ev = 0.5_dp*te*climb(i)*abs(climb(i))
+        call solve_crossflow_layer(wind, s, status, message, exterior='linear', reflection=moving)
+        if (status /= SHEATH_OK) then
+          print *, climb(i), trim(message)
+          error stop 'moving layer'
+        end if
+        call check_moving(s, moving, climb(i))
+      end do
+    end do
+    do i = 1, 2
+      moving = slow
+      moving%approach_ev = 0.5_dp*te*1.e-10_dp*(3 - 2*i)
+      call solve_crossflow_layer(wind, s, status, message, exterior='linear', reflection=moving)
+      if (status /= SHEATH_OK) error stop 'slow layer'
+      if (abs(s%edge_potential_v - rest%edge_potential_v) > 1.e-3_dp) error stop 'limit of the layer at rest'
+    end do
+  end block
+
   ! A moving field-line contact over a reflecting surface: the edge rises, and the absorbed electrons still
   ! balance the ions and the escaping photoelectrons.
   block
     type(field_line_input) :: line
     type(field_line_contact) :: lit, back
+    real(dp), parameter :: place(*) = [-0.9_dp, -0.45_dp, 0.5_dp, 0.6_dp, 0.95_dp]
     line = field_line_input(1737.4e3_dp, 8.7e6_dp, 12._dp, 468.e3_dp, 1.58822518786716e13_dp)
     call solve_field_line_contact(line, -0.5_dp, lit, status, message)
     if (status /= SHEATH_OK) error stop 'field-line contact'
@@ -184,10 +216,22 @@ program test_wall_reflection
       print *, trim(message)
       error stop 'reflecting field-line contact'
     end if
-    if (back%edge_v < lit%edge_v + 0.5_dp) error stop 'edge of the reflecting contact'
+    if (back%edge_v < lit%edge_v + 0.3_dp) error stop 'edge of the reflecting contact'
     if (back%electron_flux_m2_s >= lit%electron_flux_m2_s) error stop 'absorbed electrons of the reflecting contact'
     if (abs(back%electron_flux_m2_s - back%escaping_flux_m2_s - back%ion_flux_m2_s) > 1.e-5_dp*back%ion_flux_m2_s) &
         error stop 'wall current of the reflecting contact'
+    ! Contacts that leave the surface fast, and that approach it with and without a valley.
+    line%reflection = crossflow_reflection([0.0_dp], [0.3_dp])
+    do i = 1, size(place)
+      call solve_field_line_contact(line, place(i), back, status, message, transition='poisson', cone_angle_deg=45.0_dp, &
+          side=-1)
+      if (status /= SHEATH_OK) then
+        print *, place(i), trim(message)
+        error stop 'contact in an oblique field'
+      end if
+      if (abs(back%electron_flux_m2_s - back%escaping_flux_m2_s - back%ion_flux_m2_s) > 1.e-5_dp*back%ion_flux_m2_s) &
+          error stop 'wall current in an oblique field'
+    end do
     line%reflection = crossflow_reflection([0.0_dp], [2.0_dp])
     call solve_field_line_contact(line, -0.5_dp, back, status, message)
     if (status /= SHEATH_INVALID_ARGUMENT) error stop 'invalid surface reflection'
@@ -296,4 +340,84 @@ contains
       end if
     end do
   end subroutine check_layer
+
+  !> A layer that moves outward over the surface at the speed climb: each speed p at the wall is followed back through
+  !! the returns from there, in which the electron struck at p + 2 climb, to the edge or to its emission.
+  subroutine check_moving(layer, law, climb)
+    type(inner_layer), intent(in) :: layer
+    type(crossflow_reflection), intent(in) :: law
+    real(dp), intent(in) :: climb
+    integer, parameter :: steps = 40000
+    real(dp) :: a, b, tau, height, p, speed, share, g, v, h, density, flux, stress, wall, released, u, w, f
+    integer :: i, j
+    a = (layer%wall_potential_v - layer%minimum_potential_v)/te
+    b = sqrt(2*(layer%edge_potential_v - layer%minimum_potential_v)/te)
+    tau = tph/te
+    height = layer%escaping_flux_m2_s/(n*v0)*exp(a/tau)/tau
+    density = 0
+    flux = 0
+    stress = 0
+    wall = 0
+    released = 0
+    h = 9.0_dp/steps
+    do i = 1, steps
+      p = h*(i - 0.5_dp)
+      speed = p
+      share = 1
+      g = 0
+      do
+        g = g + share*height*exp(-0.5_dp*speed**2/tau)
+        share = share*law%at(0.5_dp*te*(speed + climb)**2)
+        speed = speed + 2*climb
+        if (speed <= 0 .or. share < 1.e-12_dp) exit
+        if (speed**2 <= 2*a) cycle
+        g = g + share*arriving(layer, sqrt(b*b + speed**2 - 2*a))
+        exit
+      end do
+      if (p**2 > 2*a) then
+        v = sqrt(b*b + p*p - 2*a)
+        density = density + h*g*p/v
+        flux = flux + h*g*p
+        stress = stress + h*g*p*v
+        wall = wall + h*g
+        released = released + h*p*height*exp(-0.5_dp*p**2/tau)
+      else
+        wall = wall + 2*h*g
+      end if
+    end do
+    if (abs((flux - released) - layer%reflected_flux_m2_s/(n*v0)) > 1.e-3_dp*flux) error stop 'flux sent back'
+    do j = 1, size(layer%inward_speed_mps)
+      u = layer%inward_speed_mps(j)/v0
+      w = layer%speed_weights_mps(j)/v0
+      f = layer%inward_vdf_s_m4(j)*v0/n
+      density = density + merge(1, 2, u > b)*w*f
+      stress = stress + merge(1, 2, u > b)*w*u*u*f
+      if (.not. u > b) cycle
+      flux = flux - w*u*f
+      wall = wall + w*u*f/sqrt(2*a + u*u - b*b)
+    end do
+    print '(a,f6.2,1x,a,2f9.4,4es10.2)', ' moving', climb, layer%branch, layer%edge_potential_v, layer%wall_potential_v, &
+        density - 1, flux + d, stress - (1 + d*d) - layer%edge_potential_v/te, wall*n/layer%electron_density_m3(1) - 1
+    if (abs(density - 1) > 1.e-3_dp) error stop 'neutrality of the moving layer'
+    if (abs(flux + d) > 1.e-3_dp*d) error stop 'wall current of the moving layer'
+    if (abs(stress - (1 + d*d) - layer%edge_potential_v/te) > 1.e-3_dp) error stop 'pressure of the moving layer'
+    if (abs(wall*n/layer%electron_density_m3(1) - 1) > 3.e-3_dp) error stop 'density at the wall of the moving layer'
+  end subroutine check_moving
+
+  !> Incident distribution at the speed u, by its logarithm between the nodes.
+  real(dp) function arriving(layer, u) result(f)
+    type(inner_layer), intent(in) :: layer
+    real(dp), intent(in) :: u
+    real(dp) :: t
+    integer :: i, last
+    last = size(layer%inward_speed_mps)
+    f = 0
+    if (u*v0 >= layer%inward_speed_mps(last)) return
+    i = max(1, count(layer%inward_speed_mps <= u*v0))
+    associate (x => layer%inward_speed_mps(i:i + 1), y => layer%inward_vdf_s_m4(i:i + 1)*v0/n)
+      if (.not. minval(y) > 0) return
+      t = (u*v0 - x(1))/(x(2) - x(1))
+      f = exp((1 - t)*log(y(1)) + t*log(y(2)))
+    end associate
+  end function arriving
 end program test_wall_reflection

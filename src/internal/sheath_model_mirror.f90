@@ -25,6 +25,7 @@ module sheath_model_mirror
     procedure :: valid
     procedure :: active
     procedure :: held
+    procedure :: band
     procedure :: released
   end type magnetic_mirror
 
@@ -65,19 +66,52 @@ contains
     slope = self%raised*slope/size(self%ratio)
   end subroutine held
 
+  !> Share of the same electrons with low < x < high, where low = 0 includes those on lines of ratio one, and their mean
+  !! x. dshare and dmean are the derivatives with respect to low and high. Energies in eV.
+  pure subroutine band(self, low, high, temp, share, mean, dshare, dmean)
+    class(magnetic_mirror), intent(in) :: self
+    real(dp), intent(in) :: low, high, temp
+    real(dp), intent(out) :: share, mean, dshare(2), dmean(2)
+    real(dp) :: scale, above, density
+    integer :: i
+    call self%held(high, temp, above, density)
+    share = 1 - above
+    dshare = [0.0_dp, -density]
+    if (low > 0) then
+      call self%held(low, temp, above, density)
+      share = share - (1 - above)
+      dshare(1) = density
+    end if
+    mean = low
+    dmean = 0
+    if (high > 1.e100_dp .or. .not. share > 0) return
+    mean = 0
+    do i = 1, size(self%ratio)
+      scale = (self%ratio(i) - 1)*temp
+      if (.not. scale > 0) cycle
+      mean = mean + (low + scale)*exp(-low/scale) - (high + scale)*exp(-high/scale)
+    end do
+    ! The difference of nearly equal numbers has to stay within a narrow band.
+    mean = min(max(self%raised*mean/size(self%ratio)/share, low), high)
+    dmean = [-dshare(1)*(mean - low), dshare(2)*(high - mean)]/share
+  end subroutine band
+
   !> Of the electrons that a surface under a uniform field would send up with the energy W = energy, the share
   !! that comes through the mirror with x below reach > 0, and its derivative with respect to the reach. The energy at
-  !! the surface is taken linear in x between the ends of pieces, which is exact for a layer at rest.
-  pure subroutine released(self, reach, energy, share, slope)
+  !! the surface is taken linear in x between the ends of pieces, which is exact for a layer at rest. shift takes the
+  !! place of sqrt(A): it is negative for electrons that the surface sent up slower than they leave it now.
+  pure subroutine released(self, reach, energy, share, slope, shift)
     class(magnetic_mirror), intent(in) :: self
     real(dp), intent(in) :: reach, energy
     real(dp), intent(out) :: share, slope
+    real(dp), intent(in), optional :: shift
     real(dp), parameter :: pieces(*) = [0.0625_dp, 0.25_dp, 1.0_dp]
     ! The surface energy bends little over a reach below this fraction of W, and one piece is enough.
     real(dp), parameter :: straight = 0.05_dp
     real(dp) :: rise, root, wide, gain, k(2), tail(2), x(2), mean
     integer :: i, j
     root = sqrt(self%approach_ev)
+    if (present(shift)) root = shift
     ! Scale of the tail: that of its logarithm for a Maxwellian, else kappa T plus the energy.
     wide = self%temperature_ev
     if (self%kappa > 0) wide = self%kappa*self%temperature_ev + (sqrt(energy) + root)**2

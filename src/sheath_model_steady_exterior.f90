@@ -16,7 +16,8 @@ module sheath_model_steady_exterior
   use sheath_model_status, only: SHEATH_OK, SHEATH_INVALID_ARGUMENT, SHEATH_NUMERICAL_FAILURE, &
       SHEATH_NO_PHYSICAL_SOLUTION
   use sheath_model_reservoir, only: fixed_reservoir_input
-  use sheath_model_valley, only: inner_layer, valley_model, fit_valley, incident, emitted_vdf, crossflow_secondaries
+  use sheath_model_valley, only: inner_layer, valley_model, fit_valley, incident, emitted_vdf, crossflow_secondaries, &
+      sent_back, shifted_speed, merged
   use sheath_model_quadrature, only: gauss_legendre_unit
   implicit none
   private
@@ -24,7 +25,7 @@ module sheath_model_steady_exterior
   ! The discretization, for tests of the moments at given knot potentials.
   public :: similarity, similarity_setup, similarity_moments, similarity_fit, cell_step
   ! Shared internally with the layer that is solved together with its exterior.
-  public :: population, critical, first_minimum, emission_cuts, side, insert_cuts, solve_positive
+  public :: population, critical, first_minimum, emission_cuts, side, insert_cuts, solve_positive, leaving_speed
 
   !> Similarity profile of the exterior. speed_mps are the knots of height over elapsed time, from the edge
   !! (zero) to the undisturbed wind, and potential_v the potential there relative to the wind; between knots it
@@ -307,7 +308,9 @@ contains
 
   !> Distribution at knot lev0 and speed y0, followed backwards in time through every reflection at the wall. An
   !! orbit that reaches the edge left the wall: it carries the emission there and the reflected fraction of the
-  !! electrons that struck the wall with the same speed, which are followed on. With dy and dg, the derivatives
+  !! electrons that struck the wall with the same speed in the frame of the surface, which are followed on. Under a layer
+  !! that moves towards the surface these may have been too slow to come from the edge: they had turned in the layer and
+  !! left the wall before, at that speed. With dy and dg, the derivatives
   !! with respect to the starting speed and to the slopes of the cells. ok is false where the orbit is not
   !! resolved.
   subroutine population(s, g, y0, lev0, f, ok, dy, dg)
@@ -320,11 +323,15 @@ contains
     integer, parameter :: bounces = 200
     real(dp), parameter :: negligible = 1.e-14_dp
     real(dp) :: y, label, part, energy, source(1), slope(1), share, dshare, r, dr, h, ds, dlabel, ty, py
-    real(dp) :: t(s%n), tangent(s%n), pg(s%n)
+    real(dp) :: t(s%n), tangent(s%n), pg(s%n), speed, rate
     integer :: lev, origin, k
     logical :: want
     if (s%m%mirror%active()) then
-      call mirrored(s, g, y0, lev0, f, ok, dy, dg)
+      if (s%m%climb /= 0) then
+        call scattered(s, g, y0, lev0, f, ok, dy, dg)
+      else
+        call mirrored(s, g, y0, lev0, f, ok, dy, dg)
+      end if
       return
     end if
     want = present(dy) .and. present(dg)
@@ -362,28 +369,51 @@ contains
         return
       end if
       energy = s%a + 0.5_dp*(label**2 - s%b**2)
-      if (want) then
-        part = emitted_vdf(s%m, energy, ds)
-        f = f + share*part
-        dy = dy + py*part + share*ds*label*ty
-        dg = dg + pg*part + share*ds*label*t
+      speed = label
+      do
+        ! t and ty are the derivatives of speed here, whose square over two differs from the energy by a constant.
+        if (want) then
+          part = emitted_vdf(s%m, energy, ds)
+          f = f + share*part
+          dy = dy + py*part + share*ds*speed*ty
+          dg = dg + pg*part + share*ds*speed*t
+        else
+          f = f + share*emitted_vdf(s%m, energy)
+        end if
+        ok = .true.
+        if (.not. s%m%reflection%active()) return
+        r = sent_back(s%m, energy)
+        if (share*r < negligible) return
+        if (want) then
+          h = 1.e-4_dp*max(1.0_dp, energy)
+          dr = (sent_back(s%m, energy + h) - sent_back(s%m, energy - h))/(2*h)
+          dshare = share*dr*speed
+          py = r*py + dshare*ty
+          pg = r*pg + dshare*t
+        end if
+        share = share*r
+        if (s%m%climb == 0) exit
+        ! On to the speed at the wall with which it had struck.
+        rate = speed/sqrt(2*energy)
+        speed = sqrt(2*energy) + 2*s%m%climb
+        if (.not. speed > 0) return
+        if (want) then
+          t = rate*t
+          ty = rate*ty
+        end if
+        energy = 0.5_dp*speed**2
+        if (energy > s%a) exit
+      end do
+      if (s%m%climb == 0) then
+        ! The electron came in with the speed it left with.
+        y = label
       else
-        f = f + share*emitted_vdf(s%m, energy)
+        y = sqrt(s%b**2 + 2*(energy - s%a))
+        if (want) then
+          t = speed/y*t
+          ty = speed/y*ty
+        end if
       end if
-      ok = .true.
-      if (.not. s%m%reflection%active()) return
-      r = s%m%reflection%at(s%m%temp*energy)
-      if (share*r < negligible) return
-      if (want) then
-        h = 1.e-4_dp*max(1.0_dp, energy)
-        dr = (s%m%reflection%at(s%m%temp*(energy + h)) - s%m%reflection%at(s%m%temp*(energy - h)))/(2*h)
-        dshare = share*dr*label
-        py = r*py + dshare*ty
-        pg = r*pg + dshare*t
-      end if
-      share = share*r
-      ! The electron came in with the speed it left with.
-      y = label
       lev = 0
       ok = .false.
     end do
@@ -516,6 +546,169 @@ contains
     end subroutine sent_up
   end subroutine mirrored
 
+  !> The same where the layer moves over the surface as well. The mirror returns an electron with the speed it came with,
+  !! the wall with another one. The orbits of the two part at every visit to the edge, and each is followed on for the
+  !! band of x that takes it. The change of speed at the wall depends on x: the electrons of a band that come from the
+  !! edge are followed with its mean x. Those that had turned in the layer are integrated over x (released).
+  subroutine scattered(s, g, y0, lev0, f, ok, dy, dg)
+    type(similarity), intent(in) :: s
+    real(dp), intent(in) :: g(:), y0
+    integer, intent(in) :: lev0
+    real(dp), intent(out) :: f
+    logical, intent(out) :: ok
+    real(dp), intent(out), optional :: dy, dg(:)
+    integer, parameter :: visits = 200
+    ! Smaller parts of the distribution are not followed.
+    real(dp), parameter :: negligible = 1.e-8_dp
+    real(dp), dimension(0:s%n) :: total, way, still
+    real(dp) :: root, back, lost
+    logical :: want
+    want = present(dy) .and. present(dg)
+    f = 0
+    ok = .true.
+    total = 0
+    ! Derivatives of the current speed with respect to y0 and to the slopes.
+    way = 0
+    way(0) = 1
+    still = 0
+    back = s%m%reflection%at(0.0_dp)
+    root = s%m%climb*sqrt(0.5_dp*s%m%temp)
+    ! Of the electrons that leave the wall of a layer moving towards the surface, those slower than this at the minimum
+    ! (energy) had not come from the edge.
+    lost = 0
+    if (s%m%climb < 0) lost = 2*s%m%climb*(s%m%climb - sqrt(2*s%a))
+    call follow(y0, lev0, way, 1.0_dp, 0.0_dp, still, huge(1.0_dp), still)
+    if (.not. want) return
+    dy = total(0)
+    dg = total(1:)
+
+  contains
+
+    !> The electrons with from < x < high that pass the knot lev1 with the speed y1, of which share comes back.
+    recursive subroutine follow(y1, lev1, way1, share, from, dfrom, high, dhigh)
+      real(dp), intent(in) :: y1, way1(0:), share, from, dfrom(0:), high, dhigh(0:)
+      integer, intent(in) :: lev1
+      real(dp), dimension(0:s%n) :: way, dlow, dnow, dtop, dcut, dturn
+      real(dp) :: y, label, dlabel, tangent(s%n), source(1), slope(1), low, now, top, cut, turn, energy, mass, mean, p
+      real(dp) :: dmass(2), dmean(2), fed
+      integer :: k, j, lev, origin
+      y = y1
+      lev = lev1
+      way = way1
+      low = from
+      dlow = dfrom
+      do k = 1, visits
+        if (want) then
+          call trace(s, g, y, lev, origin, label, dlabel, tangent)
+          way = dlabel*way
+          way(1:) = way(1:) + tangent
+        else
+          call trace(s, g, y, lev, origin, label)
+        end if
+        if (origin == 0) exit
+        if (origin == 1) then
+          call incident(s%m, [label], source, slope)
+          call s%m%mirror%band(low*s%m%temp, min(high*s%m%temp, huge(1.0_dp)), s%m%temp, mass, mean, dmass, dmean)
+          f = f + share*mass*source(1)
+          if (want) total = total + share*(source(1)*s%m%temp*(dmass(1)*dlow + dmass(2)*dhigh) + mass*slope(1)*way)
+          return
+        end if
+        now = max(0.5_dp*(label**2 - s%b**2), tiny(1.0_dp))
+        dnow = label*way
+        energy = s%a + now
+        if (now > low) then
+          top = min(high, now)
+          dtop = merge(dnow, dhigh, now < high)
+          call sent_up(share, energy, dnow, low, dlow, top, dtop, 0)
+          cut = top
+          dcut = dtop
+          if (s%m%climb < 0) then
+            ! x above turn: the electron had turned in the layer j times.
+            turn = max(low, now - lost)
+            dturn = merge(dnow, dlow, now - lost > low)
+            fed = share
+            do j = 1, visits
+              fed = fed*back
+              if (fed < negligible) exit
+              if (energy - 2*(j*s%m%climb)**2 < top) then
+                top = energy - 2*(j*s%m%climb)**2
+                dtop = dnow
+              end if
+              if (.not. top > turn) exit
+              call sent_up(fed, energy, dnow, turn, dturn, top, dtop, j)
+            end do
+            if (now - lost < cut) then
+              cut = now - lost
+              dcut = dnow
+            end if
+          end if
+          mass = 0
+          if (cut > low) call s%m%mirror%band(low*s%m%temp, cut*s%m%temp, s%m%temp, mass, mean, dmass, dmean)
+          if (share*back*mass > negligible) then
+            mean = mean/s%m%temp
+            p = sqrt(2*(energy - mean))
+            y = sqrt(label**2 + 4*s%m%climb*(p + s%m%climb))
+            call follow(y, 0, (dnow + 2*s%m%climb*(dnow - dmean(1)*dlow - dmean(2)*dcut)/p)/y, share*back, low, dlow, &
+                cut, dcut)
+            if (.not. ok) return
+          end if
+          if (now >= high) return
+          low = now
+          dlow = dnow
+        end if
+        ! The mirror returns the others with the speed they came with. The slowest turn many times between the mirror and a
+        ! fall of the exterior and carry nearly the same value, as above a valley (trace).
+        y = label
+        lev = 0
+        if (g(1) < 0 .and. y < slowest*abs(g(1))) then
+          y = slowest*abs(g(1))
+          way = 0
+        end if
+      end do
+      ok = .false.
+    end subroutine follow
+
+    !> Add the electrons with low < x < top that the wall emitted and that leave it now with energy (x = 0) after they
+    !! had been sent back j times, of which share comes through.
+    subroutine sent_up(share, energy, denergy, low, dlow, top, dtop, j)
+      real(dp), intent(in) :: share, energy, denergy(0:), low, dlow(0:), top, dtop(0:)
+      integer, intent(in) :: j
+      real(dp) :: part, dpart, some, more, dsome, unused, first, h, wall
+      wall = energy
+      if (j > 0) wall = 0.5_dp*(sqrt(2*energy) + 2*j*s%m%climb)**2
+      part = emitted_vdf(s%m, wall, dpart)
+      if (.not. part > 0) return
+      call through(top, energy, j, some, dsome)
+      first = 0
+      if (low > 0) call through(low, energy, j, first, unused)
+      f = f + share*part*(some - first)
+      if (.not. want) return
+      total = total + share*part*dsome*dtop
+      if (low > 0) total = total - share*part*unused*dlow
+      h = 1.e-4_dp*energy
+      call through(top, energy + h, j, more, dsome)
+      if (low > 0) then
+        call through(low, energy + h, j, dsome, unused)
+        more = more - dsome
+      end if
+      if (j > 0) dpart = dpart*sqrt(wall/energy)
+      total = total + share*(dpart*(some - first) + part*(more - (some - first))/h)*denergy
+    end subroutine sent_up
+
+    !> Share released with x below reach, and its derivative.
+    subroutine through(reach, energy, level, value, slope)
+      real(dp), intent(in) :: reach, energy
+      integer, intent(in) :: level
+      real(dp), intent(out) :: value, slope
+      if (level == 0) then
+        call s%m%mirror%released(reach*s%m%temp, energy*s%m%temp, value, slope)
+      else
+        call s%m%mirror%released(reach*s%m%temp, energy*s%m%temp, value, slope, 2*level*root)
+      end if
+      slope = slope*s%m%temp
+    end subroutine through
+  end subroutine scattered
+
   !> Speeds y at the knots from..to of the orbit that passes knot from with speed y0 (upwards if to > from),
   !! and their derivatives with respect to the slopes of the cells. Zero from the knot where the orbit turns.
   !! In a flat cell the orbit comes to rest without passing it, and the electrons at rest at the end of the cell
@@ -613,6 +806,24 @@ contains
       dcuts(k, :, 1) = -t
     end do
   end subroutine emission_cuts
+
+  !> Speed with which the electrons leave the edge again that arrive there with speed, and its derivative with respect to
+  !! it. Zero where they stay in the layer. A valley and a mirror return them with the speed they had, a wall under a
+  !! moving layer does not.
+  pure subroutine leaving_speed(s, speed, leaving, rate)
+    type(similarity), intent(in) :: s
+    real(dp), intent(in) :: speed
+    real(dp), intent(out) :: leaving, rate
+    real(dp) :: p
+    leaving = speed
+    rate = 1
+    if (s%m%climb == 0 .or. speed <= s%b .or. s%m%mirror%active()) return
+    leaving = shifted_speed(s%a, s%b, speed, -2*s%m%climb)
+    rate = 0
+    if (.not. leaving > 0) return
+    p = sqrt(2*s%a + speed**2 - s%b**2)
+    rate = speed/p*(p - 2*s%m%climb)/leaving
+  end subroutine leaving_speed
 
   !> Merge the ordered, nonzero launch cuts into the orbit panels.
   !! Unlike a boundary of origin, a bin edge needs no geometric
@@ -815,13 +1026,13 @@ contains
     returns = s%m%reflection%active() .or. s%m%mirror%active()
     if ((returns .or. s%b > 0) .and. s%low > 0) then
       if (near_down(0) > tiny(1.0_dp)) then
-        call emission_cuts(s, g, near_down(0), image(:, :, 1), dimage(:, :, :, 1), dnear_down(0, :))
+        call follow_image(near_down(0), dnear_down(0, :), 1)
       else if (down(0) > tiny(1.0_dp)) then
-        call emission_cuts(s, g, down(0), image(:, :, 1), dimage(:, :, :, 1), ddown(0, :))
+        call follow_image(down(0), ddown(0, :), 1)
       end if
       do j = 2, images
         if (image(0, 2, j - 1) <= tiny(1.0_dp)) exit
-        call emission_cuts(s, g, image(0, 2, j - 1), image(:, :, j), dimage(:, :, :, j), dimage(0, :, 2, j - 1))
+        call follow_image(image(0, 2, j - 1), dimage(0, :, 2, j - 1), j)
       end do
     end if
     call gauss_legendre_unit(order, abscissae, weights)
@@ -864,6 +1075,15 @@ contains
     if (present(returned)) returned = merge(0.0_dp, down(0), down(0) <= tiny(1.0_dp))
 
   contains
+
+    !> The image j: where the electrons that arrive at the edge with speed are found after their return from the layer.
+    subroutine follow_image(speed, dspeed, j)
+      real(dp), intent(in) :: speed, dspeed(:)
+      integer, intent(in) :: j
+      real(dp) :: leaving, rate
+      call leaving_speed(s, speed, leaving, rate)
+      if (leaving > tiny(1.0_dp)) call emission_cuts(s, g, leaving, image(:, :, j), dimage(:, :, :, j), rate*dspeed)
+    end subroutine follow_image
 
     subroutine at_knot(i, fine_orbits)
       integer, intent(in) :: i
@@ -1063,6 +1283,8 @@ contains
     s%xi = xi
     ratio = max(1.0_dp, 2*sqrt(m%source%energy_scale()/m%temp))
     s%launch = m%source%edge_speeds(m%temp, s%a, s%b)
+    ! Under a layer that moves towards the surface the slowest electrons from the edge leave the wall faster.
+    if (m%climb < 0) s%launch = merged(s%launch, [shifted_speed(s%a, s%b, s%b, -2*m%climb)])
     s%tail_out = [0.0_dp, fine, 0.05_dp, 0.12_dp, 0.25_dp, 0.5_dp, 0.8_dp, 1.2_dp, 1.7_dp, 2.3_dp, 3.0_dp, 4.0_dp, &
         5.5_dp, 7.5_dp, 10.0_dp]*ratio
     ! Incoming speeds up to the fastest wind electrons at the last knot, in panels no wider than the narrowest

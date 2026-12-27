@@ -43,7 +43,8 @@ class WallReflection:
 
     fraction is tabulated against the normal energy at the wall, energy_ev. Between the entries it is a
     monotone cubic with zero slope at both ends; outside them it keeps the end values. One entry is a
-    constant fraction. The returned electrons cross the layer outward at the speeds they came in with.
+    constant fraction. The returned electrons cross the layer outward at the speeds they came in with. Where
+    the layer moves over the surface (FieldLineWind), that holds in the frame of the surface.
 
     The absorbed electrons still have to carry the ion flux and the escaping emission: when the wall
     returns more than the difference between the electron and ion fluxes onto it, no steady layer exists.

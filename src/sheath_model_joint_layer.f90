@@ -14,8 +14,9 @@ module sheath_model_joint_layer
   use sheath_model_ions, only: polytropic_ion_action, polytropic_ion_density_ratio
   use sheath_model_quadrature, only: gauss_legendre_unit
   use sheath_model_steady_exterior, only: similarity, similarity_setup, similarity_moments, population, critical, first_minimum, &
-      emission_cuts, side, insert_cuts, solve_positive
-  use sheath_model_valley, only: valley_model, inner_layer, panels, emitted_vdf
+      emission_cuts, side, insert_cuts, solve_positive, leaving_speed
+  use sheath_model_valley, only: valley_model, inner_layer, panels, emitted_vdf, panel_values, turned_breaks, &
+      turned_electrons
   implicit none
   private
   public :: joint_state, joint_solve, joint_modes, joint_potential, joint_knots
@@ -142,7 +143,7 @@ contains
     logical, intent(out) :: ok
     integer, parameter :: images = 4
     real(dp) :: g(s%n), down(0:s%n), far(0:s%n), beyond, ddown(0:s%n, s%n), cut(0:s%n, 2), dcut(0:s%n, s%n, 2), image(2, images)
-    real(dp) :: breaks(2), none(0, 2), pressure, at_minimum, action, rest, end_in, end_out, below, excess
+    real(dp) :: breaks(2), none(0, 2), pressure, at_minimum, action, rest, end_in, end_out, below, excess, rate
     real(dp), allocatable :: edges(:), dedges(:, :)
     integer :: lo, hi, j, nb
     logical :: ion_ok, mirrored
@@ -164,12 +165,12 @@ contains
       end if
       if (down(0) > 1.e-11_dp) then
         e%limit = down(0)
-        image(1, 1) = e%limit
+        call leaving_speed(s, e%limit, image(1, 1), rate)
         do j = 1, images
           if (image(1, j) <= 0) exit
           call emission_cuts(s, g, image(1, j), cut, dcut)
           image(2, j) = cut(0, 2)
-          if (j < images) image(1, j + 1) = cut(0, 2)
+          if (j < images) call leaving_speed(s, cut(0, 2), image(1, j + 1), rate)
         end do
       end if
     end if
@@ -218,9 +219,14 @@ contains
         if (e%q(j) < e%b) cycle
         e%foot(j) = emitted_vdf(m, e%a + 0.5_dp*(e%q(j)**2 - e%b**2))
         if (.not. m%reflection%active()) cycle
-        call population(s, g, e%q(j), 0, below, ok)
+        if (m%climb /= 0) then
+          call sent_back_below(e%q(j), below, ok)
+        else
+          call population(s, g, e%q(j), 0, below, ok)
+          below = m%reflection%at(0.0_dp)*below
+        end if
         if (.not. ok) return
-        e%foot(j) = e%foot(j) + m%reflection%at(0.0_dp)*below
+        e%foot(j) = e%foot(j) + below
       end do
     end if
     associate (fi => e%wu*e%incoming, fo => e%wq*e%outgoing, ff => e%wq*e%foot, u => e%u, q => e%q, b => e%b)
@@ -254,6 +260,31 @@ contains
       end if
     end associate
     ok = all(ieee_is_finite(rows))
+
+  contains
+
+    !> Below the mirror, the electrons that leave with the speed q at the edge after the wall of a moving layer has sent
+    !! them back. They struck the wall with another speed, or had turned in the layer and left it before.
+    subroutine sent_back_below(q, value, ok)
+      real(dp), intent(in) :: q
+      real(dp), intent(out) :: value
+      logical, intent(out) :: ok
+      real(dp), parameter :: negligible = 1.e-10_dp
+      real(dp) :: share, speed, arriving
+      ok = .true.
+      value = 0
+      share = 1
+      speed = sqrt(2*e%a + q**2 - e%b**2)
+      do
+        share = share*m%reflection%at(0.0_dp)
+        speed = speed + 2*m%climb
+        if (.not. speed > 0 .or. share < negligible) return
+        if (speed**2 > 2*e%a) exit
+        value = value + share*emitted_vdf(m, 0.5_dp*speed**2)
+      end do
+      call population(s, g, sqrt(e%b**2 + speed**2 - 2*e%a), 0, arriving, ok)
+      value = value + share*arriving
+    end subroutine sent_back_below
   end subroutine joint_moments
 
   !> The floating layer of m and the exterior above it. start is the layer of the same contact over an absorbing wall
@@ -944,7 +975,8 @@ contains
     real(dp) :: h(0:n), c(0:n), low(0:n), high(0:n), square(0:n), electrons(0:n), emission(0:n), root(0:n), z(0:n)
     real(dp) :: x(sub), w(sub), node(order), wn(order), bary(order), x32(32), w32(32)
     real(dp) :: phi(0:size(e%drop)), length, field, top, total, wall, offset, unresolved, negligible, psi(2), lift
-    real(dp), allocatable :: height(:), potential(:), e_field(:), density(:), emitted(:), released(:)
+    real(dp), allocatable :: height(:), potential(:), e_field(:), density(:), emitted(:), released(:), breaks(:)
+    type(panel_values) :: incoming
     integer :: i, j, last
     logical :: wall_side
 
@@ -958,6 +990,10 @@ contains
     call gauss_legendre_unit(32, x32, w32)
     call gauss_legendre_unit(order, node, wn)
     bary = [((-1.0_dp)**(j - 1)*sqrt(wn(j)*node(j)*(1 - node(j))), j=1, order)]
+    if (m%climb /= 0) then
+      incoming = panel_values(e%u_edges, e%incoming, node, bary)
+      breaks = turned_breaks(m, e%a)
+    end if
     phi = joint_potential(e)
     length = sqrt(eps0*m%temp/(qe*m%n0))
     field = m%temp/length
@@ -1097,6 +1133,8 @@ contains
     associate (flux => e%wu*e%u*e%incoming*m%n0*m%v0, u => e%u)
       if (m%reflection%active()) result%reflected_flux_m2_s = sum(flux*m%reflection%at(m%temp*(e%a + 0.5_dp*(u**2 - e%b**2))), &
           mask=u > e%b)
+      ! What leaves over a moving surface less the emission.
+      if (m%climb /= 0) result%reflected_flux_m2_s = sum(e%wq*e%q*(e%outgoing - released), mask=e%q > e%b)*m%n0*m%v0
       result%returned_flux_m2_s = sum(flux, mask=u < e%limit)
     end associate
     if (m%mirror%active()) then
@@ -1181,14 +1219,15 @@ contains
       real(dp), intent(in) :: psi
       real(dp), intent(out) :: electrons
       real(dp), intent(out), optional :: emission
-      real(dp) :: cut, outgoing, turned
+      real(dp) :: cut, outgoing, turned, held
       ! On the wall side of a valley only the electrons that pass it (faster than b at the edge) come from the edge.
       cut = merge(e%b, sqrt(max(0.0_dp, -2*psi)), wall_side)
       turned = 0
-      if (wall_side) call trapped(0.5_dp*e%b**2 + psi, turned)
+      held = 0
+      if (wall_side) call trapped(0.5_dp*e%b**2 + psi, turned, held)
       call crossing(e%u_edges, e%incoming, psi, cut, electrons)
       call crossing(e%q_edges, e%foot, psi, cut, outgoing)
-      electrons = electrons + outgoing + turned
+      electrons = electrons + outgoing + turned + held
       if (.not. present(emission)) return
       call crossing(e%q_edges, released, psi, max(cut, e%b), emission)
       emission = emission + turned
@@ -1227,14 +1266,20 @@ contains
     end subroutine crossing
 
     !> Density of the emitted electrons that turn before the minimum, y above it. The wall returns its share of them each
-    !! time they come back, as it does with the electrons that come from above.
-    subroutine trapped(y, value)
+    !! time they come back, as it does with the electrons that come from above. In a layer that moves outward over the
+    !! surface it holds some of these as well.
+    subroutine trapped(y, value, held)
       real(dp), intent(in) :: y
-      real(dp), intent(out) :: value
+      real(dp), intent(out) :: value, held
       real(dp) :: from, to, energy, cut, p
       integer :: k, l, count
       value = 0
+      held = 0
       cut = max(0.0_dp, e%a - y)
+      if (m%climb /= 0) then
+        call turned_electrons(m, e%a, e%b, incoming, breaks, cut, node, wn, value, held, p)
+        return
+      end if
       count = 0
       if (m%source%binned) count = size(m%source%edges)
       from = 0
