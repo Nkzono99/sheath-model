@@ -13,11 +13,15 @@ contains
   !> Density, inward flux and stress at the height over time height. tph is the temperature of the photoelectrons in that
   !! of the electrons. An orbit is integrated backwards in small steps until it reaches the edge or the wind. What came
   !! to the edge before depends on the speed there alone: a table holds where these orbits come from.
-  subroutine orbits(m, ratio, phi, xi, a, b, back, climb, emission, tph, height, n, flux, stress)
+  !! leaving, on request, is the distribution at the edge speeds q above b of all the electrons that the wall sends up,
+  !! before the mirror turns some of them.
+  subroutine orbits(m, ratio, phi, xi, a, b, back, climb, emission, tph, height, n, flux, stress, q, leaving)
     type(valley_model), intent(in) :: m
     real(dp), intent(in) :: ratio(:), phi(:), xi(:), a, b, back, climb, emission, tph, height
     real(dp), intent(out) :: n, flux, stress
-    integer, parameter :: panels = 4000, energies = 200, order = 3, entries = 12000
+    real(dp), intent(in), optional :: q(:)
+    real(dp), intent(out), optional :: leaving(:)
+    integer, parameter :: panels = 2500, energies = 100, order = 3, entries = 12000
     real(dp), parameter :: node(order) = 0.5_dp + [-0.5_dp, 0.0_dp, 0.5_dp]*sqrt(0.6_dp), &
         weight(order) = [5.0_dp, 8.0_dp, 5.0_dp]/18
     real(dp) :: lo, hi, y, w, value, across, wide, edge, far, before(0:entries), wind(0:entries)
@@ -55,8 +59,38 @@ contains
         end do
       end do
     end do
+    if (.not. present(q)) return
+    do i = 1, size(q)
+      leaving(i) = sent_up(sqrt(2*a + q(i)**2 - b*b))
+    end do
 
   contains
+
+    !> The electrons that leave the wall with the speed p: emitted, or returned after they had struck it with the speed
+    !! p + 2*climb. That one had come from the edge, or had left the wall before and turned in the layer.
+    real(dp) function sent_up(p) result(f)
+      real(dp), intent(in) :: p
+      real(dp) :: speed, share, across, wide, before_it, far
+      integer :: i, line
+      f = 0
+      share = 1
+      speed = p
+      do
+        f = f + share*emission/tph*exp(-0.5_dp*speed**2/tph)
+        share = back*share
+        speed = speed + 2*climb
+        if (speed <= 0 .or. share < 1.e-9_dp) return
+        if (speed**2 > 2*a) exit
+      end do
+      call trace(0.0_dp, sqrt(speed**2 - 2*a + b*b), before_it, far)
+      do i = 1, energies
+        across = 14*((i - 0.5_dp)/energies)**2
+        wide = 14*(2*i - 1)/real(energies, dp)**2/size(ratio)
+        do line = 1, size(ratio)
+          f = f + share*wide*electrons(before_it, far, across, ratio(line))
+        end do
+      end do
+    end function sent_up
 
     !> Backwards in time from the height x0 with the speed u0 towards the surface, d xi/ds = u + xi and du/ds = dphi/dxi:
     !! the speed at the edge, or that in the wind. The other one is negative.
@@ -166,7 +200,7 @@ program test_layer_orbits
   call contact(narrow, 283.0_dp, 12.0_dp, 3.0_dp, 2.2_dp, 0.1_dp, 0.0_dp, 'A', .false.)
   call contact(narrow, 283.0_dp, 5.0_dp, 6.0_dp, 2.2_dp, 0.0_dp, 0.0_dp, 'B', .false.)
   call contact(narrow, 283.0_dp, 12.0_dp, 3.0_dp, 2.2_dp, 0.3_dp, 0.3_dp, 'A', .false.)
-  call contact(narrow, 283.0_dp, 12.0_dp, 3.0_dp, 2.2_dp, 0.2_dp, -0.15_dp, 'B', .false.)
+  call contact(narrow, 283.0_dp, 5.0_dp, 5.0_dp, 2.2_dp, 0.1_dp, -0.15_dp, 'B', .false.)
   call contact(parallel, 283.0_dp, 12.0_dp, 3.0_dp, 2.2_dp, 0.2_dp, -0.15_dp, 'A', .false.)
   ! Cold photoelectrons leave as a dense beam, and no smooth exterior is neutral at the speeds just below it. The search
   ! needs the step here for winds of 64 to 76 km/s.
@@ -185,9 +219,9 @@ contains
     type(joint_state) :: e
     integer(i32) :: status
     character(256) :: message
-    real(dp) :: unit, passing, n, flux, stress, emission
+    real(dp) :: unit, passing, n, flux, stress, emission, leaving(5)
     real(dp), allocatable :: phi(:), xi(:)
-    integer :: k
+    integer :: k, at(5)
     wind%ion_density_m3 = 7.5e6_dp
     wind%ion_entry_speed_mps = speed*1.e3_dp
     wind%ion_temperature_ev = 10
@@ -216,13 +250,18 @@ contains
         error stop 'wall current'
     phi = joint_potential(e)
     xi = joint_knots(e)
+    at = [(minloc(abs(e%q - e%b - 0.4_dp*k), dim=1), k=1, 5)]
     do k = 1, 13, 6
-      call orbits(m, ratio, phi, xi, e%a, e%b, back, climb, emission/unit, photo_ev/m%temp, xi(k), n, flux, stress)
+      call orbits(m, ratio, phi, xi, e%a, e%b, back, climb, emission/unit, photo_ev/m%temp, xi(k), n, flux, stress, &
+          e%q(at), leaving)
       print '(a,f7.3,3es10.2)', '   orbits', xi(k), n - 1, flux - m%drift, phi(k) - (stress - m%far_stress)
       ! The orbits have the residuals of the solution, and errors of their own where a population begins between two
       ! speeds. A density off by up to d changes the flux at the height xi by 2 xi d at most (continuity).
       if (abs(n - 1) > e%density_error + 1.e-3_dp .or. abs(flux - m%drift) > 2*xi(k)*e%density_error + 1.e-3_dp .or. &
           abs(phi(k) - (stress - m%far_stress)) > e%pressure_error + 1.e-3_dp) error stop 'moments of the orbits'
     end do
+    ! The field vanishes at the minimum with these electrons below the mirror.
+    print '(a,5f9.5,es10.2)', '   sent up', leaving, maxval(abs(e%foot(at) - leaving))
+    if (any(abs(e%foot(at) - leaving) > 1.e-4_dp)) error stop 'electrons that the wall sends up'
   end subroutine contact
 end program test_layer_orbits
