@@ -1,0 +1,2353 @@
+
+<!doctype html>
+<html lang="ja" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="天体表面や粒子シミュレータの上端面のプラズマシースを解く Fortran ライブラリと Python パッケージ">
+      
+      
+      
+        <link rel="canonical" href="https://nkzono99.github.io/sheath-model/model/surface/">
+      
+      
+        <link rel="prev" href="../field-line/">
+      
+      
+        <link rel="next" href="../wake/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>面が電子を返すとき - sheath-model</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../stylesheets/sheath.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="blue-grey" data-md-color-accent="blue">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#面が電子を返すとき反射二次電子影磁気ミラー" class="md-skip">
+          コンテンツにスキップ
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="ヘッダー">
+    <a href="../.." title="sheath-model" class="md-header__button md-logo" aria-label="sheath-model" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            sheath-model
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              面が電子を返すとき
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="blue-grey" data-md-color-accent="blue"  aria-label="ダークモードへ"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="ダークモードへ" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="blue-grey" data-md-color-accent="light-blue"  aria-label="ライトモードへ"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="ライトモードへ" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="検索" placeholder="検索" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="検索">
+        
+        <button type="reset" class="md-search__icon md-icon" title="クリア" aria-label="クリア" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            検索を初期化
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/Nkzono99/sheath-model" title="リポジトリへ" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    Nkzono99/sheath-model
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="ナビゲーション" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="sheath-model" class="md-nav__button md-logo" aria-label="sheath-model" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    sheath-model
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/Nkzono99/sheath-model" title="リポジトリへ" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    Nkzono99/sheath-model
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ホーム
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    導入と最初の計算
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    物理モデル
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3" id="__nav_3_label" tabindex="">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    物理モデル
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_2" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../steady/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    横流れモデル（既定）
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3_2" id="__nav_3_2_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    横流れモデル（既定）
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../steady/inner-layer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    内層
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../steady/exterior/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    外側
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../steady/at-wall/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    壁電位を指定した解
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../steady/checks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    存在の検査と時間発展
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../steady/geometry/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    斜め磁場と三次元の幾何
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_3" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../rarefaction/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    希薄波モデル
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3_3" id="__nav_3_3_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    希薄波モデル
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../rarefaction/wave/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    希薄波
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../rarefaction/sheath/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    シースと壁電位
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../rarefaction/night/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    夜側の電子と空間電荷制限
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../diurnal/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    昼夜の切り替え
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../field-line/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    磁力線移流
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    面が電子を返すとき
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    面が電子を返すとき
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="目次">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      目次
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#返った電子は上の電位を風へ近づける" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        返った電子は、上の電位を風へ近づける
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#反射" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        反射
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#二次電子" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        二次電子
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#光電子の裾" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        光電子の裾
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#影" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        影
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#磁気ミラー" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        磁気ミラー
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#内層と外側を一緒に解く磁力線移流の-exteriornonlinear" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        内層と外側を一緒に解く（磁力線移流の exterior="nonlinear"）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#組み合わせられない計算" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        組み合わせられない計算
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../wake/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    後流の運動論と対向流
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_8" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../zhao/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Zhao モデル
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3_8" id="__nav_3_8_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Zhao モデル
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../zhao/background-electrons/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    背景電子
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../zhao/ions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    イオン流体
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../zhao/emission/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    放出電子
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../zhao/potential-types/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    電位の形（Type A / B / C）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../zhao/closures/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    閉じ方と未知数
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../zhao/admissibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    物理解の判定条件
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../zhao/upstream-band/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ドリフトのある A/C と上流の帯
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_9" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../fixed/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    遠方固定モデル
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3_9" id="__nav_3_9_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    遠方固定モデル
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fixed/populations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    入力と粒子集団
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fixed/branch-criterion/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    局所的な分岐判定
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fixed/binned-emission/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    bin スペクトルの連続再構成
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fixed/finite-column/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    有限箱
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fixed/presheath/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    外側領域付きモデル
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fixed/replacement/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    置換則
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fixed/branches/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    外側領域付きモデルの枝
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fixed/at-wall/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    壁電位を指定した解
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../limits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    適用範囲と限界
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../interpretation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    仮定と解釈
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../conventions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    共通の規約
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../coupling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    粒子シミュレータとの結合
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../numerics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    数値解法と検証
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    図と計算例
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    リファレンス
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    リファレンス
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../fortran-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fortran API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../python-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="目次">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      目次
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#返った電子は上の電位を風へ近づける" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        返った電子は、上の電位を風へ近づける
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#反射" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        反射
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#二次電子" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        二次電子
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#光電子の裾" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        光電子の裾
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#影" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        影
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#磁気ミラー" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        磁気ミラー
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#内層と外側を一緒に解く磁力線移流の-exteriornonlinear" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        内層と外側を一緒に解く（磁力線移流の exterior="nonlinear"）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#組み合わせられない計算" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        組み合わせられない計算
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="面が電子を返すとき反射二次電子影磁気ミラー">面が電子を返すとき：反射、二次電子、影、磁気ミラー<a class="headerlink" href="#面が電子を返すとき反射二次電子影磁気ミラー" title="Permanent link">&para;</a></h1>
+<p><a id="surface-conditions"></a></p>
+<p>横流れモデルと磁力線移流の面は、既定では <strong>届いた電子をすべて吸収し、光電子だけを放出する</strong> とします。実際の月面は、風の電子の一部を跳ね返し、二次電子を出し、凹凸で影を作ります。地殻磁場の上では、風の電子の一部が面に届く前に向きを変えます。この頁は、これらを加える選択肢の式と使い方、使える範囲をまとめます。どれも既定では使わず、指定しなければ結果は変わりません。</p>
+<table>
+<thead>
+<tr>
+<th>選択肢</th>
+<th>表すもの</th>
+<th>横流れモデル</th>
+<th>磁力線移流（<code>FieldLineWind</code> の項目）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="#surface-reflection">反射</a></td>
+<td>面に当たった電子のうち、面に対して同じ法線エネルギーで戻る割合</td>
+<td>引数 <code>reflection</code>。内層の Type A・C と、線形の外側の球・円板</td>
+<td><code>reflection</code></td>
+</tr>
+<tr>
+<td><a href="#surface-secondaries">二次電子</a></td>
+<td>吸収された風の電子がたたき出す遅い電子</td>
+<td>引数 <code>secondaries</code></td>
+<td><code>secondaries</code>。線形の外側だけ</td>
+</tr>
+<tr>
+<td><a href="#surface-photo-kappa">光電子の裾</a></td>
+<td>光電子の速さの <span class="arithmatex">\(\kappa\)</span> 分布</td>
+<td>放出を bin 源で渡す</td>
+<td><code>photo_kappa</code></td>
+</tr>
+<tr>
+<td><a href="#surface-shadow">影</a></td>
+<td>凹凸で日の当たらない部分</td>
+<td>なし</td>
+<td><code>shadow</code></td>
+</tr>
+<tr>
+<td><a href="#surface-mirror">磁気ミラー</a></td>
+<td>面へ向かって細くなる磁力線</td>
+<td>なし</td>
+<td><code>mirror</code>。昼の交点の、非線形の外側だけ</td>
+</tr>
+<tr>
+<td><a href="#surface-nonlinear">非線形の外側</a></td>
+<td>面と外側の間を何度も往復する電子</td>
+<td><code>exterior="nonlinear"</code>（<a href="../steady/exterior/#steady-nonlinear-exterior">横流れモデルの外側</a>）</td>
+<td><code>exterior="nonlinear"</code>。昼の交点だけ</td>
+</tr>
+</tbody>
+</table>
+<p><a href="../../python-api/#field-line">Python API</a> ／ <a href="../../fortran-api/#field-line">Fortran API</a> ／ <a href="../../numerics/#field-line-joint">解法と検査</a></p>
+<h2 id="返った電子は上の電位を風へ近づける">返った電子は、上の電位を風へ近づける<a class="headerlink" href="#返った電子は上の電位を風へ近づける" title="Permanent link">&para;</a></h2>
+<p>内層の上の電位は、電子の法線圧力の、風からの差で決まります（<a href="../steady/inner-layer/#steady-edge-condition">外側から来る条件</a> の関係 2）。</p>
+<div class="arithmatex">\[
+\Phi_d = \int v^2 \bigl(F_d - M\bigr)\,dv
+\]</div>
+<p>吸収する面の上では、面に当たった速い風の電子が外へ戻らず、その分の密度を遅い光電子が埋めます。遅い電子は、密度を埋めても圧力をわずかしか持たないので、端は風より負になります。風の電子が戻れば圧力も戻り、端は風の電位へ近づきます。戻す仕組みが反射でも、磁気ミラーでも、日の当たらない部分の深い負電位でも、この点は同じです。放出される電子が速いほど（光電子の裾）、端はやはり風へ近づきます。</p>
+<p>次は、風に垂直な磁場の下の太陽高度 20° の交点（<code>x_r = -0.342</code>）で、条件を 1 つずつ加えた結果です。風は 8.7 cm⁻³・12 eV・468 km/s、光電子は 2.2 eV・<span class="arithmatex">\(1.588 \times 10^{13}\)</span> m⁻² s⁻¹（天頂）で、型はどれも Type A です（<a href="https://github.com/Nkzono99/sheath-model/blob/main/examples/field_line_surface.py">examples/field_line_surface.py</a>。並列ビルドの 2 コアで 1〜2 分）。</p>
+<table>
+<thead>
+<tr>
+<th>面の条件</th>
+<th style="text-align: right;">壁 [V]</th>
+<th style="text-align: right;">谷 [V]</th>
+<th style="text-align: right;">端 [V]</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>既定（吸収する面、線形の外側）</td>
+<td style="text-align: right;">−5.14</td>
+<td style="text-align: right;">−5.63</td>
+<td style="text-align: right;">−4.40</td>
+</tr>
+<tr>
+<td>反射 0.2</td>
+<td style="text-align: right;">−4.06</td>
+<td style="text-align: right;">−4.88</td>
+<td style="text-align: right;">−3.90</td>
+</tr>
+<tr>
+<td>二次電子（最大収率 1.4、350 eV、3 eV）</td>
+<td style="text-align: right;">−4.46</td>
+<td style="text-align: right;">−5.48</td>
+<td style="text-align: right;">−4.36</td>
+</tr>
+<tr>
+<td>光電子の裾 <span class="arithmatex">\(\kappa = 3\)</span></td>
+<td style="text-align: right;">−2.91</td>
+<td style="text-align: right;">−3.55</td>
+<td style="text-align: right;">−2.98</td>
+</tr>
+<tr>
+<td>影（斜面の rms 20°。日の当たらない割合 0.22）</td>
+<td style="text-align: right;">−4.67</td>
+<td style="text-align: right;">−5.61</td>
+<td style="text-align: right;">−3.79</td>
+</tr>
+<tr>
+<td>既定の面、非線形の外側</td>
+<td style="text-align: right;">−5.02</td>
+<td style="text-align: right;">−5.47</td>
+<td style="text-align: right;">−4.03</td>
+</tr>
+<tr>
+<td>磁気ミラー（磁場の比 1、1.5、2）、非線形の外側</td>
+<td style="text-align: right;">−3.88</td>
+<td style="text-align: right;">−4.50</td>
+<td style="text-align: right;">−3.33</td>
+</tr>
+</tbody>
+</table>
+<p>影の行の壁と谷は日の当たる部分の値、端は面の平均です。線形の外側と非線形の外側は端が 0.4 V 違うので、選択肢の効き方は同じ外側どうしで比べてください。</p>
+<p><a id="surface-reflection"></a></p>
+<h2 id="反射">反射<a class="headerlink" href="#反射" title="Permanent link">&para;</a></h2>
+<p>面に当たった電子のうち割合 <span class="arithmatex">\(C\)</span> が、面に対して同じ法線エネルギーで外へ戻るとします（後方散乱）。面は電子の由来を区別しません。風の電子にも、内層や外側で向きを変えて戻ってきた光電子にも、同じ割合を掛けます。<span class="arithmatex">\(C\)</span> は、面での法線エネルギーの表 <code>WallReflection(energy_ev, fraction)</code> で与えます。エネルギーは 0 以上で昇順、割合は 0 以上 1 未満です。表の間は両端で傾き 0 の単調な 3 次式、表の外は端の値で、1 点だけの表は一定の割合です。</p>
+<p>横流れモデルの内層は、面に対して止まっています。<a href="../steady/inner-layer/#steady-edge">内層の記号</a> で、谷（Type C では壁）を越えて外へ出る側の分布に、項が 1 つ加わります。</p>
+<div class="arithmatex">\[
+F_d(v) = S(K) + C(K)\,F_d(-v) \quad (v &gt; b), \qquad K = a + \frac{v^2 - b^2}{2}
+\]</div>
+<p>中性・零電流・零電場・端の電位の条件は、この分布で同じ形のまま成り立ちます。面が出したあと谷を越えずに戻る電子は、返されてもまた谷の手前で戻るので、電流と電位を変えません。ただし面の近くにとどまる分、そこでの密度が <span class="arithmatex">\(1/(1 - C)\)</span> 倍になります。これは面の近くの電場を変えるので、谷のある層が成り立つかどうかにも効きます。</p>
+<p>磁力線移流の内層は、面に対して動きます。交点が磁場に沿って面から離れる向きの速さを <span class="arithmatex">\(w\)</span>（近づくなら負。上の式と同じく <span class="arithmatex">\(v_0\)</span> を単位とする）と置くと、面に <span class="arithmatex">\(p'\)</span> で当たった電子は、面から見れば <span class="arithmatex">\(p' - w\)</span> で当たって同じ速さで返され、交点の系では <span class="arithmatex">\(p = p' - 2w\)</span> で上がります。面での速さ <span class="arithmatex">\(p = \sqrt{2K}\)</span> で上がる電子は、<span class="arithmatex">\(p + 2w\)</span> で当たった電子なので、分布は次の式になります。<span class="arithmatex">\(C\)</span> は、面から見たエネルギーで引きます。</p>
+<div class="arithmatex">\[
+F_d(v) = S(K) + C\Bigl(\frac{(p + w)^2}{2}\Bigr)\,F_d(-v'), \qquad \frac{v'^2 - b^2}{2} = \frac{(p + 2w)^2}{2} - a
+\]</div>
+<p><span class="arithmatex">\(p + 2w\)</span> が谷を越える速さ <span class="arithmatex">\(\sqrt{2a}\)</span> に届かないときは、面を出て谷の手前で戻った電子が当たったものなので、<span class="arithmatex">\(F_d(-v')\)</span> の代わりに、<span class="arithmatex">\(p + 2w\)</span> で上がった電子に同じ式をもう一度使います。<span class="arithmatex">\(p + 2w \le 0\)</span> なら、返る電子はありません。<span class="arithmatex">\(w = 0\)</span> なら、止まっている層の式に戻ります。</p>
+<ul>
+<li><strong>面から離れる交点（<code>x_r &lt; 0</code>）</strong> では、返った電子は <span class="arithmatex">\(2w\)</span> だけ遅くなり、<span class="arithmatex">\(2w\)</span> より遅く当たった電子は、返されても交点に追いつけません。層へ戻る流束は、当たった流束の <span class="arithmatex">\(C\)</span> 倍より小さくなります。端を風へ近づける効果は、止まっている層より弱く、<span class="arithmatex">\(w\)</span> の大きい風上端の近くほど弱くなります。</li>
+<li><strong>面へ近づく交点（<code>x_r &gt; 0</code>）</strong> では、返った電子は <span class="arithmatex">\(2\lvert w\rvert\)</span> だけ速くなります。谷の手前で戻った電子も、返されて速くなり、谷を越えることがあります。</li>
+<li>磁場に垂直な速さは変わらないとします。面から出る光電子が交点の系で <span class="arithmatex">\(\lvert w\rvert\)</span> だけ速くなることは、<a href="#surface-secondaries">二次電子</a> と同じく省きます。</li>
+</ul>
+<p>次の点に注意してください。</p>
+<ul>
+<li><strong>返せる量には上限があります。</strong> 面に吸収される電子は、イオンの流束と、抜ける放出の流束を運びます。層へ戻る電子の流束が、面に当たる電子の流束からイオンの流束を引いた値を超えると、定常の内層はなくなり、解なしになります。上限より手前でも、谷が閉じる条件では Type A・C の解がなくなります。面へ近づく交点では、返った電子が速くなる分だけ、同じ割合でも層へ戻る流束が増えるので、上限になる割合は下がります。上の表の風と風に垂直な磁場では、割合 0.3 のとき、夜側の端に近い <code>x_r = 0.95</code> で解がありません。</li>
+<li><strong>数え方。</strong> 返った電子の流束は <code>reflected_flux_m2_s</code> です。この流束は内層の上から来た電子の分だけで、密度では <code>electron_density_m3</code>（全電子）に入り、放出電子の量（<code>emitted_electron_density_m3</code>、<code>escaping_flux_m2_s</code>）には入りません。内層から出ずに面へ戻って返された光電子は、<code>emitted_electron_density_m3</code> に入り、<code>reflected_flux_m2_s</code> には入りません。面へ近づく交点で、返されて谷を越えた光電子だけは、<code>reflected_flux_m2_s</code> に入ります。磁力線移流の <code>electron_flux_m2_s</code> は、上から来て吸収された電子の流束で、返った分を引いてあります。<a href="#surface-nonlinear">非線形の外側</a> では、外側で向きを変えて戻ってきた光電子も、上から来た電子に数えます。</li>
+<li><strong>二次電子は、吸収された電子だけが出します。</strong></li>
+<li><strong>横流れモデルでは</strong>、<code>solve_crossflow_layer</code> が Type A・C だけを解きます（Type B と、非線形の外側の最低点の判定は、反射と組み合わせられません）。球と円板は線形の外側に限り、<code>solve_crossflow_exterior</code> は反射を受け付けません。</li>
+</ul>
+<p><a id="surface-secondaries"></a></p>
+<h2 id="二次電子">二次電子<a class="headerlink" href="#二次電子" title="Permanent link">&para;</a></h2>
+<p>収率の式と、横流れモデルでの扱いは <a href="../steady/inner-layer/#steady-secondaries">内層</a> にあります。磁力線移流でも同じ <code>CrossflowSecondaries</code> を渡しますが、交点は面の上を磁場に沿って動くので、面の系と交点の系を区別します。交点が面から離れる向きの速さを <span class="arithmatex">\(w\)</span>、<span class="arithmatex">\(A = m_e w^2/2e\)</span> と置くと、交点の系で法線エネルギー <span class="arithmatex">\(K\)</span> の電子が面に当たるエネルギーは</p>
+<div class="arithmatex">\[
+\bigl(\sqrt{K} - \sqrt{A}\bigr)^2
+\]</div>
+<p>で、出た二次電子のうち、磁場に沿う速さが <span class="arithmatex">\(w\)</span> を超えるものだけが内層に入ります。交点が面へ近づく向きに動く所（<code>x_r &gt; 0</code>）では、当たるエネルギーが <span class="arithmatex">\((\sqrt{K} + \sqrt{A})^2\)</span> に増え、出た二次電子はすべて内層に入ります。このとき二次電子の速さが <span class="arithmatex">\(\lvert w\rvert\)</span> だけ増えることは、光電子と同じく省きます。面積あたりの放出のうち磁場に沿って出る分は、光電子と同じく <span class="arithmatex">\(S\)</span> 倍です。日の当たらない部分も、当たった電子に応じて二次電子を出します。</p>
+<p><code>secondary_flux_m2_s</code> は、交点を追い越せる二次電子の流束です（電位の障壁の手前、実表面積あたり）。<code>escaping_flux_m2_s</code> には、障壁を越えた光電子と二次電子の両方が入ります。使えるのは線形の外側だけです。</p>
+<p><a id="surface-photo-kappa"></a></p>
+<h2 id="光電子の裾">光電子の裾<a class="headerlink" href="#光電子の裾" title="Permanent link">&para;</a></h2>
+<p><code>photo_kappa</code> に 2 より大きい値を渡すと、面の法線方向の速さの分布が</p>
+<div class="arithmatex">\[
+\Bigl(1 + \frac{v^2}{2\kappa\sigma^2}\Bigr)^{-\kappa}, \qquad \sigma^2 = \frac{eT_p}{m_e}
+\]</div>
+<p>になります（<span class="arithmatex">\(T_p\)</span> は <code>photo_temperature_ev</code>。0 は Maxwell 分布）。天頂の流束は変えません。昼の交点は面の上を動くので、内層に入るのは交点を追い越せる速い光電子だけです。そのうち外側へ出るのは、さらに障壁も越えられるものだけです。このため、流束が同じでも裾の形で壁と端の電位が変わります。</p>
+<p><a id="surface-shadow"></a></p>
+<h2 id="影">影<a class="headerlink" href="#影" title="Permanent link">&para;</a></h2>
+<p>凹凸のある面では、太陽が低いほど日の当たらない部分が増えます。<code>SurfaceShadow(zenith_deg, fraction)</code> に、太陽天頂角ごとの日の当たらない割合を渡します。表の間は線形、外は端の値です。<code>SurfaceShadow.smith(rms_slope_deg)</code> は、斜面の傾きが Gauss 分布の面を太陽から見たときに隠れる割合（<a href="https://doi.org/10.1109/TAP.1967.1138991">Smith 1967</a>）の表を作ります。</p>
+<p>日の当たらない部分は光電子を出さず、別の磁力線として自分で浮きます。日の当たる部分が光電子のすべてを出すので、面全体の放出量は変わりません。2 つの部分は、それぞれの内層を解き、外側へ送るモードを面積の割合で足します。日の当たらない斑が内層の厚さより広い場合の極限で、斑の縁の横方向の電場は含みません。線形の外側ではこの足し合わせは厳密ですが、非線形の外側では近似です。</p>
+<p>結果の壁・最低点・<code>branch</code> は日の当たる部分、流束と端の電位は面の平均です。日の当たらない部分は <code>shadow_fraction</code>（割合）、<code>shadow_wall_v</code>、<code>shadow_edge_v</code> に入ります。上の表の例では、日の当たらない部分の壁は −18.4 V、端は −1.7 V でした。深い負の壁が風の電子の大半を跳ね返すので、その上の端は風の電位に近くなります。</p>
+<p><a id="surface-mirror"></a></p>
+<h2 id="磁気ミラー">磁気ミラー<a class="headerlink" href="#磁気ミラー" title="Permanent link">&para;</a></h2>
+<p>地殻磁場の上では、磁力線が面へ向かって細くなります。<code>MagneticMirror(ratio)</code> に、面での磁場 ÷ 上の磁場の比 <span class="arithmatex">\(R\)</span> を渡します。比を並べると、比の違う磁力線が、ミラーより上で等しい面積を占めるとします。電位はどの線にも共通です。</p>
+<p>電子は自分の磁力線の上に留まり、磁気モーメントと、交点とともに動く系でのエネルギーを保ちます。ミラーより上での磁場方向のエネルギーを <span class="arithmatex">\(E\)</span>、磁場に垂直なエネルギーを <span class="arithmatex">\(P\)</span>、内層の障壁（端と谷の電位差）を <span class="arithmatex">\(B\)</span> とすると、面まで届くのは</p>
+<div class="arithmatex">\[
+(R - 1)\,P &lt; E - B
+\]</div>
+<p>の電子だけです。風の電子の垂直エネルギーの分布は温度 <span class="arithmatex">\(T\)</span> の Maxwell 分布なので、跳ね返る割合は <span class="arithmatex">\(\exp\bigl[-(E - B)/((R - 1)\,T)\bigr]\)</span> です。磁場方向に遅い電子ほど跳ね返ります。面から出る電子にも同じ条件が掛かり、磁力線に近い向きに出たものだけが上まで来ます。面での垂直エネルギーは <span class="arithmatex">\(RP\)</span> で、上がる間にその差が磁場方向のエネルギーに移ります。</p>
+<ul>
+<li><strong>前提</strong>　ミラーは内層よりずっと長く、外側よりずっと短いとします。磁力線に沿ったミラーの中の電位差は、電子の軌道では省きます。</li>
+<li><strong>使える組み合わせ</strong>　<a href="#surface-nonlinear">非線形の外側</a> が要ります。併用できる反射は、エネルギーによらない一定の割合だけです。夜の交点には掛かりません。</li>
+<li><strong>流束の数え方</strong>　結果の流束は、ミラーより上の断面で数えた値を面の傾きで実表面積あたりに直したものです。面では、磁力線が細くなる分だけ密になります。<code>escaping_flux_m2_s</code> は、障壁とミラーの両方を抜けて上まで来た放出電子だけを数えます。</li>
+<li><strong>根元の電荷</strong>　跳ね返った電子は面の近くまで来ないので、内層のすぐ上では、電子が端より少なくなります。谷のない層（Type B）は、そこで電子とイオンの数が等しくなる電位から始まるとします。例の計算では、端より 0.6〜1.1 V 高い所です。</li>
+</ul>
+<p><a id="surface-nonlinear"></a></p>
+<h2 id="内層と外側を一緒に解く磁力線移流の-exteriornonlinear">内層と外側を一緒に解く（磁力線移流の <code>exterior="nonlinear"</code>）<a class="headerlink" href="#内層と外側を一緒に解く磁力線移流の-exteriornonlinear" title="Permanent link">&para;</a></h2>
+<p>既定の線形の外側は、面を出た電子が外側から戻らないとして、内層と切り離して解きます。面や磁気ミラーが電子を返すときは、同じ電子が外側で向きを変え、面へ何度も戻ることがあります。<code>exterior="nonlinear"</code> は、外側の電位を高さ ÷ 経過時間の関数として内層と同時に解き、電子を 1 個ずつ、風か面に着くまで時間の逆向きにたどります。面に着くたびに、放出と、その前に当たった電子の返る割合を足します。解き方と受理の条件は <a href="../../numerics/#field-line-joint">数値解法と検証</a> にあります。</p>
+<p>線形の外側にはない形が 2 つあります。</p>
+<ul>
+<li><strong>壁から端へ下がる層（Type B）。</strong> 返る電子が増えると谷が浅くなって消え、壁が最高で端へ単調に下がる形に移ります。</li>
+<li><strong>谷のある層の上の段差。</strong> 谷を越えた光電子は、谷と端の電位差で決まる速さの、すぐ上に集まった束になって出ていきます。束が濃いと、束より少し遅い速さで外へ動く位置では、電子の密度が電位に対して普通と逆に応答し、準中性の電位をなめらかにつなげません。このとき外側は、外へ動く段差で急に下がり、そこから風の電位へ戻ります。なめらかな解が見つからないときだけ、段差のある形を探します。</li>
+</ul>
+<p>適用範囲と、残る不確かさは次のとおりです。</p>
+<ul>
+<li><strong>昼の交点だけです。</strong> 夜の交点は、指定しても線形の外側で解きます。二次電子とは組み合わせられません。</li>
+<li><strong>端が風より高い交点では、端と壁の電位が一つに決まりません。</strong> 磁気ミラーがあって太陽が高い、風上端に近い交点で起こります。端のすぐ外の盛り上がりの高さは準中性だけでは決まらず、下の例の条件で、端は 2 V 近く、壁は 40 V 近くの幅を持ちます。入力を <span class="arithmatex">\(10^{-10}\)</span> だけ変えたり、コンパイラを変えたりしても、この幅の中の別の解に移ることがあります。違うのは面の近くだけです。高さ ÷ 経過時間が <span class="arithmatex">\(0.3\,v_0\)</span> より大きい所では、違いは 0.25 V 以内です。面も電子の 10 % を返すときも同じです。</li>
+<li><strong>形の違う解が 2 つ見つかることがあります。</strong> 谷のある形と下がる形、段差の位置の違う形が、同じ条件で受理の条件を満たすことがあります。これまでに見つけた 2 つの例では、端の電位が 0.3 V と 1.2 V 違いました。違うのは、ここでも端のすぐ外だけです。谷は続く限り保ち、段差はなめらかな解がないときだけ使います（<a href="../../numerics/#field-line-joint">たどり方</a>）。どちらが安定かは調べていません。</li>
+<li><strong>段差のある解の端は 0.2 V ほどの幅を持ちます。</strong> 出発点やコンパイラを変えると、受理の条件の中でこの程度動きます。</li>
+<li><strong>解の見つからない交点があります。</strong> 磁気ミラーがあるときの風上端のごく近くと、太陽が低い所の狭い範囲です。上の表の風と吸収する面で、太陽高度 24° までを 0.3° おきに 77 点調べると、GNU Fortran 8.5 と 12.2、Intel <code>ifx</code> のそれぞれで 10〜11 点が見つかりませんでした。2.0〜2.3°、5.2°、12.1〜13.0° は、どのコンパイラでも見つかりません。5.5〜6.9°、11.0°、13.3〜13.6° では、計算の丸めの違いで、見つかる点が入れ替わります。GNU Fortran 8.5 で見つからない点では、密度か圧力の誤差が、受理の条件を 2 倍までの範囲で超えます。見つかった点の電位は、3 つのコンパイラで、端は 0.05 V、壁は 0.02 V 以内で合います。<code>prepare_field_line</code> では <code>allow_partial=True</code> で残りを使えます。</li>
+<li><strong>段差の要る交点と、太陽高度 14° 以下では、外側の電位が粗くなります。</strong> 光電子の濃い束の速さの近くでは、上に書いたとおり密度の応答が逆になり、節点の電位がなめらかに決まらないためです。太陽高度 7° 以下では、束が <span class="arithmatex">\(v_0\)</span> より速く、段差を置ける範囲の外にあります。上の表の風と吸収する面では、節点の電位が隣どうしで 0.5 V まで上下し、節点の中間での誤差は受理の条件の 7 倍まで大きくなります。段差が要らず、太陽がそれより高い交点では、0.1 V までと、条件の 0.6 倍までです。太陽高度 7° 以下でも、端の電位は線形の外側と 0.02 V 以内で合います。</li>
+<li><strong>ミラーの中の電位差を省いた誤差があります。</strong> 磁場の比が 3 までの例で、外側の電位への効きは 0.1 V ほどと見積もっています。比が大きいほど増えるので、2〜3 を超える比には使わないでください。</li>
+<li><strong>時間がかかります。</strong> 並列ビルドの 2 コアで、1 交点あたり、吸収する面で 10〜30 秒、段差を探す交点は 1〜3 分です。反射のある面と、磁場の比を 16 個並べた例では 0.5〜7 分です。両方があって昼夜境界に近い交点と、解が見つからない交点では、10 分を超えることがあります。</li>
+</ul>
+<p>幅と電位差の例は、密度 3.95 cm⁻³・電子 11.8 eV・379 km/s の風、45° の磁場、<span class="arithmatex">\(\kappa\)</span> 分布の光電子、磁場の比 1〜3.1（16 本）での値です。</p>
+<h2 id="組み合わせられない計算">組み合わせられない計算<a class="headerlink" href="#組み合わせられない計算" title="Permanent link">&para;</a></h2>
+<p><a href="../wake/"><code>solve_kinetic_line</code></a> は、なめらかで吸収する面、Maxwell 分布の光電子、線形の外側だけを受け付けます。同じ頁のほかの後流の関数は、放出も反射もしない吸収円の計算で、<code>FieldLineWind</code> のこの頁の項目を使いません。粒子シミュレータの境界条件を返す <code>evaluate_field_line_boundary</code> は 1 本の磁力線の値なので、影と磁気ミラーを受け付けません。反射、二次電子、光電子の裾、非線形の外側は使えます。ただし、旋回で面に戻る分を除いた脱出の割合 <code>gyro_escape_fraction</code> は Maxwell 分布の光電子でしか求めないので、<code>photo_kappa</code> を使うと、旋回を考えない割合を返します（<code>gyro_escape_resolved</code> は偽）。</p>
+<p>横流れモデルの内層を受け取る計算のうち、<a href="../steady/at-wall/#steady-at-wall">壁電位を指定した解</a> は、反射か二次電子を入れて解いた内層を受け付けません。Fortran の <a href="../../coupling/#steady-coupling">結合の条件</a> は、反射を入れた内層を受け付けません。</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  ページトップへ戻る
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="フッター" >
+        
+          
+          <a href="../field-line/" class="md-footer__link md-footer__link--prev" aria-label="前: 磁力線移流">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                前
+              </span>
+              <div class="md-ellipsis">
+                磁力線移流
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../wake/" class="md-footer__link md-footer__link--next" aria-label="次: 後流の運動論と対向流">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                次
+              </span>
+              <div class="md-ellipsis">
+                後流の運動論と対向流
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.sections", "navigation.indexes", "navigation.top", "navigation.footer", "toc.follow", "content.code.copy"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "\u30b3\u30d4\u30fc\u3057\u307e\u3057\u305f", "clipboard.copy": "\u30af\u30ea\u30c3\u30d7\u30dc\u30fc\u30c9\u3078\u30b3\u30d4\u30fc", "search.result.more.one": "\u3053\u306e\u30da\u30fc\u30b8\u5185\u306b\u3082\u30461\u4ef6\u898b\u3064\u304b\u308a\u307e\u3057\u305f", "search.result.more.other": "\u3053\u306e\u30da\u30fc\u30b8\u5185\u306b\u3042\u3068#\u4ef6\u898b\u3064\u304b\u308a\u307e\u3057\u305f", "search.result.none": "\u4f55\u3082\u898b\u3064\u304b\u308a\u307e\u305b\u3093\u3067\u3057\u305f", "search.result.one": "1\u4ef6\u898b\u3064\u304b\u308a\u307e\u3057\u305f", "search.result.other": "#\u4ef6\u898b\u3064\u304b\u308a\u307e\u3057\u305f", "search.result.placeholder": "\u691c\u7d22\u30ad\u30fc\u30ef\u30fc\u30c9\u3092\u5165\u529b\u3057\u3066\u304f\u3060\u3055\u3044", "search.result.term.missing": "\u691c\u7d22\u306b\u542b\u307e\u308c\u306a\u3044", "select.version": "\u30d0\u30fc\u30b8\u30e7\u30f3\u5207\u308a\u66ff\u3048"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../../javascripts/mathjax.js"></script>
+      
+        <script src="https://unpkg.com/mathjax@3/es5/tex-mml-chtml.js"></script>
+      
+        <script src="../../javascripts/sheath-widgets.js"></script>
+      
+    
+  </body>
+</html>
