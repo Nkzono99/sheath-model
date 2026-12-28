@@ -10,7 +10,7 @@ program test_frozen
   type(fixed_reservoir_input) :: wind
   type(fixed_reservoir_solver) :: solver
   type(inner_layer) :: root, linear
-  type(inner_layer) :: empty
+  type(inner_layer) :: empty, other
   type(crossflow_wall_state), allocatable :: states(:)
   type(fixed_reservoir_matching_conditions) :: zero
   type(fixed_reservoir_matching_conditions), allocatable :: candidates(:), direct(:)
@@ -149,6 +149,17 @@ program test_frozen
   call check(status == SHEATH_INVALID_ARGUMENT .and. size(states) == 0, 'non-finite wall')
   call solve_crossflow_at_wall(wind, empty, wall, states, status, message)
   call check(status == SHEATH_INVALID_ARGUMENT .and. size(states) == 0, 'unsolved layer')
+  ! The states and the conditions have no reflected electrons, and the states no secondaries.
+  call solve_crossflow_layer(wind, other, status, message, exterior='linear', reflection=crossflow_reflection([0.0_dp], [0.1_dp]))
+  call ok('reflecting layer')
+  call solve_crossflow_at_wall(wind, other, wall, states, status, message)
+  call check(status == SHEATH_INVALID_ARGUMENT .and. size(states) == 0, 'reflecting layer under a frozen exterior')
+  call evaluate_matching_conditions(wind, other, zero, status, message)
+  call check(status == SHEATH_INVALID_ARGUMENT, 'conditions of a reflecting layer')
+  call solve_crossflow_layer(wind, other, status, message, exterior='linear', secondaries=crossflow_secondaries(1.0_dp))
+  call ok('layer with secondaries')
+  call solve_crossflow_at_wall(wind, other, wall, states, status, message)
+  call check(status == SHEATH_INVALID_ARGUMENT .and. size(states) == 0, 'layer with secondaries under a frozen exterior')
 
   ! Weak emission: the potential rises from the wall, every emitted electron escapes.
   wind%emission = maxwellian_flux(0.4e-6_dp/qe, 2.2_dp)

@@ -51,7 +51,8 @@ module sheath_model
   use sheath_model_steady_exterior, only: crossflow_exterior, solve_crossflow_exterior
   use sheath_model_projected, only: CROSSFLOW_DEFAULT_RADIUS_M, CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS, &
       CROSSFLOW_DEFAULT_SOLAR_COSINE
-  use sheath_model_valley, only: inner_layer, crossflow_secondaries, solve_crossflow_layer, similarity_drop_lower_bound
+  use sheath_model_valley, only: inner_layer, crossflow_secondaries, crossflow_reflection, solve_crossflow_layer, &
+      similarity_drop_lower_bound
   use sheath_model_frozen, only: crossflow_wall_state, solve_crossflow_at_wall, edge_inward_table
   ! Deprecated names of the cross-flow model (formerly the steady connected model), to be removed in a later release.
   use sheath_model_projected, only: steady_sheath => crossflow_sheath, steady_profile => crossflow_profile, &
@@ -75,6 +76,7 @@ module sheath_model
   use sheath_model_wake_evolution, only: arrival_evolution, evolve_arrival_wake
   use sheath_model_wake, only: solve_wake_response, wake_ion_fan_result, wake_ion_fans, wake_continuity_flux
   use sheath_model_field_line, only: field_line_input
+  use sheath_model_mirror, only: magnetic_mirror
   use sheath_model_field_line_fan, only: field_line_fan
   use sheath_model_advected_modes, only: field_line_contact, field_line_history, field_line_profile, field_line_slice, &
       field_line_ion_stream, field_line_boundary_conditions, &
@@ -127,7 +129,7 @@ module sheath_model
   public :: crossflow_sheath, crossflow_profile, exterior_plane, solve_crossflow_disk, solve_crossflow_sphere
   public :: crossflow_exterior, solve_crossflow_exterior, solve_crossflow_exteriors
   public :: CROSSFLOW_DEFAULT_RADIUS_M, CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS, CROSSFLOW_DEFAULT_SOLAR_COSINE
-  public :: inner_layer, crossflow_secondaries, solve_crossflow_layer, similarity_drop_lower_bound
+  public :: inner_layer, crossflow_secondaries, crossflow_reflection, solve_crossflow_layer, similarity_drop_lower_bound
   public :: crossflow_wall_state, solve_crossflow_at_wall, edge_inward_table
   public :: steady_sheath, steady_profile, solve_steady_disk, solve_steady_sphere, steady_exterior, solve_steady_exterior
   public :: STEADY_DEFAULT_RADIUS_M, STEADY_DEFAULT_TRANSVERSE_SPEED_MPS, STEADY_DEFAULT_SOLAR_COSINE
@@ -146,6 +148,7 @@ module sheath_model
   public :: arrival_evolution, evolve_arrival_wake
   public :: solve_wake_response, wake_ion_fan_result, wake_ion_fans, wake_continuity_flux
   public :: field_line_input, field_line_contact, field_line_profile, field_line_fan, field_line_history, field_line_slice
+  public :: magnetic_mirror
   public :: field_line_ion_stream, field_line_boundary_conditions
   public :: solve_field_line_contact, solve_field_line_contacts, prepare_field_line, sample_field_line
   public :: evaluate_field_line_boundary, evaluate_field_line_wake_boundary

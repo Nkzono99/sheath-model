@@ -17,7 +17,7 @@ import numpy as np
 from . import _native
 from .branch import BinnedEmission, FixedReservoir, MaxwellianEmission
 from .steady_exterior import CrossflowExterior, _exterior
-from .valley import CrossflowSecondaries, InnerLayer, _layer
+from .valley import CrossflowSecondaries, InnerLayer, WallReflection, _layer
 
 #: Defaults of the steady geometry: the lunar radius [m], and a 468 km/s solar wind from the Sun at 45
 #: degrees to the field (a typical Parker angle at 1 au). Its E cross B drift is 468 km/s sin 45 [m/s], and
@@ -183,7 +183,8 @@ def solve_crossflow_disk(reservoir: FixedReservoir, emission: MaxwellianEmission
                          radius_m: float = CROSSFLOW_DEFAULT_RADIUS_M,
                          transverse_speed_mps: float = CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS,
                          exterior: str = "linear",
-                         secondaries: CrossflowSecondaries | None = None) -> CrossflowSheath:
+                         secondaries: CrossflowSecondaries | None = None,
+                         reflection: WallReflection | None = None) -> CrossflowSheath:
     """Solve the steady sheath over a uniformly illuminated disk.
 
     The field is normal to the disk. Electron components give the
@@ -197,9 +198,11 @@ def solve_crossflow_disk(reservoir: FixedReservoir, emission: MaxwellianEmission
 
     exterior is "linear" or "nonlinear": the edge condition of the layer
     and the exterior that goes with it. Both take Maxwellian or binned
-    emission.
+    emission. reflection (WallReflection) is the fraction of the wind
+    electrons the wall sends back; the outgoing modes then carry them with
+    the emission. It requires the linear exterior.
     """
-    return _solve(reservoir, emission, radius_m, transverse_speed_mps, None, exterior, secondaries)
+    return _solve(reservoir, emission, radius_m, transverse_speed_mps, None, exterior, secondaries, reflection)
 
 
 def solve_crossflow_sphere(reservoir: FixedReservoir, emission: MaxwellianEmission | BinnedEmission, *,
@@ -207,7 +210,8 @@ def solve_crossflow_sphere(reservoir: FixedReservoir, emission: MaxwellianEmissi
                            transverse_speed_mps: float = CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS,
                            solar_cosine: float = CROSSFLOW_DEFAULT_SOLAR_COSINE,
                            exterior: str = "linear",
-                           secondaries: CrossflowSecondaries | None = None) -> CrossflowSheath:
+                           secondaries: CrossflowSecondaries | None = None,
+                           reflection: WallReflection | None = None) -> CrossflowSheath:
     """Reduce the illuminated part of a sphere to a steady sheath column.
 
     Use the same parallel wind and surface emission convention as for a
@@ -226,16 +230,17 @@ def solve_crossflow_sphere(reservoir: FixedReservoir, emission: MaxwellianEmissi
     from the Sun at speed V and angle theta to the field has the transverse
     speed V sin(theta), the normal speed V cos(theta) and solar_cosine
     cos(theta); the three inputs are not tied to each other here.
+    reflection is as for solve_crossflow_disk.
     """
     if not 0 < solar_cosine <= 1:
         raise ValueError("require the cosine of a dayside solar zenith angle in (0, 1]")
-    return _solve(reservoir, emission, radius_m, transverse_speed_mps, solar_cosine, exterior, secondaries)
+    return _solve(reservoir, emission, radius_m, transverse_speed_mps, solar_cosine, exterior, secondaries, reflection)
 
 
-def _solve(reservoir, emission, radius_m, transverse_speed_mps, solar_cosine, exterior, secondaries):
+def _solve(reservoir, emission, radius_m, transverse_speed_mps, solar_cosine, exterior, secondaries, reflection=None):
     kind = b"D" if solar_cosine is None else b"S"
     data, solution = _native.solve(reservoir, emission, kind, exterior, radius_m, transverse_speed_mps, solar_cosine,
-                                   secondaries)
+                                   secondaries, reflection)
     return _sheath(data, solution, radius_m, transverse_speed_mps, solar_cosine, exterior)
 
 

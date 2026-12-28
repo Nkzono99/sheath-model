@@ -61,7 +61,11 @@
 
 谷で跳ね返る放出電子（壁で $`K < a`$）は端に届かず、壁と谷の間にだけいます。
 
-**二次電子放出（省略可）。** 半 Maxwell 源の一次放出（光電子）に加えて、壁に吸収された風の電子による二次電子放出を指定できます（Python の `CrossflowSecondaries`、Fortran の `crossflow_secondaries`）。エネルギーあたりの収率は[希薄波モデル](../rarefaction/night.md)と同じ Sternglass 型の式で、壁に達した風の電子の法線運動エネルギーと磁場に垂直な熱運動エネルギー（成分 $`j`$ の垂直温度 $`T_{\perp, j}`$。`perpendicular_temperature_ev = 0` の既定では各成分の温度 $`T_j`$ を用い、正の値を指定すると全成分共通の垂直温度を使う）の和で評価します。跳ね返った風の電子や壁へ戻った放出電子は入射に含めません。二次電子は温度 `temperature_ev`（既定 3 eV）の半 Maxwell 分布として一次放出に加わり、シースと同時に解かれます。再捕獲前の二次電子流束が `secondary_flux_m2_s`、吸収された風の電子流束に対する比が `secondary_yield` に入ります。
+<a id="steady-secondaries"></a>
+
+**二次電子放出（省略可）。** 一次放出（光電子）に加えて、壁に吸収された風の電子による二次電子放出を指定できます（Python の `CrossflowSecondaries`、Fortran の `crossflow_secondaries`。bin 源の一次放出と組み合わせられるのは [線形の端の条件](#steady-linear-edge) だけです）。エネルギーあたりの収率は[希薄波モデル](../rarefaction/night.md)と同じ Sternglass 型の式で、壁に達した風の電子の法線運動エネルギーと磁場に垂直な熱運動エネルギー（成分 $`j`$ の垂直温度 $`T_{\perp, j}`$。`perpendicular_temperature_ev = 0` の既定では各成分の温度 $`T_j`$ を用い、正の値を指定すると全成分共通の垂直温度を使う）の和で評価します。谷で跳ね返った風の電子、壁が反射した電子、壁へ戻った放出電子は入射に含めません。二次電子は温度 `temperature_ev`（既定 3 eV）の半 Maxwell 分布として一次放出に加わり、シースと同時に解かれます。再捕獲前の二次電子流束が `secondary_flux_m2_s`、吸収された風の電子流束に対する比が `secondary_yield` に入ります。
+
+**反射（省略可）。** 壁に当たった電子の一部が、同じ法線エネルギーで戻るとすることもできます（Python の `WallReflection`、Fortran の `crossflow_reflection`）。上の表の $`v > b`$ の行に、戻った電子の項が加わります（[面が電子を返すとき](../surface.md#surface-reflection)）。
 
 なぜ外向きの電子の由来が $`v=b`$ で変わるのでしょうか。端から入る電子が谷に達するには、端で $`v^2/2 \ge \Phi_d-\Phi_m=b^2/2`$ の運動エネルギーが必要です。これに足りない電子は、途中で速度が 0 になり、再び端へ向かいます。
 

@@ -7,8 +7,8 @@ import numpy as np
 from scipy.special import erfc
 
 from sheath_model import (
-    BinnedEmission, FixedReservoir, MaxwellianElectrons, MaxwellianEmission,
-    edge_inward_table, solve_crossflow_at_wall, solve_crossflow_layer,
+    BinnedEmission, CrossflowSecondaries, FixedReservoir, MaxwellianElectrons, MaxwellianEmission,
+    WallReflection, edge_inward_table, solve_crossflow_at_wall, solve_crossflow_layer,
 )
 from sheath_model._constants import EPS0, ME, QE
 
@@ -205,6 +205,11 @@ class FrozenExteriorTests(unittest.TestCase):
         charged = FixedReservoir((MaxwellianElectrons(self.n, 12., self.speed),), 1.1*self.n, self.speed, 10.)
         with self.assertRaisesRegex(ValueError, "neutral"):
             solve_crossflow_at_wall(charged, self.source, self.wall-1., layer=self.layer)
+        # The states have an absorbing wall that emits the source alone.
+        for surface in (dict(reflection=WallReflection(0., 0.1)), dict(secondaries=CrossflowSecondaries(1.))):
+            other = solve_crossflow_layer(self.wind, self.source, exterior="linear", **surface)
+            with self.assertRaises(ValueError):
+                solve_crossflow_at_wall(self.wind, self.source, other.wall_potential_v, layer=other)
 
     def test_table_next_to_the_transition(self):
         # Without returned electrons (4.4 eV) and with unresolved ones (4.348 eV) the slowest nodes of the

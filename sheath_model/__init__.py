@@ -33,7 +33,7 @@ from .projected import (
     ExteriorPlane, ProjectionWeights, CrossflowProfile, CrossflowSheath,
     disk_projection_weights, solve_crossflow_disk, solve_crossflow_sphere, sphere_projection_weights,
 )
-from .valley import CrossflowSecondaries, InnerLayer, similarity_drop_lower_bound, solve_crossflow_layer
+from .valley import CrossflowSecondaries, InnerLayer, WallReflection, similarity_drop_lower_bound, solve_crossflow_layer
 from .steady_exterior import CrossflowExterior, solve_crossflow_exterior, solve_crossflow_exteriors
 from .frozen import CrossflowWallState, edge_inward_table, solve_crossflow_at_wall
 
@@ -51,7 +51,7 @@ from .wake import (
 )
 from .field_line import (
     FieldLineBoundaryConditions, FieldLineContact, FieldLineFan, FieldLineHistory, FieldLineIonStream,
-    FieldLineProfile, FieldLineSlice, FieldLineWind, evaluate_field_line_boundary,
+    FieldLineProfile, FieldLineSlice, FieldLineWind, MagneticMirror, SurfaceShadow, evaluate_field_line_boundary,
     evaluate_field_line_wake_boundary, prepare_field_line, solve_field_line_contact, solve_field_line_contacts,
 )
 from .diurnal import (
@@ -102,7 +102,7 @@ __all__ = [
     "EmissionSpectrum", "MaxwellianEmission", "BinnedEmission", "lambertian_emission",
     # Cross-flow model
     "CROSSFLOW_DEFAULT_RADIUS_M", "CROSSFLOW_DEFAULT_TRANSVERSE_SPEED_MPS", "CROSSFLOW_DEFAULT_SOLAR_COSINE",
-    "solve_crossflow_layer", "InnerLayer", "CrossflowSecondaries",
+    "solve_crossflow_layer", "InnerLayer", "CrossflowSecondaries", "WallReflection",
     "solve_crossflow_sphere", "solve_crossflow_disk", "CrossflowSheath", "CrossflowProfile", "ExteriorPlane",
     "solve_crossflow_exterior", "solve_crossflow_exteriors", "CrossflowExterior",
     "ProjectionWeights", "disk_projection_weights", "sphere_projection_weights",
@@ -117,7 +117,7 @@ __all__ = [
     "ArrivalWake", "solve_arrival_wake", "WakeTrace", "trace_wake_electrons",
     "KineticLine", "WakeResponse", "WakeIonFans", "solve_kinetic_line", "solve_wake_response", "wake_ion_fans",
     "FieldLineBoundaryConditions", "FieldLineContact", "FieldLineFan", "FieldLineHistory", "FieldLineIonStream",
-    "FieldLineProfile", "FieldLineSlice", "FieldLineWind",
+    "FieldLineProfile", "FieldLineSlice", "FieldLineWind", "MagneticMirror", "SurfaceShadow",
     "evaluate_field_line_boundary", "evaluate_field_line_wake_boundary",
     "prepare_field_line", "solve_field_line_contact", "solve_field_line_contacts",
     "DiurnalBoundary", "DiurnalExterior", "DiurnalSheath", "DiurnalWind", "solve_diurnal_cycle", "solve_diurnal_sheath",

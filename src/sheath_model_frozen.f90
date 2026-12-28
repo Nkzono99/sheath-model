@@ -97,7 +97,8 @@ contains
   !! the layer is ion rich there. states holds the A states found on a scan of the valley depth, ascending in depth,
   !! followed by the C state; it is empty with SHEATH_NO_PHYSICAL_SOLUTION when there is none. A finite scan can miss
   !! roots. A branch B layer is refused (SHEATH_INVALID_ARGUMENT): the charge at its edge has no slope in the
-  !! potential, and freezing the edge does not define the layer at another wall potential. The exterior answers the
+  !! potential, and freezing the edge does not define the layer at another wall potential. So is a layer whose wall
+  !! reflected electrons or emitted secondaries, which the states here do not have. The exterior answers the
   !! changed outflow only over the transit time of the body, so these states describe times much shorter than that;
   !! they are not steady states of the cross-flow model unless the current vanishes.
   subroutine solve_crossflow_at_wall(input, layer, wall_potential_v, states, status, message)
@@ -118,6 +119,8 @@ contains
     if (.not. ieee_is_finite(layer%edge_potential_v) .or. .not. ieee_is_finite(input%electron_mass_kg)) return
     message = 'A frozen exterior needs a zero-current layer of branch A or C.'
     if (layer%branch == 'B') return
+    message = 'A frozen exterior needs a layer without wall reflection and secondaries.'
+    if (layer%reflected_flux_m2_s > 0 .or. layer%secondary_flux_m2_s > 0) return
     call edge_inward_table(layer, input%electron_mass_kg, edges, flux)
     call steady_states_from_table(input, edges, flux, wall_potential_v, states, status, message)
   end subroutine solve_crossflow_at_wall
